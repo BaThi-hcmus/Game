@@ -1,0 +1,415 @@
+class_name World
+extends Node3D
+
+const CAMP_CENTER := Vector3.ZERO
+const CAMP_RADIUS := 8.0
+
+var economy: Economy = Economy.new()
+var army: Army = Army.new()
+var expedition: Expedition
+var battle_tracker: BattleTracker = BattleTracker.new()
+var army_controller: ArmyController = ArmyController.new()
+var sfx: SoundFX = SoundFX.new()
+var was_in_camp: bool = true
+
+@onready var general: General = get_node_or_null("General")
+@onready var hud: HUD = get_node_or_null("HUD")
+
+var _soldier_nodes: Array[Soldier] = []
+var _camps: Array[EnemyCamp] = []
+var _chests: Dictionary = {}
+var _next_enemy_id: int = 100
+
+
+func _ready() -> void:
+	add_child(army_controller)
+	add_child(sfx)
+	expedition = Expedition.new(economy, army)
+	battle_tracker.battle_ended.connect(_on_battle_ended)
+	expedition.returned.connect(_on_returned_to_camp)
+	expedition.defeated.connect(_on_defeated)
+	expedition.victory.connect(_on_victory)
+
+	if hud != null:
+		economy.gold_changed.connect(hud.on_gold_changed)
+		army_controller.command_changed.connect(hud.on_command_changed)
+		army.army_changed.connect(func(): hud.on_army_changed(army))
+
+	_spawn_environment_models()
+	_spawn_initial_army()
+	_spawn_camps()
+	_spawn_chests()
+
+	if hud != null:
+		hud.on_gold_changed(economy.banked, economy.pending)
+		hud.on_army_changed(army)
+		hud.on_command_changed(army_controller.current_command)
+
+
+func _spawn_environment_models() -> void:
+	if general != null:
+		var m := _attach_glb(general, "res://assets/models/general.glb")
+		if m != null:
+			m.name = "Model"
+	_place_glb("res://assets/models/camp_zone_ring.glb", CAMP_CENTER)
+	_place_glb("res://assets/models/camp_tent.glb", Vector3(-3.5, 0, -2.5))
+	_place_glb("res://assets/models/camp_fire.glb", Vector3(2.5, 0, -1.5))
+	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -5.0))
+	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -82.0))
+	var ground_mesh := get_node_or_null("Ground/MeshInstance3D")
+	if ground_mesh != null:
+		ground_mesh.visible = false
+	for gx in range(-6, 7):
+		for gz in range(-10, 4):
+			var tile := _place_glb("res://assets/models/ground_tile.glb", Vector3(gx * 16.0, 0.0, gz * 16.0))
+			if tile != null:
+				tile.scale = Vector3(2.0, 1.0, 2.0)
+
+
+func _spawn_initial_army() -> void:
+	for i in range(5):
+		_create_soldier(army.add_unit(CombatRules.UnitType.INFANTRY))
+	for i in range(3):
+		_create_soldier(army.add_unit(CombatRules.UnitType.ARCHER))
+
+
+func _create_soldier(u: UnitState) -> void:
+	if u == null:
+		return
+	var s := Soldier.new()
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.4
+	cap.height = 1.4
+	col.shape = cap
+	col.position = Vector3(0, 0.7, 0)
+	s.add_child(col)
+	s.collision_layer = 4
+	s.collision_mask = 1
+	s.setup(u)
+	var model_path := "res://assets/models/soldier_infantry.glb"
+	if u.type == CombatRules.UnitType.ARCHER:
+		model_path = "res://assets/models/soldier_archer.glb"
+	elif u.type == CombatRules.UnitType.CAVALRY:
+		model_path = "res://assets/models/soldier_cavalry.glb"
+	_attach_glb(s, model_path)
+	s.attacked.connect(_on_soldier_attacked)
+	add_child(s)
+	s.global_position = Vector3(randf_range(-2, 2), 0, randf_range(1, 3))
+	_soldier_nodes.append(s)
+
+
+func _spawn_camps() -> void:
+	_create_camp(Vector3(0, 0, -32), 8, 0, false)
+	_create_camp(Vector3(-36, 0, -52), 10, 6, false)
+	_create_camp(Vector3(36, 0, -52), 14, 10, false)
+	_create_camp(Vector3(0, 0, -82), 6, 4, true)
+
+
+func _create_camp(center: Vector3, melee_count: int, ranged_count: int, has_boss: bool) -> void:
+	var camp := EnemyCamp.new()
+	camp.is_boss_camp = has_boss
+	add_child(camp)
+	camp.enemy_down.connect(_on_enemy_down)
+	if not has_boss:
+		_place_glb("res://assets/models/monster_totem.glb", center)
+	if has_boss:
+		_add_enemy_to_camp(camp, "BOSS", center)
+	for i in range(melee_count):
+		var offset := Vector3(cos(i * 0.8) * 3.0, 0, sin(i * 0.8) * 3.0)
+		_add_enemy_to_camp(camp, "MELEE", center + offset)
+	for i in range(ranged_count):
+		var offset := Vector3(cos(i * 1.1) * 4.5, 0, sin(i * 1.1) * 4.5)
+		_add_enemy_to_camp(camp, "RANGED", center + offset)
+	_camps.append(camp)
+
+
+func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
+	var e := Enemy.new()
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 1.5 if kind == "BOSS" else 0.4
+	cap.height = 2.4 if kind == "BOSS" else 1.4
+	col.shape = cap
+	col.position = Vector3(0, cap.height * 0.5, 0)
+	e.add_child(col)
+	e.collision_layer = 8
+	e.collision_mask = 1
+	e.setup(_next_enemy_id, kind, pos)
+	_next_enemy_id += 1
+	var model_path := "res://assets/models/enemy_melee.glb"
+	if kind == "RANGED":
+		model_path = "res://assets/models/enemy_ranged.glb"
+	elif kind == "BOSS":
+		model_path = "res://assets/models/enemy_boss.glb"
+	_attach_glb(e, model_path)
+	e.attacked.connect(_on_enemy_attacked)
+	camp.add_enemy(e)
+
+
+func _spawn_chests() -> void:
+	_chests["chest_1"] = {"pos": Vector3(-18, 0, -30), "node": _place_glb("res://assets/models/treasure_chest.glb", Vector3(-18, 0, -30))}
+	_chests["chest_2"] = {"pos": Vector3(24, 0, -60), "node": _place_glb("res://assets/models/treasure_chest.glb", Vector3(24, 0, -60))}
+
+
+func _physics_process(delta: float) -> void:
+	if general == null:
+		return
+
+	if Input.is_action_just_pressed("cmd_advance"):
+		army_controller.set_command(CombatRules.Command.ADVANCE)
+		sfx.play("advance")
+	elif Input.is_action_just_pressed("cmd_hold"):
+		army_controller.set_command(CombatRules.Command.HOLD)
+		sfx.play("hold")
+	elif Input.is_action_just_pressed("cmd_retreat"):
+		army_controller.set_command(CombatRules.Command.RETREAT)
+		sfx.play("retreat")
+	elif Input.is_action_just_pressed("interact"):
+		_try_open_nearby_chest()
+	elif Input.is_action_just_pressed("attack"):
+		sfx.play("sword")
+		general.try_attack(general.facing, _gather_enemy_dicts())
+
+	var enemy_dicts := _gather_enemy_dicts()
+	var enemy_near := false
+	for ed in enemy_dicts:
+		if ed["hp"] > 0 and general.global_position.distance_to(ed["position"]) <= 20.0:
+			enemy_near = true
+			break
+	battle_tracker.update(delta, enemy_near)
+
+	var player_dicts := _gather_player_dicts()
+	for camp in _camps:
+		camp.step(delta, player_dicts, CAMP_CENTER, CAMP_RADIUS)
+
+	var idx_by_type := {0: 0, 1: 0, 2: 0, 3: 0}
+	for s in _soldier_nodes:
+		var t := s.unit_state.type
+		var idx: int = idx_by_type.get(t, 0)
+		idx_by_type[t] = idx + 1
+		var slot := ArmyController.formation_slot(t, idx, general.global_position, general.move_heading)
+		s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
+
+	check_camp_entry(general.global_position)
+
+	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
+	var t := Time.get_ticks_msec() * 0.015
+	var gen_model := general.get_node_or_null("Model")
+	if gen_model != null:
+		gen_model.position.y = absf(sin(t)) * 0.18 if general.velocity.length_squared() > 0.1 else 0.0
+	for s in _soldier_nodes:
+		if s.visible and s.get_child_count() > 1:
+			var m := s.get_child(1) as Node3D
+			if m != null:
+				m.position.y = absf(sin(t + float(s.unit_state.id))) * 0.15 if s.velocity.length_squared() > 0.1 else 0.0
+
+
+func _gather_enemy_dicts() -> Array:
+	var arr: Array = []
+	for camp in _camps:
+		for e in camp.enemies:
+			arr.append({
+				"id": e.unit_state.id,
+				"position": e.global_position,
+				"radius": e.body_radius,
+				"hp": e.unit_state.hp,
+				"type": e.unit_state.type,
+				"returning": e.state == Enemy.State.RETURN,
+			})
+	return arr
+
+
+func _gather_player_dicts() -> Array:
+	var arr: Array = []
+	if general != null:
+		arr.append({
+			"id": 0,
+			"position": general.global_position,
+			"radius": 0.4,
+			"hp": general.unit_state.hp,
+			"type": CombatRules.UnitType.NONE,
+		})
+	for s in _soldier_nodes:
+		arr.append({
+			"id": s.unit_state.id,
+			"position": s.global_position,
+			"radius": 0.4,
+			"hp": s.unit_state.hp,
+			"type": s.unit_state.type,
+		})
+	return arr
+
+
+func _on_soldier_attacked(target_id: int, amount: int) -> void:
+	for camp in _camps:
+		for e in camp.enemies:
+			if e.unit_state.id == target_id:
+				var attacker_pos := general.global_position if general != null else e.global_position
+				for s in _soldier_nodes:
+					if s.current_target_id == target_id:
+						attacker_pos = s.global_position
+						if s.unit_state.type == CombatRules.UnitType.ARCHER:
+							_spawn_arrow(s.global_position, e.global_position)
+							sfx.play("bow")
+						else:
+							_play_swing_fx(s)
+							sfx.play("sword")
+						break
+				e.take_damage(amount)
+				_play_hit_fx(e, attacker_pos)
+				if e.unit_state.is_down():
+					e.visible = false
+				return
+
+
+func _on_enemy_attacked(target_id: int, amount: int) -> void:
+	var target_pos := general.global_position if (target_id == 0 and general != null) else Vector3.ZERO
+	if target_id != 0:
+		for s in _soldier_nodes:
+			if s.unit_state.id == target_id:
+				target_pos = s.global_position
+				break
+	for camp in _camps:
+		for e in camp.enemies:
+			if not e.unit_state.is_down() and e.unit_state.type == CombatRules.UnitType.ARCHER and e.state == Enemy.State.ATTACK:
+				if e.global_position.distance_to(target_pos) <= e.attack_range + 1.0:
+					_spawn_arrow(e.global_position, target_pos)
+					break
+
+	if target_id == 0 and general != null:
+		general.unit_state.take_damage(amount)
+		_play_hit_fx(general, general.global_position - general.facing)
+		if hud != null:
+			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+		if general.unit_state.is_down():
+			expedition.general_down()
+		return
+	for s in _soldier_nodes:
+		if s.unit_state.id == target_id:
+			s.unit_state.take_damage(amount)
+			_play_hit_fx(s, s.global_position)
+			if s.unit_state.is_down():
+				s.visible = false
+			if hud != null:
+				hud.on_army_changed(army)
+			return
+
+
+func _on_enemy_down(_id: int, gold: int) -> void:
+	economy.add_pending(gold)
+
+
+func _try_open_nearby_chest() -> void:
+	for cid in _chests.keys():
+		if general.global_position.distance_to(_chests[cid]["pos"]) <= 2.0:
+			if expedition.open_chest(cid) and hud != null:
+				sfx.play("gold")
+				hud.set_hint("Đã mở rương!")
+			return
+
+
+func _on_battle_ended() -> void:
+	if general != null:
+		general.unit_state.restore()
+		if hud != null:
+			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+	for camp in _camps:
+		camp.on_battle_ended()
+
+
+func _on_returned_to_camp() -> void:
+	army.restore_all()
+	for s in _soldier_nodes:
+		if not s.visible:
+			s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(-2.5, 2.5))
+		s.visible = true
+	for camp in _camps:
+		if not camp.is_boss_camp or not expedition.boss_defeated:
+			camp.respawn_all()
+		for e in camp.enemies:
+			e.visible = not e.unit_state.is_down()
+
+
+func _on_defeated() -> void:
+	if general != null:
+		general.global_position = CAMP_CENTER
+		general.unit_state.restore()
+		if hud != null:
+			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+	for camp in _camps:
+		camp.respawn_all()
+
+
+func _on_victory() -> void:
+	if hud != null:
+		hud.set_hint("CHIẾN THẮNG! Đã hạ trùm!")
+
+
+func check_camp_entry(general_pos: Vector3) -> void:
+	var in_camp := general_pos.distance_to(CAMP_CENTER) <= CAMP_RADIUS
+	if in_camp and not was_in_camp:
+		army.restore_all()
+		for s in _soldier_nodes:
+			if not s.visible:
+				s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(-2.5, 2.5))
+			s.visible = true
+		if not battle_tracker.in_battle():
+			expedition.return_to_camp()
+	was_in_camp = in_camp
+
+
+func _attach_glb(parent: Node3D, path: String) -> Node3D:
+	if ResourceLoader.exists(path):
+		var scene := load(path) as PackedScene
+		if scene != null:
+			var inst := scene.instantiate() as Node3D
+			parent.add_child(inst)
+			return inst
+	return null
+
+
+func _spawn_arrow(from_pos: Vector3, to_pos: Vector3) -> void:
+	var arrow := _place_glb("res://assets/models/arrow.glb", from_pos + Vector3(0, 1.0, 0))
+	if arrow == null:
+		return
+	arrow.look_at(to_pos + Vector3(0, 1.0, 0), Vector3.UP)
+	var tw := create_tween()
+	tw.tween_property(arrow, "position", to_pos + Vector3(0, 1.0, 0), 0.18)
+	tw.tween_callback(arrow.queue_free)
+
+
+func _play_hit_fx(node: Node3D, from_pos: Vector3 = Vector3.ZERO) -> void:
+	if node == null or not node.is_inside_tree():
+		return
+	var fx_target: Node3D = node
+	if node == general:
+		var m := node.get_node_or_null("Model") as Node3D
+		if m != null:
+			fx_target = m
+	else:
+		var push := Vector3(node.global_position.x - from_pos.x, 0.0, node.global_position.z - from_pos.z)
+		if push.length_squared() > 0.001:
+			node.global_position += push.normalized() * 1.1
+	var tw := create_tween()
+	tw.tween_property(fx_target, "scale", Vector3(1.25, 0.8, 1.25), 0.06)
+	tw.tween_property(fx_target, "scale", Vector3.ONE, 0.08)
+
+
+func _play_swing_fx(node: Node3D) -> void:
+	if node == null or not node.is_inside_tree():
+		return
+	var tw := create_tween()
+	tw.tween_property(node, "rotation:x", -0.35, 0.07)
+	tw.tween_property(node, "rotation:x", 0.0, 0.09)
+
+
+func _place_glb(path: String, pos: Vector3) -> Node3D:
+	if ResourceLoader.exists(path):
+		var scene := load(path) as PackedScene
+		if scene != null:
+			var inst := scene.instantiate() as Node3D
+			inst.position = pos
+			add_child(inst)
+			return inst
+	return null

@@ -1,0 +1,42 @@
+class_name UnitState
+extends RefCounted
+
+signal downed(id: int)
+
+var id: int = 0
+var type: int = CombatRules.UnitType.NONE
+var level: int = 1
+var base_hp: int = 100
+var max_hp: int = 100
+var hp: int = 100
+
+
+func _init(p_id: int = 0, p_type: int = CombatRules.UnitType.NONE, p_level: int = 1, p_base_hp: int = 100) -> void:
+	id = p_id
+	type = p_type
+	level = p_level
+	base_hp = p_base_hp
+	max_hp = CombatRules.max_hp(base_hp, level)
+	hp = max_hp
+
+
+func take_damage(amount: int) -> void:
+	if hp <= 0:
+		return
+	hp = maxi(0, hp - maxi(0, amount))
+	if hp <= 0:
+		downed.emit(id)
+
+
+func is_down() -> bool:
+	return hp <= 0
+
+
+func restore() -> void:
+	hp = max_hp
+
+
+func set_level(new_level: int) -> void:
+	level = new_level
+	max_hp = CombatRules.max_hp(base_hp, level)
+	hp = max_hp

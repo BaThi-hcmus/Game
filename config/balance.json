@@ -1,0 +1,114 @@
+{
+  "combat": {
+    "level_multiplier_step": 0.2,
+    "counter_multiplier": 1.5,
+    "neutral_multiplier": 1.0,
+    "body_radius": {
+      "default": 0.4,
+      "boss": 1.5
+    },
+    "battle_radius_m": 20.0,
+    "battle_end_delay_s": 3.0,
+    "camp_radius_m": 8.0
+  },
+  "initial_state": {
+    "banked_gold": 100,
+    "pending_gold": 0,
+    "units": {
+      "INFANTRY": { "count": 5, "level": 1 },
+      "ARCHER": { "count": 3, "level": 1 },
+      "CAVALRY": { "count": 0, "level": 1 }
+    }
+  },
+  "army": {
+    "max_soldiers": 30,
+    "max_level": 3,
+    "upgrade_cost": {
+      "2": 200,
+      "3": 500
+    }
+  },
+  "units": {
+    "GENERAL": {
+      "type": "NONE",
+      "hp": 300,
+      "damage": 25,
+      "cooldown": 0.8,
+      "range": 2.0,
+      "speed": 6.0,
+      "radius": 0.4
+    },
+    "INFANTRY": {
+      "type": "INFANTRY",
+      "hp": 100,
+      "damage": 10,
+      "cooldown": 1.0,
+      "range": 1.5,
+      "speed": 5.5,
+      "cost": 50,
+      "radius": 0.4
+    },
+    "ARCHER": {
+      "type": "ARCHER",
+      "hp": 60,
+      "damage": 9,
+      "cooldown": 1.4,
+      "range": 10.0,
+      "speed": 5.5,
+      "cost": 70,
+      "radius": 0.4
+    },
+    "CAVALRY": {
+      "type": "CAVALRY",
+      "hp": 130,
+      "damage": 14,
+      "cooldown": 1.2,
+      "range": 1.8,
+      "speed": 7.0,
+      "cost": 100,
+      "radius": 0.4
+    },
+    "ENEMY_MELEE": {
+      "type": "INFANTRY",
+      "hp": 80,
+      "damage": 8,
+      "cooldown": 1.2,
+      "range": 1.5,
+      "speed": 4.0,
+      "gold_drop": 10,
+      "radius": 0.4
+    },
+    "ENEMY_RANGED": {
+      "type": "ARCHER",
+      "hp": 50,
+      "damage": 7,
+      "cooldown": 1.6,
+      "range": 9.0,
+      "speed": 3.5,
+      "gold_drop": 15,
+      "radius": 0.4
+    },
+    "BOSS": {
+      "type": "CAVALRY",
+      "hp": 1500,
+      "damage": 30,
+      "cooldown": 1.5,
+      "range": 3.0,
+      "speed": 3.5,
+      "gold_reward": 500,
+      "radius": 1.5
+    }
+  },
+  "map": {
+    "camps": {
+      "camp_1": { "melee": 8, "ranged": 0 },
+      "camp_2": { "melee": 10, "ranged": 6 },
+      "camp_3": { "melee": 14, "ranged": 10 },
+      "boss_lair": { "boss": 1, "melee": 6, "ranged": 4 }
+    },
+    "chests": {
+      "chest_1": 100,
+      "chest_2": 200
+    }
+  }
+}
