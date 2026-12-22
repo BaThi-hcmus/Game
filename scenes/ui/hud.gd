@@ -8,9 +8,13 @@ var general_max_hp: int = 300
 var command_text: String = "Thủ"
 var army_summary: String = ""
 var wood_stored: int = 0
+var stone_stored: int = 0
+var iron_stored: int = 0
 
 signal buy_sawmill_pressed
 signal buy_woodcutter_pressed
+signal buy_ore_storage_pressed
+signal buy_miner_pressed
 
 var _shop_panel: PanelContainer
 
@@ -39,8 +43,16 @@ func _ready() -> void:
 	var btn_wc := Button.new()
 	btn_wc.text = "Mua Tiều phu (30 Vàng)"
 	btn_wc.pressed.connect(func(): buy_woodcutter_pressed.emit())
+	var btn_ore := Button.new()
+	btn_ore.text = "Mua Kho quặng & đá (60 Vàng)"
+	btn_ore.pressed.connect(func(): buy_ore_storage_pressed.emit())
+	var btn_miner := Button.new()
+	btn_miner.text = "Mua Thợ mỏ (35 Vàng)"
+	btn_miner.pressed.connect(func(): buy_miner_pressed.emit())
 	vbox.add_child(btn_mill)
 	vbox.add_child(btn_wc)
+	vbox.add_child(btn_ore)
+	vbox.add_child(btn_miner)
 	_shop_panel.add_child(vbox)
 	add_child(_shop_panel)
 	_refresh()
@@ -91,6 +103,6 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "Máu Tướng: %d/%d\nVàng giữ: %d | Vàng tạm: %d | Gỗ: %d\nLệnh [1-Tiến, 2-Thủ, 3-Rút] | [B] Cửa hàng: %s\n%s" % [
-		general_hp, general_max_hp, banked_gold, pending_gold, wood_stored, command_text, army_summary
+	_info_label.text = "Máu Tướng: %d/%d\nVàng giữ: %d | Vàng tạm: %d | Gỗ: %d | Đá: %d | Sắt: %d\nLệnh [1-Tiến, 2-Thủ, 3-Rút] | [B] Cửa hàng: %s\n%s" % [
+		general_hp, general_max_hp, banked_gold, pending_gold, wood_stored, stone_stored, iron_stored, command_text, army_summary
 	]

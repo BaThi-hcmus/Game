@@ -23,8 +23,11 @@ var _camps: Array[EnemyCamp] = []
 var _chests: Dictionary = {}
 var _resource_nodes: Array[Dictionary] = []
 var _woodcutters: Array[Dictionary] = []
+var _miners: Array[Dictionary] = []
 var _has_sawmill: bool = false
+var _has_ore_storage: bool = false
 var _sawmill_pos: Vector3 = Vector3(10, 0, 0)
+var _ore_storage_pos: Vector3 = Vector3(-10, 0, 0)
 var _next_enemy_id: int = 100
 
 
@@ -43,6 +46,8 @@ func _ready() -> void:
 		army.army_changed.connect(func(): hud.on_army_changed(army))
 		hud.buy_sawmill_pressed.connect(_on_buy_sawmill)
 		hud.buy_woodcutter_pressed.connect(_on_buy_woodcutter)
+		hud.buy_ore_storage_pressed.connect(_on_buy_ore_storage)
+		hud.buy_miner_pressed.connect(_on_buy_miner)
 
 	_spawn_environment_models()
 	_spawn_initial_army()
@@ -224,6 +229,7 @@ func _physics_process(delta: float) -> void:
 
 	check_camp_entry(general.global_position)
 	_step_woodcutters(delta)
+	_step_miners(delta)
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
 	var t := Time.get_ticks_msec() * 0.015
@@ -235,6 +241,13 @@ func _physics_process(delta: float) -> void:
 			var m := s.get_child(1) as Node3D
 			if m != null:
 				m.position.y = absf(sin(t + float(s.unit_state.id))) * 0.15 if s.velocity.length_squared() > 0.1 else 0.0
+	for camp in _camps:
+		for e in camp.enemies:
+			if e.visible and e.get_child_count() > 1:
+				var m := e.get_child(1) as Node3D
+				if m != null:
+					m.position.y = absf(sin(t + float(e.unit_state.id))) * 0.15 if e.velocity.length_squared() > 0.1 else 0.0
+	_step_resource_respawns(delta)
 
 
 func _gather_enemy_dicts() -> Array:
@@ -419,30 +432,41 @@ func _on_buy_woodcutter() -> void:
 
 
 func _step_woodcutters(delta: float) -> void:
+	var t := Time.get_ticks_msec() * 0.015
 	for wc in _woodcutters:
 		var n: Node3D = wc["node"]
 		if n == null: continue
 		if wc["state"] == "TO_TREE":
-			var target_pos := Vector3(24, 0, 0)
+			var target_rn: Dictionary = {}
 			for rn in _resource_nodes:
 				if rn["type"] == "wood" and rn["remaining"] > 0:
-					target_pos = rn["pos"]
+					target_rn = rn
 					break
+			if target_rn.is_empty():
+				n.position.y = 0.0
+				continue
+			var target_pos: Vector3 = target_rn["pos"]
 			var diff := target_pos - n.global_position
 			diff.y = 0
 			if diff.length() <= 1.5:
+				n.position.y = 0.0
 				wc["timer"] += delta
 				if wc["timer"] >= 2.0:
 					wc["timer"] = 0.0
-					wc["carry"] = 5
+					wc["carry"] = mini(5, target_rn["remaining"])
+					target_rn["remaining"] -= wc["carry"]
+					if target_rn["remaining"] <= 0:
+						_deplete_resource_node(target_rn)
 					wc["state"] = "TO_MILL"
 			else:
 				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
 				n.global_position += diff.normalized() * 4.5 * delta
+				n.position.y = absf(sin(t)) * 0.15
 		elif wc["state"] == "TO_MILL":
 			var diff := _sawmill_pos - n.global_position
 			diff.y = 0
 			if diff.length() <= 1.5:
+				n.position.y = 0.0
 				stockpile.add_stored("wood", wc["carry"])
 				wc["carry"] = 0
 				wc["state"] = "TO_TREE"
@@ -452,6 +476,110 @@ func _step_woodcutters(delta: float) -> void:
 			else:
 				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
 				n.global_position += diff.normalized() * 4.5 * delta
+				n.position.y = absf(sin(t)) * 0.15
+
+
+func _on_buy_ore_storage() -> void:
+	if _has_ore_storage:
+		if hud != null: hud.set_hint("Đã có Kho quặng & đá!")
+		return
+	if economy.spend(60):
+		_has_ore_storage = true
+		_place_glb("res://assets/models/ore_storage.glb", _ore_storage_pos)
+		sfx.play("gold")
+		if hud != null: hud.set_hint("Đã xây Kho quặng & đá!")
+	elif hud != null:
+		hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+
+
+func _on_buy_miner() -> void:
+	if not _has_ore_storage:
+		if hud != null: hud.set_hint("Cần mua Kho quặng & đá trước!")
+		return
+	if economy.spend(35):
+		var m := _place_glb("res://assets/models/miner.glb", _ore_storage_pos + Vector3(0, 0, 2))
+		_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
+		sfx.play("gold")
+		if hud != null: hud.set_hint("Đã thuê thêm 1 Thợ mỏ!")
+	elif hud != null:
+		hud.set_hint("Thiếu vàng (cần 35 Vàng)!")
+
+
+func _step_miners(delta: float) -> void:
+	var t := Time.get_ticks_msec() * 0.015
+	for m in _miners:
+		var n: Node3D = m["node"]
+		if n == null: continue
+		if m["state"] == "TO_ORE":
+			var target_rn: Dictionary = {}
+			for rn in _resource_nodes:
+				if (rn["type"] == "stone" or rn["type"] == "iron_ore") and rn["remaining"] > 0:
+					target_rn = rn
+					break
+			if target_rn.is_empty():
+				n.position.y = 0.0
+				continue
+			var target_pos: Vector3 = target_rn["pos"]
+			var diff := target_pos - n.global_position
+			diff.y = 0
+			if diff.length() <= 1.5:
+				n.position.y = 0.0
+				m["timer"] += delta
+				if m["timer"] >= 2.5:
+					m["timer"] = 0.0
+					m["carry"] = mini(5, target_rn["remaining"])
+					m["res"] = target_rn["type"]
+					target_rn["remaining"] -= m["carry"]
+					if target_rn["remaining"] <= 0:
+						_deplete_resource_node(target_rn)
+					m["state"] = "TO_STORAGE"
+			else:
+				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
+				n.global_position += diff.normalized() * 4.5 * delta
+				n.position.y = absf(sin(t)) * 0.15
+		elif m["state"] == "TO_STORAGE":
+			var diff := _ore_storage_pos - n.global_position
+			diff.y = 0
+			if diff.length() <= 1.5:
+				n.position.y = 0.0
+				stockpile.add_stored(m["res"], m["carry"])
+				m["carry"] = 0
+				m["state"] = "TO_ORE"
+				if hud != null:
+					hud.stone_stored = stockpile.stored("stone")
+					hud.iron_stored = stockpile.stored("iron_ore")
+					hud._refresh()
+			else:
+				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
+				n.global_position += diff.normalized() * 4.5 * delta
+				n.position.y = absf(sin(t)) * 0.15
+
+
+func _deplete_resource_node(rn: Dictionary) -> void:
+	rn["respawn_timer"] = 15.0
+	var node: Node3D = rn.get("node")
+	if node == null or not node.is_inside_tree():
+		return
+	var tw := create_tween()
+	if rn["type"] == "wood":
+		tw.tween_property(node, "rotation:z", PI * 0.5, 0.45)
+	else:
+		tw.tween_property(node, "scale", Vector3.ZERO, 0.35)
+	tw.tween_callback(func(): node.visible = false)
+
+
+func _step_resource_respawns(delta: float) -> void:
+	for rn in _resource_nodes:
+		if rn["remaining"] <= 0 and rn.has("respawn_timer"):
+			rn["respawn_timer"] -= delta
+			if rn["respawn_timer"] <= 0.0:
+				rn.erase("respawn_timer")
+				rn["remaining"] = 30 if rn["type"] == "iron_ore" else 40
+				var node: Node3D = rn.get("node")
+				if node != null:
+					node.rotation = Vector3.ZERO
+					node.scale = Vector3.ONE
+					node.visible = true
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:
