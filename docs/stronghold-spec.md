@@ -9,7 +9,7 @@ Các mục dưới đây chưa được chủ dự án duyệt. Đổi mục nà
 | Mã | Quyết định | Lý do |
 | --- | --- | --- |
 | QĐ1 | Thành xây ngay tại trại, lưới 20×20 ô, mỗi ô 2 m (40×40 m) | Một bản đồ, không cần chuyển cảnh |
-| QĐ2 | Lính đang có tự thu thập tài nguyên bằng lệnh mới (phím 4), không có dân công | Đúng yêu cầu “quân đi farm” |
+| QĐ2 | Thuê Tiều phu (`woodcutter.glb`) và Thợ mỏ (`miner.glb`) tự động khai thác từ Cửa hàng (`B`), bỏ phím 4 | Đúng trải nghiệm quản lý thành trì |
 | QĐ3 | 3 nguyên liệu thô (gỗ, đá, quặng sắt), 3 thành phẩm (ván, đá khối, thỏi sắt) | Đủ tạo chuỗi sản xuất, vẫn dễ hiểu |
 | QĐ4 | Quái có đợt tập kích vào thành, chỉ khi tướng ở nhà | Tường, cổng, tháp canh có tác dụng thật |
 | QĐ5 | Thua tập kích chỉ mất 20% tài nguyên trong kho, không mất công trình vĩnh viễn | Phạt vừa phải |
@@ -125,7 +125,7 @@ Mọi đồng hồ nhận `delta` từ ngoài vào để test được. `combat_
 | Mỏ đá | 16 | 40 | Gần bãi 1 và 2 |
 | Mỏ sắt | 10 | 30 | Gần bãi 3 và hang trùm |
 
-- **Luồng chính:** về thành thì tài nguyên tạm vào kho, các điểm đầy lại. Điểm cạn hiện mô hình cạn.
+- **Luồng chính:** cây và mỏ đá/sắt khi cạn có hiệu ứng đổ/thu nhỏ rồi ẩn đi và tự hồi lại sau 15 giây. Tiều phu và thợ mỏ tự động khai thác mang về kho (`sawmill.glb`, `ore_storage.glb`).
 - **AC18.1:** Given kho gỗ 190, sức chứa 200, tạm 40, When về thành, Then kho 200, tạm 0, báo mất 30.
 - **AC18.2:** Given gỗ tạm 50, When tướng gục, Then gỗ tạm 0, gỗ trong kho không đổi.
 

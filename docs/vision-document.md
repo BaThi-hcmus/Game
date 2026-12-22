@@ -142,7 +142,7 @@ Ngân sách hiệu năng chung: mục A4. Mã use case giữ như bản trước
 - **Mục tiêu:** điều khiển tướng mượt trên bản đồ. **Không làm:** nhảy, lướt, xoay camera.
 - **File:** `scenes/general/`, `scenes/map/`.
 - **Giao diện:** node `General` (CharacterBody3D); hàm thuần `move_vector(input: Vector2) -> Vector3`; signal `moved(position, direction)`.
-- **Luồng chính:** WASD đi theo hướng camera. Camera nhìn chéo từ trên, bám theo tướng, không xoay.
+- **Luồng chính:** WASD đi theo hướng camera. Giữ chuột phải kéo để xoay góc nhìn 3D (yaw/pitch), cuộn chuột để thu phóng. Camera bám theo tướng.
 - **Ngoại lệ:** hai phím vuông góc vẫn đi 6 m/s. Hai phím ngược nhau thì trục đó đứng yên. Gặp vật cản thì trượt dọc theo.
 - **AC02.1:** Given bãi trống, When giữ W và D trong 1 giây, Then tướng đi 6 m, sai số 0,1 m.
 - **AC02.2:** Given sát tường, When đi vào tường 3 giây, Then tướng không lọt qua.

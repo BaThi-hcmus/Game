@@ -23,7 +23,9 @@ var _hint_label: Label
 
 
 func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_label = Label.new()
+	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_label.position = Vector2(20, 20)
 	_info_label.add_theme_font_size_override("font_size", 20)
 	add_child(_info_label)

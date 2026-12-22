@@ -14,6 +14,22 @@ var facing: Vector3 = Vector3.FORWARD
 var move_heading: Vector3 = Vector3.FORWARD
 var cooldown_remaining: float = 0.0
 var is_defeated: bool = false
+var cam_yaw: float = 0.0
+var cam_pitch: float = -0.75
+var target_yaw: float = 0.0
+var target_pitch: float = -0.75
+var cam_dist: float = 18.0
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+		target_yaw -= event.relative.x * 0.006
+		target_pitch = clampf(target_pitch - event.relative.y * 0.006, -1.35, -0.25)
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_dist = maxf(6.0, cam_dist - 1.5)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_dist = minf(36.0, cam_dist + 1.5)
 
 
 static func move_vector(input: Vector2) -> Vector3:
@@ -32,7 +48,20 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	step_move(input, delta)
+	var rot_input := input.rotated(-cam_yaw)
+	step_move(rot_input, delta)
+	_update_camera(delta)
+
+
+func _update_camera(delta: float) -> void:
+	var cam := get_node_or_null("Camera3D") as Camera3D
+	if cam == null:
+		return
+	cam_yaw = lerpf(cam_yaw, target_yaw, minf(1.0, delta * 14.0))
+	cam_pitch = lerpf(cam_pitch, target_pitch, minf(1.0, delta * 14.0))
+	var offset := Vector3(0, 0, cam_dist).rotated(Vector3.RIGHT, cam_pitch).rotated(Vector3.UP, cam_yaw)
+	cam.position = Vector3(0, 1.2, 0) + offset
+	cam.look_at(global_position + Vector3(0, 1.2, 0), Vector3.UP)
 
 
 func step_move(input: Vector2, _delta: float) -> void:
