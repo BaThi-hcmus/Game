@@ -7,6 +7,9 @@ const CAMP_RADIUS := 8.0
 var economy: Economy = Economy.new()
 var army: Army = Army.new()
 var expedition: Expedition
+var stockpile: Stockpile = Stockpile.new()
+var construction: Construction = Construction.new()
+var harvest: Harvest = Harvest.new()
 var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
@@ -18,6 +21,10 @@ var was_in_camp: bool = true
 var _soldier_nodes: Array[Soldier] = []
 var _camps: Array[EnemyCamp] = []
 var _chests: Dictionary = {}
+var _resource_nodes: Array[Dictionary] = []
+var _woodcutters: Array[Dictionary] = []
+var _has_sawmill: bool = false
+var _sawmill_pos: Vector3 = Vector3(10, 0, 0)
 var _next_enemy_id: int = 100
 
 
@@ -34,11 +41,14 @@ func _ready() -> void:
 		economy.gold_changed.connect(hud.on_gold_changed)
 		army_controller.command_changed.connect(hud.on_command_changed)
 		army.army_changed.connect(func(): hud.on_army_changed(army))
+		hud.buy_sawmill_pressed.connect(_on_buy_sawmill)
+		hud.buy_woodcutter_pressed.connect(_on_buy_woodcutter)
 
 	_spawn_environment_models()
 	_spawn_initial_army()
 	_spawn_camps()
 	_spawn_chests()
+	_spawn_resource_nodes()
 
 	if hud != null:
 		hud.on_gold_changed(economy.banked, economy.pending)
@@ -52,9 +62,10 @@ func _spawn_environment_models() -> void:
 		if m != null:
 			m.name = "Model"
 	_place_glb("res://assets/models/camp_zone_ring.glb", CAMP_CENTER)
-	_place_glb("res://assets/models/camp_tent.glb", Vector3(-3.5, 0, -2.5))
-	_place_glb("res://assets/models/camp_fire.glb", Vector3(2.5, 0, -1.5))
-	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -5.0))
+	_place_glb("res://assets/models/town_hall_lv1.glb", CAMP_CENTER)
+	_place_glb("res://assets/models/camp_tent.glb", Vector3(-6.5, 0, -4.5))
+	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
+	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
 	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -82.0))
 	var ground_mesh := get_node_or_null("Ground/MeshInstance3D")
 	if ground_mesh != null:
@@ -152,6 +163,23 @@ func _spawn_chests() -> void:
 	_chests["chest_2"] = {"pos": Vector3(24, 0, -60), "node": _place_glb("res://assets/models/treasure_chest.glb", Vector3(24, 0, -60))}
 
 
+func _spawn_resource_nodes() -> void:
+	for i in range(30):
+		var angle := float(i) * TAU / 30.0
+		var r := 24.0 + float(i % 3) * 4.0
+		var pos := Vector3(cos(angle) * r, 0, sin(angle) * r)
+		var n := _place_glb("res://assets/models/resource_tree.glb", pos)
+		_resource_nodes.append({"type": "wood", "pos": pos, "remaining": 40, "node": n})
+	for i in range(16):
+		var pos := Vector3(-28.0 + float(i % 4) * 5.0, 0, -36.0 - float(i / 4) * 5.0)
+		var n := _place_glb("res://assets/models/resource_rock.glb", pos)
+		_resource_nodes.append({"type": "stone", "pos": pos, "remaining": 40, "node": n})
+	for i in range(10):
+		var pos := Vector3(22.0 + float(i % 3) * 5.0, 0, -64.0 - float(i / 3) * 5.0)
+		var n := _place_glb("res://assets/models/resource_iron.glb", pos)
+		_resource_nodes.append({"type": "iron_ore", "pos": pos, "remaining": 30, "node": n})
+
+
 func _physics_process(delta: float) -> void:
 	if general == null:
 		return
@@ -165,6 +193,9 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_action_just_pressed("cmd_retreat"):
 		army_controller.set_command(CombatRules.Command.RETREAT)
 		sfx.play("retreat")
+	elif Input.is_action_just_pressed("barracks"):
+		if hud != null:
+			hud.toggle_shop()
 	elif Input.is_action_just_pressed("interact"):
 		_try_open_nearby_chest()
 	elif Input.is_action_just_pressed("attack"):
@@ -192,6 +223,7 @@ func _physics_process(delta: float) -> void:
 		s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
 
 	check_camp_entry(general.global_position)
+	_step_woodcutters(delta)
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
 	var t := Time.get_ticks_msec() * 0.015
@@ -349,6 +381,7 @@ func _on_victory() -> void:
 func check_camp_entry(general_pos: Vector3) -> void:
 	var in_camp := general_pos.distance_to(CAMP_CENTER) <= CAMP_RADIUS
 	if in_camp and not was_in_camp:
+		stockpile.bank_pending()
 		army.restore_all()
 		for s in _soldier_nodes:
 			if not s.visible:
@@ -357,6 +390,68 @@ func check_camp_entry(general_pos: Vector3) -> void:
 		if not battle_tracker.in_battle():
 			expedition.return_to_camp()
 	was_in_camp = in_camp
+
+
+func _on_buy_sawmill() -> void:
+	if _has_sawmill:
+		if hud != null: hud.set_hint("Đã có Nhà máy gỗ!")
+		return
+	if economy.spend(60):
+		_has_sawmill = true
+		_place_glb("res://assets/models/sawmill.glb", _sawmill_pos)
+		sfx.play("gold")
+		if hud != null: hud.set_hint("Đã xây Nhà máy gỗ!")
+	elif hud != null:
+		hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+
+
+func _on_buy_woodcutter() -> void:
+	if not _has_sawmill:
+		if hud != null: hud.set_hint("Cần mua Nhà máy gỗ trước!")
+		return
+	if economy.spend(30):
+		var wc := _place_glb("res://assets/models/woodcutter.glb", _sawmill_pos + Vector3(0, 0, 2))
+		_woodcutters.append({"node": wc, "state": "TO_TREE", "timer": 0.0, "carry": 0})
+		sfx.play("gold")
+		if hud != null: hud.set_hint("Đã thuê thêm 1 Tiều phu!")
+	elif hud != null:
+		hud.set_hint("Thiếu vàng (cần 30 Vàng)!")
+
+
+func _step_woodcutters(delta: float) -> void:
+	for wc in _woodcutters:
+		var n: Node3D = wc["node"]
+		if n == null: continue
+		if wc["state"] == "TO_TREE":
+			var target_pos := Vector3(24, 0, 0)
+			for rn in _resource_nodes:
+				if rn["type"] == "wood" and rn["remaining"] > 0:
+					target_pos = rn["pos"]
+					break
+			var diff := target_pos - n.global_position
+			diff.y = 0
+			if diff.length() <= 1.5:
+				wc["timer"] += delta
+				if wc["timer"] >= 2.0:
+					wc["timer"] = 0.0
+					wc["carry"] = 5
+					wc["state"] = "TO_MILL"
+			else:
+				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
+				n.global_position += diff.normalized() * 4.5 * delta
+		elif wc["state"] == "TO_MILL":
+			var diff := _sawmill_pos - n.global_position
+			diff.y = 0
+			if diff.length() <= 1.5:
+				stockpile.add_stored("wood", wc["carry"])
+				wc["carry"] = 0
+				wc["state"] = "TO_TREE"
+				if hud != null:
+					hud.wood_stored = stockpile.stored("wood")
+					hud._refresh()
+			else:
+				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
+				n.global_position += diff.normalized() * 4.5 * delta
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:

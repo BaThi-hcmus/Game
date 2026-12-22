@@ -1,0 +1,12 @@
+{
+  "base_capacity": 200,
+  "warehouse_bonus": 300,
+  "carry_per_soldier": 20,
+  "gather_interval_s": 2.0,
+  "max_workers_per_node": 8,
+  "nodes": {
+    "tree": { "resource": "wood", "count": 30, "amount": 40 },
+    "rock": { "resource": "stone", "count": 16, "amount": 40 },
+    "iron": { "resource": "iron_ore", "count": 10, "amount": 30 }
+  }
+}

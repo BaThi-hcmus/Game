@@ -53,7 +53,7 @@
       "hp": 60,
       "damage": 9,
       "cooldown": 1.4,
-      "range": 10.0,
+      "range": 15.0,
       "speed": 5.5,
       "cost": 70,
       "radius": 0.4

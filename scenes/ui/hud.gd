@@ -7,6 +7,12 @@ var general_hp: int = 300
 var general_max_hp: int = 300
 var command_text: String = "Thủ"
 var army_summary: String = ""
+var wood_stored: int = 0
+
+signal buy_sawmill_pressed
+signal buy_woodcutter_pressed
+
+var _shop_panel: PanelContainer
 
 var _info_label: Label
 var _hint_label: Label
@@ -22,6 +28,21 @@ func _ready() -> void:
 	_hint_label.position = Vector2(20, 120)
 	_hint_label.add_theme_font_size_override("font_size", 18)
 	add_child(_hint_label)
+
+	_shop_panel = PanelContainer.new()
+	_shop_panel.position = Vector2(20, 160)
+	_shop_panel.visible = false
+	var vbox := VBoxContainer.new()
+	var btn_mill := Button.new()
+	btn_mill.text = "Mua Nhà máy gỗ (60 Vàng)"
+	btn_mill.pressed.connect(func(): buy_sawmill_pressed.emit())
+	var btn_wc := Button.new()
+	btn_wc.text = "Mua Tiều phu (30 Vàng)"
+	btn_wc.pressed.connect(func(): buy_woodcutter_pressed.emit())
+	vbox.add_child(btn_mill)
+	vbox.add_child(btn_wc)
+	_shop_panel.add_child(vbox)
+	add_child(_shop_panel)
 	_refresh()
 
 
@@ -39,6 +60,8 @@ func on_command_changed(cmd: int) -> void:
 			command_text = "Thủ"
 		CombatRules.Command.RETREAT:
 			command_text = "Rút"
+		CombatRules.Command.HARVEST:
+			command_text = "Thu thập"
 	_refresh()
 
 
@@ -57,6 +80,9 @@ func on_army_changed(army: Army) -> void:
 	_refresh()
 
 
+func toggle_shop() -> void:
+	if _shop_panel != null:
+		_shop_panel.visible = not _shop_panel.visible
 func set_hint(text: String) -> void:
 	if _hint_label != null:
 		_hint_label.text = text
@@ -65,6 +91,6 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "Máu Tướng: %d/%d\nVàng giữ: %d | Vàng tạm: %d\nLệnh [1-Tiến, 2-Thủ, 3-Rút]: %s\n%s" % [
-		general_hp, general_max_hp, banked_gold, pending_gold, command_text, army_summary
+	_info_label.text = "Máu Tướng: %d/%d\nVàng giữ: %d | Vàng tạm: %d | Gỗ: %d\nLệnh [1-Tiến, 2-Thủ, 3-Rút] | [B] Cửa hàng: %s\n%s" % [
+		general_hp, general_max_hp, banked_gold, pending_gold, wood_stored, command_text, army_summary
 	]

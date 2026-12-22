@@ -2,7 +2,7 @@ class_name CombatRules
 extends RefCounted
 
 enum UnitType { NONE, INFANTRY, ARCHER, CAVALRY }
-enum Command { ADVANCE, HOLD, RETREAT }
+enum Command { ADVANCE, HOLD, RETREAT, HARVEST }
 
 const LEVEL_STEP := 0.2
 const COUNTER_MULT := 1.5
@@ -32,13 +32,15 @@ static func counter_multiplier(attacker_type: int, target_type: int) -> float:
 	return NEUTRAL_MULT
 
 
-static func damage(base: int, level: int, attacker_type: int, target_type: int) -> int:
-	var raw: float = float(base) * level_multiplier(level) * counter_multiplier(attacker_type, target_type)
+static func damage(base: int, level: int, attacker_type: int, target_type: int, weapon: int = 0) -> int:
+	var w_mult: float = 1.0 + 0.1 * float(maxi(0, weapon))
+	var raw: float = float(base) * level_multiplier(level) * w_mult * counter_multiplier(attacker_type, target_type)
 	return int(floor(raw + 0.5))
 
 
-static func max_hp(base: int, level: int) -> int:
-	var raw: float = float(base) * level_multiplier(level)
+static func max_hp(base: int, level: int, armor: int = 0) -> int:
+	var a_mult: float = 1.0 + 0.1 * float(maxi(0, armor))
+	var raw: float = float(base) * level_multiplier(level) * a_mult
 	return int(floor(raw + 0.5))
 
 

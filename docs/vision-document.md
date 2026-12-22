@@ -95,7 +95,7 @@ Chơi thử ngay sau M3 và M4. Nếu điều khiển quân chưa ổn thì sử
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Tướng | không | 300 | 25 | 0,8 | 2 | 6 | không |
 | Bộ binh | Bộ | 100 | 10 | 1,0 | 1,5 | 5,5 | giá 50 |
-| Cung thủ | Cung | 60 | 9 | 1,4 | 10 | 5,5 | giá 70 |
+| Cung thủ | Cung | 60 | 9 | 1,4 | 15 | 5,5 | giá 70 |
 | Kỵ binh | Kỵ | 130 | 14 | 1,2 | 1,8 | 7 | giá 100 |
 | Quái cận chiến | Bộ | 80 | 8 | 1,2 | 1,5 | 4 | rơi 10 |
 | Quái đánh xa | Cung | 50 | 7 | 1,6 | 9 | 3,5 | rơi 15 |
@@ -177,7 +177,7 @@ Ngân sách hiệu năng chung: mục A4. Mã use case giữ như bản trước
 - **File:** `scenes/soldiers/`, `scenes/general/`.
 - **Giao diện:** `enum Command {ADVANCE, HOLD, RETREAT}`; signal `command_changed(command)`; `formation_slot(type, index, general_pos, heading) -> Vector3`.
 - **Luồng chính:** phím 1 Tiến, 2 Thủ, 3 Rút, áp dụng cho mọi lính còn sống và hiện trên màn hình. Mặc định là Thủ.
-  - **Tiến:** chỉ xét quái cách tướng không quá 12 m. **\[mới\]** Mỗi lính chọn con gần mình nhất trong số đó. Không có thì theo tướng.
+  - **Tiến:** chọn quái cách tướng không quá 12 m (gần mình nhất). Khi đã khóa mục tiêu thì đánh đến khi mục tiêu gục hoặc người chơi đổi sang Thủ/Rút (không bỏ dở để chạy theo tướng). Không có mục tiêu thì theo tướng.
   - **Thủ:** giữ đội hình trong 6 m quanh tướng, chỉ đánh quái đã ở trong tầm mình. Lính cận chiến không đuổi theo.
   - **Rút:** chạy về đội hình và không đánh, vẫn nhận sát thương.
 - **Đội hình:** bộ binh trước, kỵ binh hai cánh, cung thủ sau. Đội hình chỉ xoay theo hướng di chuyển; tướng quay để đánh thì không xoay.

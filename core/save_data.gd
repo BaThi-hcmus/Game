@@ -1,7 +1,7 @@
 class_name SaveData
 extends RefCounted
 
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 const DEFAULT_PATH := "user://save.json"
 
 
@@ -10,12 +10,15 @@ static func new_game() -> Dictionary:
 		"version": SAVE_VERSION,
 		"gold": 100,
 		"units": {
-			"infantry": {"count": 5, "level": 1},
-			"archer": {"count": 3, "level": 1},
-			"cavalry": {"count": 0, "level": 1},
+			"infantry": {"count": 5, "level": 1, "weapon": 0, "armor": 0},
+			"archer": {"count": 3, "level": 1, "weapon": 0, "armor": 0},
+			"cavalry": {"count": 0, "level": 1, "weapon": 0, "armor": 0},
 		},
 		"chests_opened": [],
 		"boss_defeated": false,
+		"stock": {"wood": 0, "stone": 0, "iron_ore": 0, "plank": 0, "stone_block": 0, "iron_ingot": 0},
+		"buildings": [{"id": 1, "type": "town_hall", "cell": [9, 9], "rot": 0, "level": 1, "ruined": false, "build_left": 0.0, "queue": 0, "progress": 0.0}],
+		"raid": {"counter": 0, "next_wave": 1, "seed": 12345},
 	}
 
 
@@ -44,10 +47,38 @@ static func read(path: String = DEFAULT_PATH) -> Dictionary:
 		return {"ok": false, "error": "Corrupt JSON"}
 
 	var d: Dictionary = json.data
+	if int(d.get("version", 0)) == 1 and _validate_v1(d):
+		DirAccess.copy_absolute(ProjectSettings.globalize_path(path), ProjectSettings.globalize_path(path + ".v1.bak"))
+		d = _migrate_v1_to_v2(d)
+		write(d, path)
+		return {"ok": true, "state": d}
+
 	if not _validate_state(d):
 		return {"ok": false, "error": "Invalid save schema or values"}
 
 	return {"ok": true, "state": d}
+
+
+static func _validate_v1(d: Dictionary) -> bool:
+	if not d.has("gold") or int(d["gold"]) < 0:
+		return false
+	if not d.has("units") or not (d["units"] is Dictionary):
+		return false
+	for k in ["infantry", "archer", "cavalry"]:
+		if not d["units"].has(k):
+			return false
+	return true
+
+
+static func _migrate_v1_to_v2(d: Dictionary) -> Dictionary:
+	var v2 := new_game()
+	v2["gold"] = int(d["gold"])
+	v2["chests_opened"] = d.get("chests_opened", [])
+	v2["boss_defeated"] = d.get("boss_defeated", false)
+	for k in ["infantry", "archer", "cavalry"]:
+		v2["units"][k]["count"] = int(d["units"][k]["count"])
+		v2["units"][k]["level"] = int(d["units"][k]["level"])
+	return v2
 
 
 static func continue_game(path: String = DEFAULT_PATH) -> Dictionary:

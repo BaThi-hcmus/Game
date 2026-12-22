@@ -31,7 +31,7 @@ func setup(p_state: UnitState) -> void:
 		CombatRules.UnitType.ARCHER:
 			base_damage = 9
 			cooldown = 1.4
-			attack_range = 10.0
+			attack_range = 15.0
 			move_speed = 5.5
 		CombatRules.UnitType.CAVALRY:
 			base_damage = 14
@@ -59,11 +59,18 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 		_move_towards(slot_pos, delta, general_pos)
 		return
 
-	var s_dict := {
-		"position": global_position,
-		"range": attack_range,
-	}
-	var target_id := CombatRules.pick_target(s_dict, command, general_pos, enemies)
+	var target_id := -1
+	if command == CombatRules.Command.ADVANCE and current_target_id >= 0:
+		for e in enemies:
+			if e.get("id", -1) == current_target_id and e.get("hp", 0) > 0 and not e.get("returning", false):
+				target_id = current_target_id
+				break
+	if target_id < 0:
+		var s_dict := {
+			"position": global_position,
+			"range": attack_range,
+		}
+		target_id = CombatRules.pick_target(s_dict, command, general_pos, enemies)
 	current_target_id = target_id
 
 	if target_id < 0:
