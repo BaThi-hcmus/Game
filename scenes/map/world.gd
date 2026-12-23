@@ -39,6 +39,8 @@ var _sky_mat: ProceduralSkyMaterial = null
 var _sun_light: DirectionalLight3D = null
 var _clouds: Array[MeshInstance3D] = []
 var _next_enemy_id: int = 100
+var _current_user: String = "Khách"
+var _save_path: String = ""
 
 
 func _ready() -> void:
@@ -73,6 +75,11 @@ func _ready() -> void:
 		hud.on_gold_changed(economy.banked, economy.pending)
 		hud.on_army_changed(army)
 		hud.on_command_changed(army_controller.current_command)
+
+	var auth := AuthOverlay.new()
+	add_child(auth)
+	get_tree().paused = true
+	auth.authenticated.connect(_on_authenticated)
 
 
 func _spawn_environment_models() -> void:
@@ -444,6 +451,7 @@ func _on_returned_to_camp() -> void:
 			camp.respawn_all()
 		for e in camp.enemies:
 			e.visible = not e.unit_state.is_down()
+	_auto_save()
 
 
 func _on_defeated() -> void:
@@ -491,6 +499,7 @@ func _on_buy_woodcutter() -> void:
 		_woodcutters.append({"node": wc, "state": "TO_TREE", "timer": 0.0, "carry": 0})
 		sfx.play("gold")
 		if hud != null: hud.set_hint("Đã thuê thêm 1 Tiều phu!")
+		_auto_save()
 	elif hud != null:
 		hud.set_hint("Thiếu vàng (cần 30 Vàng)!")
 
@@ -580,6 +589,7 @@ func _on_buy_miner() -> void:
 		_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
 		sfx.play("gold")
 		if hud != null: hud.set_hint("Đã thuê thêm 1 Thợ mỏ!")
+		_auto_save()
 	elif hud != null:
 		hud.set_hint("Thiếu vàng (cần 35 Vàng)!")
 
@@ -668,6 +678,7 @@ func _on_recruit_pressed(unit_type: int) -> void:
 		_create_soldier(units[units.size() - 1])
 		sfx.play("gold")
 		if hud != null: hud.set_hint("Đã tuyển thêm 1 lính!")
+		_auto_save()
 	elif hud != null:
 		hud.set_hint("Không đủ vàng hoặc đã đủ 30 lính!")
 
@@ -750,6 +761,7 @@ func _confirm_place_building() -> void:
 			hud._refresh()
 			hud.set_hint("Đã đặt công trình!")
 		_cancel_place_building()
+		_auto_save()
 	elif hud != null:
 		hud.set_hint("Không thể đặt ở đây hoặc thiếu tài nguyên!")
 
@@ -1030,6 +1042,107 @@ func _add_wall_collider(parent: Node3D, size: Vector3) -> void:
 
 func _add_box_collider(_parent: Node3D, _size: Vector3) -> void:
 	pass
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
+		_auto_save()
+
+
+func _on_authenticated(username: String, save_path: String) -> void:
+	_current_user = username
+	_save_path = save_path
+	get_tree().paused = false
+	if _save_path != "":
+		var res := SaveData.read(_save_path)
+		if res["ok"]:
+			var st: Dictionary = res["state"]
+			economy.banked = int(st.get("gold", 100))
+			var stk: Dictionary = st.get("stock", {})
+			for id in Stockpile.IDS:
+				stockpile.add_stored(id, int(stk.get(id, 0)), true)
+			expedition.boss_defeated = bool(st.get("boss_defeated", false))
+
+			# Restore extra soldiers
+			var u_map: Dictionary = st.get("units", {})
+			var extra_inf := maxi(0, int(u_map.get("infantry", {}).get("count", 5)) - army.count(CombatRules.UnitType.INFANTRY))
+			var extra_arc := maxi(0, int(u_map.get("archer", {}).get("count", 3)) - army.count(CombatRules.UnitType.ARCHER))
+			var extra_cav := maxi(0, int(u_map.get("cavalry", {}).get("count", 0)) - army.count(CombatRules.UnitType.CAVALRY))
+			for i in range(extra_inf): _create_soldier(army.add_unit(CombatRules.UnitType.INFANTRY))
+			for i in range(extra_arc): _create_soldier(army.add_unit(CombatRules.UnitType.ARCHER))
+			for i in range(extra_cav): _create_soldier(army.add_unit(CombatRules.UnitType.CAVALRY))
+
+			# Restore buildings
+			for b in st.get("buildings", []):
+				var bt: String = b.get("type", "")
+				if bt != "" and bt != "town_hall":
+					var cell := Vector2i(int(b["cell"][0]), int(b["cell"][1]))
+					var rot := int(b.get("rot", 0))
+					var bid := construction.grid.can_place(bt, cell, rot)
+					if bid == OK:
+						var new_id := int(b.get("id", 100))
+						construction.grid.place(new_id, bt, cell, rot)
+						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": int(b.get("level", 1)), "hp": 500, "max_hp": 500, "ruined": false, "build_left": 0.0, "paid": {}}
+						var wpos := _placement_world_pos(bt, cell, rot)
+						if bt == "sawmill": _sawmill_pos = wpos
+						elif bt == "stoneworks": _ore_storage_pos = wpos
+						var mname := bt if bt != "watchtower" else "watchtower_lv1"
+						if bt == "wall_wood":
+							var wn := _place_wall_wood_4(wpos)
+							wn.rotation_degrees.y = float(rot)
+						else:
+							var bn := _place_glb("res://assets/models/%s.glb" % mname, wpos)
+							if bn != null: bn.rotation_degrees.y = float(rot)
+						if bt == "watchtower": _watchtowers.append({"pos": wpos, "cooldown": 0.0})
+
+			# Restore workers
+			var wk: Dictionary = st.get("workers", {})
+			for i in range(int(wk.get("woodcutter", 0))):
+				var wc := _place_glb("res://assets/models/woodcutter.glb", _sawmill_pos + Vector3(0, 0, 2))
+				_woodcutters.append({"node": wc, "state": "TO_TREE", "timer": 0.0, "carry": 0})
+			for i in range(int(wk.get("miner", 0))):
+				var m := _place_glb("res://assets/models/miner.glb", _ore_storage_pos + Vector3(0, 0, 2))
+				_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
+
+			if hud != null:
+				hud.wood_stored = stockpile.stored("wood")
+				hud.stone_stored = stockpile.stored("stone")
+				hud.iron_stored = stockpile.stored("iron_ore")
+				hud.on_gold_changed(economy.banked, economy.pending)
+				hud.on_army_changed(army)
+		else:
+			_auto_save()
+		stockpile.changed.connect(_auto_save)
+		economy.gold_changed.connect(func(_b, _p): _auto_save())
+	if hud != null:
+		hud.set_hint("👤 Tài khoản: %s" % _current_user)
+
+
+func _auto_save() -> void:
+	if _save_path == "":
+		return
+	var st := SaveData.new_game()
+	st["gold"] = economy.banked
+	st["boss_defeated"] = expedition.boss_defeated
+	st["chests_opened"] = expedition.chests_opened
+	st["units"] = {
+		"infantry": {"count": army.count(CombatRules.UnitType.INFANTRY), "level": army.level_of(CombatRules.UnitType.INFANTRY), "weapon": 0, "armor": 0},
+		"archer": {"count": army.count(CombatRules.UnitType.ARCHER), "level": army.level_of(CombatRules.UnitType.ARCHER), "weapon": 0, "armor": 0},
+		"cavalry": {"count": army.count(CombatRules.UnitType.CAVALRY), "level": army.level_of(CombatRules.UnitType.CAVALRY), "weapon": 0, "armor": 0},
+	}
+	for id in Stockpile.IDS:
+		st["stock"][id] = stockpile.stored(id)
+	var blist: Array = []
+	for id in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[id]
+		blist.append({
+			"id": id, "type": b["type"], "cell": [b["cell"].x, b["cell"].y],
+			"rot": b["rot"], "level": b["level"], "ruined": b["ruined"],
+			"build_left": b["build_left"], "queue": 0, "progress": 0.0
+		})
+	st["buildings"] = blist
+	st["workers"] = {"woodcutter": _woodcutters.size(), "miner": _miners.size()}
+	SaveData.write(st, _save_path)
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:
