@@ -5,6 +5,47 @@ enum Surface { GRASS, ROCK, DIRT, SAND, WATER }
 
 var _noise: FastNoiseLite
 var _cfg: Dictionary
+var _owned_plots: Dictionary = {}
+
+
+func set_owned_plots(plots: Dictionary) -> void:
+	_owned_plots = plots.duplicate()
+
+
+func _distance_to_city(x: float, z: float) -> float:
+	if _owned_plots.is_empty():
+		return CityZone.distance_to_edge(Vector3(x, 0.0, z))
+	var best := INF
+	for pv in _owned_plots.keys():
+		var plot: Vector2i = pv
+		var min_x := -20.0 + float(plot.x) * 20.0
+		var max_x := min_x + 20.0
+		var min_z := -20.0 + float(plot.y) * 20.0
+		var max_z := min_z + 20.0
+		var dx := 0.0
+		if x < min_x: dx = min_x - x
+		elif x > max_x: dx = x - max_x
+		var dz := 0.0
+		if z < min_z: dz = min_z - z
+		elif z > max_z: dz = z - max_z
+		if dx == 0.0 and dz == 0.0:
+			return 0.0
+		var d := sqrt(dx * dx + dz * dz)
+		if d < best:
+			best = d
+	return best
+
+
+func raw_is_water_at(x: float, z: float) -> bool:
+	var rz := -30.0 + 12.0 * sin(x * 0.03)
+	if absf(z - rz) < 5.2 and CityZone.distance_to_edge(Vector3(x, 0.0, z)) > 4.0:
+		return true
+	for lake in _cfg.get("lakes", []):
+		var lc: Array = lake["center"]
+		var r: float = lake["radius"]
+		if Vector2(x - float(lc[0]), z - float(lc[1])).length() < r + 1.0:
+			return true
+	return false
 
 
 func _init(cfg: Dictionary = {}, seed_val: int = 20261223) -> void:
@@ -17,7 +58,7 @@ func _init(cfg: Dictionary = {}, seed_val: int = 20261223) -> void:
 
 
 func height_at(x: float, z: float) -> float:
-	var dist_city := CityZone.distance_to_edge(Vector3(x, 0, z))
+	var dist_city := _distance_to_city(x, z)
 	if dist_city <= 0.001:
 		return 0.0
 	var city_blend := smoothstep(0.0, 24.0, dist_city)
@@ -43,10 +84,10 @@ func height_at(x: float, z: float) -> float:
 	# Keep dry land >= 0.0 so noise valleys never flood under the water plane
 	h = maxf(0.0, h)
 
-	# Winding river
+	# Winding river (keep river channel intact outside core 40x40 city)
 	var rz := -30.0 + 12.0 * sin(x * 0.03)
 	var dr := absf(z - rz)
-	if dist_city > 4.0 and dr < 5.0:
+	if CityZone.distance_to_edge(Vector3(x, 0.0, z)) > 4.0 and dr < 5.0:
 		var t := smoothstep(5.0, 1.5, dr)
 		h = lerpf(h, -1.6, t)
 

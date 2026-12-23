@@ -4,6 +4,16 @@ extends Node3D
 const TILE_NAMES := ["dirt", "grass_top", "grass_side", "sand", "stone"]
 
 
+var _atlas_cache: ImageTexture = null
+
+
+func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 80, step: int = 2) -> void:
+	for c in get_children():
+		remove_child(c)
+		c.queue_free()
+	build(tgen, x_min, x_max, z_min, z_max, step)
+
+
 func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 80, step: int = 2) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -26,7 +36,9 @@ func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = _build_atlas()
+	if _atlas_cache == null:
+		_atlas_cache = _build_atlas()
+	mat.albedo_texture = _atlas_cache
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 	mat.roughness = 0.95
 	mi.material_override = mat

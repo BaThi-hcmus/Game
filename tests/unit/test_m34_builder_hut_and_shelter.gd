@@ -252,7 +252,7 @@ func test_world_workers_work_in_peacetime_and_disperse_immediately_after_raid() 
 
 	# 2. Start an active raid (even without a Shelter built -> workers huddle behind Town Hall)
 	w.raid_director.start_active(90.0, 60.0)
-	w.raid_director.step(30.0, 90.0, 2, 60.0)
+	w.raid_director.step(65.0, 90.0, 2, 60.0)
 	w._step_civilian_shelters(0.2, w._gather_enemy_dicts())
 	assert_true(w.civilian_shelter.evacuation_active, "Evacuation active during raid")
 	for _k in range(10):

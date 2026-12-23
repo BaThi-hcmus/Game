@@ -10,9 +10,14 @@ signal recruit_pressed(unit_type: int)
 signal select_building_pressed(building_type: String)
 signal upgrade_town_hall_pressed
 signal toggle_edit_mode_pressed
+signal toggle_territory_mode_pressed
+signal toggle_inventory_pressed
+signal place_inventory_item_pressed(building_type: String, level: int)
+signal edit_select_all_same_pressed
 signal edit_rotate_pressed
 signal edit_move_pressed
 signal edit_upgrade_pressed
+signal edit_store_pressed
 signal edit_repair_pressed
 signal edit_quick_repair_pressed
 signal edit_delete_pressed
@@ -49,11 +54,20 @@ var _boss_box: VBoxContainer
 var _boss_bar: ProgressBar
 var _boss_label: Label
 var _edit_btn: Button
+var _territory_btn: Button
+var _bag_btn: Button
 var _auto_repair_btn: Button
 var _alarm_btn: Button
 var _edit_bar: PanelContainer
 var _edit_title: Label
 var _edit_desc: Label
+var _select_all_btn: Button
+var _bag_backdrop: ColorRect
+var _bag_panel: PanelContainer
+var _bag_list_vbox: VBoxContainer
+var _bag_empty_label: Label
+var _preview_viewports: Array[SubViewport] = []
+var _bag_preview_viewports: Array[SubViewport] = []
 
 
 func _ready() -> void:
@@ -89,6 +103,27 @@ func _ready() -> void:
 	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 15, 38.0)
 	_edit_btn.pressed.connect(func(): toggle_edit_mode_pressed.emit())
 	btn_bar.add_child(_edit_btn)
+
+	_territory_btn = Button.new()
+	_territory_btn.text = "🗺️ Mở rộng đất [L]"
+	_territory_btn.tooltip_text = "Chọn mua thêm vùng lãnh thổ 20×20m bất kỳ và tự động san phẳng mặt đất để xây dựng"
+	UITheme.style_button(_territory_btn, Color(0.18, 0.32, 0.24), Color(0.45, 0.85, 0.58), 15, 38.0)
+	_territory_btn.pressed.connect(func():
+		close_shop()
+		close_bag()
+		toggle_territory_mode_pressed.emit()
+	)
+	btn_bar.add_child(_territory_btn)
+
+	_bag_btn = Button.new()
+	_bag_btn.text = "🎒 Túi đồ (0) [I]"
+	_bag_btn.tooltip_text = "Mở Túi đồ cá nhân chứa các công trình đã cất để đặt lại miễn phí"
+	UITheme.style_button(_bag_btn, Color(0.28, 0.20, 0.38), Color(0.74, 0.56, 0.96), 15, 38.0)
+	_bag_btn.pressed.connect(func():
+		close_shop()
+		toggle_inventory_pressed.emit()
+	)
+	btn_bar.add_child(_bag_btn)
 
 	var cmd_btn := Button.new()
 	cmd_btn.text = "🎖️ Chỉ huy [T]"
@@ -159,20 +194,20 @@ func _ready() -> void:
 	_boss_box.add_child(_boss_bar)
 	add_child(_boss_box)
 
-	# 5. Edit Mode Action Bar (bottom-center, large & opaque)
+	# 5. Edit Mode Action Bar (bottom-center, large & opaque, supports batch multi-select & store-to-bag)
 	_edit_bar = PanelContainer.new()
 	_edit_bar.anchor_left = 0.5
 	_edit_bar.anchor_right = 0.5
 	_edit_bar.anchor_top = 1.0
 	_edit_bar.anchor_bottom = 1.0
-	_edit_bar.offset_left = -430
-	_edit_bar.offset_right = 430
-	_edit_bar.offset_top = -152
-	_edit_bar.offset_bottom = -16
+	_edit_bar.offset_left = -545
+	_edit_bar.offset_right = 545
+	_edit_bar.offset_top = -158
+	_edit_bar.offset_bottom = -14
 	_edit_bar.visible = false
-	_edit_bar.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.08, 0.11, 0.17, 0.98), Color(0.85, 0.70, 0.34, 0.98), 20, 14))
+	_edit_bar.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.08, 0.11, 0.17, 0.98), Color(0.85, 0.70, 0.34, 0.98), 18, 12))
 	var ev := VBoxContainer.new()
-	ev.add_theme_constant_override("separation", 8)
+	ev.add_theme_constant_override("separation", 7)
 	_edit_title = Label.new()
 	_edit_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_edit_title.add_theme_font_size_override("font_size", 17)
@@ -181,19 +216,24 @@ func _ready() -> void:
 	_edit_desc = Label.new()
 	_edit_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_edit_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_edit_desc.add_theme_font_size_override("font_size", 14)
+	_edit_desc.add_theme_font_size_override("font_size", 13)
 	_edit_desc.add_theme_color_override("font_color", Color(0.85, 0.93, 1.0))
 	ev.add_child(_edit_desc)
 	var eh := HBoxContainer.new()
 	eh.alignment = BoxContainer.ALIGNMENT_CENTER
-	eh.add_theme_constant_override("separation", 10)
+	eh.add_theme_constant_override("separation", 8)
+	_select_all_btn = Button.new()
+	_select_all_btn.text = "☑️ Chọn cùng loại [A]"
+	UITheme.style_button(_select_all_btn, Color(0.24, 0.30, 0.46), Color(0.62, 0.78, 1.0))
+	_select_all_btn.pressed.connect(func(): edit_select_all_same_pressed.emit())
 	var br := Button.new(); br.text = "🔄 Xoay [R]"; UITheme.style_button(br); br.pressed.connect(func(): edit_rotate_pressed.emit())
 	var bm := Button.new(); bm.text = "✋ Di chuyển [M]"; UITheme.style_button(bm); bm.pressed.connect(func(): edit_move_pressed.emit())
 	var bu := Button.new(); bu.text = "⬆️ Nâng cấp [U]"; UITheme.style_button(bu, Color(0.20, 0.35, 0.24), Color(0.48, 0.82, 0.52)); bu.pressed.connect(func(): edit_upgrade_pressed.emit())
+	var bst := Button.new(); bst.text = "🎒 Cất vào túi [K]"; UITheme.style_button(bst, Color(0.30, 0.20, 0.42), Color(0.78, 0.58, 0.98)); bst.pressed.connect(func(): edit_store_pressed.emit())
 	var brep := Button.new(); brep.text = "🔧 Ưu tiên sửa"; UITheme.style_button(brep); brep.pressed.connect(func(): edit_repair_pressed.emit())
 	var bqrep := Button.new(); bqrep.text = "⚡ Sửa gấp (x2)"; UITheme.style_button(bqrep, Color(0.36, 0.28, 0.14), Color(0.90, 0.72, 0.32)); bqrep.pressed.connect(func(): edit_quick_repair_pressed.emit())
 	var bd := Button.new(); bd.text = "🗑️ Xóa [X]"; UITheme.style_button(bd, Color(0.42, 0.16, 0.16), Color(0.88, 0.42, 0.42)); bd.pressed.connect(func(): edit_delete_pressed.emit())
-	eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(brep); eh.add_child(bqrep); eh.add_child(bd)
+	eh.add_child(_select_all_btn); eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bst); eh.add_child(brep); eh.add_child(bqrep); eh.add_child(bd)
 	ev.add_child(eh)
 	_edit_bar.add_child(ev)
 	add_child(_edit_bar)
@@ -309,6 +349,8 @@ func _ready() -> void:
 	_shop_panel.add_child(shop_vb)
 	add_child(_shop_panel)
 
+	_build_bag_modal()
+
 	_refresh()
 
 
@@ -358,6 +400,7 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 			inst.rotation_degrees.y = 180.0
 			sv.add_child(inst)
 	svc.add_child(sv)
+	_preview_viewports.append(sv)
 	thumb_frame.add_child(svc)
 	row.add_child(thumb_frame)
 
@@ -421,8 +464,192 @@ func on_army_changed(army: Army) -> void:
 	_refresh()
 
 
+func _exit_tree() -> void:
+	for sv in _preview_viewports:
+		if is_instance_valid(sv):
+			for c in sv.get_children():
+				sv.remove_child(c)
+				c.free()
+			sv.world_3d = null
+	_preview_viewports.clear()
+	_clear_bag_previews()
+
+
+func _clear_bag_previews() -> void:
+	for sv in _bag_preview_viewports:
+		if is_instance_valid(sv):
+			for c in sv.get_children():
+				sv.remove_child(c)
+				c.free()
+			sv.world_3d = null
+	_bag_preview_viewports.clear()
+
+
+func _build_bag_modal() -> void:
+	_bag_backdrop = ColorRect.new()
+	_bag_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bag_backdrop.color = Color(0.02, 0.03, 0.06, 0.56)
+	_bag_backdrop.visible = false
+	_bag_backdrop.gui_input.connect(func(ev_in: InputEvent):
+		if ev_in is InputEventMouseButton and ev_in.pressed and ev_in.button_index == MOUSE_BUTTON_LEFT:
+			close_bag()
+	)
+	add_child(_bag_backdrop)
+
+	_bag_panel = PanelContainer.new()
+	_bag_panel.anchor_left = 0.5
+	_bag_panel.anchor_right = 0.5
+	_bag_panel.anchor_top = 0.5
+	_bag_panel.anchor_bottom = 0.5
+	_bag_panel.offset_left = -410
+	_bag_panel.offset_right = 410
+	_bag_panel.offset_top = -270
+	_bag_panel.offset_bottom = 270
+	_bag_panel.visible = false
+	_bag_panel.add_theme_stylebox_override("panel", UITheme.make_modal_style())
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+
+	var header := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "🎒 TÚI ĐỒ CÔNG TRÌNH CÁ NHÂN [Phím I]"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 19)
+	title.add_theme_color_override("font_color", Color(0.92, 0.80, 1.0))
+	header.add_child(title)
+	var close_b := Button.new()
+	close_b.text = "✖ Đóng [Esc]"
+	UITheme.style_button(close_b, Color(0.42, 0.16, 0.18), Color(0.88, 0.42, 0.42), 15, 36.0)
+	close_b.pressed.connect(close_bag)
+	header.add_child(close_b)
+	vb.add_child(header)
+
+	var sub := Label.new()
+	sub.text = "Các công trình bạn đã [Cất vào túi] trong chế độ Chỉnh sửa được giữ nguyên cấp độ tại đây. Lấy ra đặt lại hoàn toàn MIỄN PHÍ (Tường hỗ trợ kéo chuột đặt hàng loạt!)."
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_color_override("font_color", Color(0.84, 0.91, 0.98))
+	vb.add_child(sub)
+
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size = Vector2(770, 415)
+	_bag_list_vbox = VBoxContainer.new()
+	_bag_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bag_list_vbox.add_theme_constant_override("separation", 10)
+
+	_bag_empty_label = Label.new()
+	_bag_empty_label.text = "Túi đồ hiện đang trống.\nHãy bấm [🛠️ Chỉnh sửa] → chọn công trình (hoặc bấm [☑️ Chọn cùng loại]) → bấm [🎒 Cất vào túi] để thu gọn công trình vào đây!"
+	_bag_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bag_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bag_empty_label.add_theme_font_size_override("font_size", 15)
+	_bag_empty_label.add_theme_color_override("font_color", Color(0.75, 0.82, 0.92))
+	_bag_list_vbox.add_child(_bag_empty_label)
+
+	sc.add_child(_bag_list_vbox)
+	vb.add_child(sc)
+	_bag_panel.add_child(vb)
+	add_child(_bag_panel)
+
+
+func is_bag_open() -> bool:
+	return _bag_panel != null and _bag_panel.visible
+
+
+func close_bag() -> void:
+	if _bag_panel != null:
+		_bag_panel.visible = false
+	if _bag_backdrop != null:
+		_bag_backdrop.visible = false
+
+
+func toggle_bag() -> void:
+	if _bag_panel != null:
+		var next_vis := not _bag_panel.visible
+		_bag_panel.visible = next_vis
+		if _bag_backdrop != null:
+			_bag_backdrop.visible = next_vis
+		if next_vis:
+			close_shop()
+			shop_opened.emit()
+
+
+func refresh_inventory_ui(inv: BuildingInventory) -> void:
+	if inv == null:
+		return
+	var tot := inv.total_items()
+	if _bag_btn != null:
+		_bag_btn.text = "🎒 Túi đồ (%d) [I]" % tot
+	if _bag_list_vbox == null:
+		return
+	_clear_bag_previews()
+	for c in _bag_list_vbox.get_children():
+		if c != _bag_empty_label:
+			_bag_list_vbox.remove_child(c)
+			c.queue_free()
+	var items := inv.items_list()
+	if _bag_empty_label != null:
+		_bag_empty_label.visible = items.is_empty()
+	for entry in items:
+		var bt := str(entry["type"])
+		var lvl := int(entry["level"])
+		var cnt := int(entry["count"])
+		var mname := bt
+		if bt == "wall_wood": mname = "wall_wood_post"
+		elif bt == "wall_stone": mname = "wall_stone_post"
+		elif bt == "guard_post": mname = "camp_banner"
+		elif bt == "watchtower": mname = "watchtower_lv%d" % clampi(lvl, 1, 3)
+
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.15, 0.17, 0.27, 0.99), Color(0.55, 0.44, 0.78, 0.92), 12, 10))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+
+		var info_col := VBoxContainer.new()
+		info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_col.alignment = BoxContainer.ALIGNMENT_CENTER
+		var t_lbl := Label.new()
+		t_lbl.text = "📦 %s (Cấp %d)  ×  %d cái" % [GameCatalog.building_name(bt), lvl, cnt]
+		t_lbl.add_theme_font_size_override("font_size", 17)
+		t_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.52))
+		info_col.add_child(t_lbl)
+		var d_lbl := Label.new()
+		d_lbl.text = GameCatalog.building_desc(bt)
+		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d_lbl.add_theme_font_size_override("font_size", 13)
+		d_lbl.add_theme_color_override("font_color", Color(0.84, 0.91, 0.98))
+		info_col.add_child(d_lbl)
+		row.add_child(info_col)
+
+		var place_b := Button.new()
+		place_b.text = "🏗️ Đặt ra bản đồ (Miễn phí)"
+		UITheme.style_button(place_b, Color(0.22, 0.38, 0.25), Color(0.52, 0.88, 0.56), 15, 42.0)
+		var cap_bt := bt
+		var cap_lvl := lvl
+		place_b.pressed.connect(func():
+			close_bag()
+			place_inventory_item_pressed.emit(cap_bt, cap_lvl)
+		)
+		row.add_child(place_b)
+		card.add_child(row)
+		_bag_list_vbox.add_child(card)
+
+
+func set_territory_mode_ui(active: bool) -> void:
+	if _territory_btn == null:
+		return
+	if active:
+		_territory_btn.text = "🗺️ Đang chọn đất [Esc]"
+		UITheme.style_button(_territory_btn, Color(0.52, 0.38, 0.12), Color(1.0, 0.86, 0.35), 15, 38.0)
+	else:
+		_territory_btn.text = "🗺️ Mở rộng đất [L]"
+		UITheme.style_button(_territory_btn, Color(0.18, 0.32, 0.24), Color(0.45, 0.85, 0.58), 15, 38.0)
+
+
 func is_shop_open() -> bool:
-	return _shop_panel != null and _shop_panel.visible
+	return (_shop_panel != null and _shop_panel.visible) or is_bag_open()
 
 
 func close_shop() -> void:
@@ -430,6 +657,7 @@ func close_shop() -> void:
 		_shop_panel.visible = false
 	if _shop_backdrop != null:
 		_shop_backdrop.visible = false
+	close_bag()
 
 
 func toggle_shop() -> void:
@@ -458,7 +686,7 @@ func set_shelter_alarm_ui(active: bool, manual: bool = false) -> void:
 		UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
 
 
-func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "") -> void:
+func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "", same_type_count: int = 0, multi_selected: bool = false) -> void:
 	if _edit_btn != null:
 		_edit_btn.text = "🛠️ Đang sửa [Esc]" if active else "🛠️ Chỉnh sửa"
 	if _edit_bar != null:
@@ -468,6 +696,12 @@ func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: 
 				_edit_title.text = selected_title
 			if _edit_desc != null:
 				_edit_desc.text = selected_desc
+			if _select_all_btn != null:
+				_select_all_btn.visible = same_type_count > 1
+				if multi_selected:
+					_select_all_btn.text = "☑️ Bỏ chọn nhóm (%d) [A]" % same_type_count
+				else:
+					_select_all_btn.text = "☑️ Chọn tất cả (%d) [A]" % same_type_count
 
 
 func set_boss_hp(hp: int, max_hp: int, show_bar: bool) -> void:

@@ -24,6 +24,16 @@ const SIZES := {
 # _cells[Vector2i] = { "id": int, "type": String, "passable": bool }
 var _cells: Dictionary = {}
 var _buildings: Dictionary = {}
+var owned_plots: Dictionary = {
+	Vector2i(0, 0): true,
+	Vector2i(1, 0): true,
+	Vector2i(0, 1): true,
+	Vector2i(1, 1): true,
+}
+
+
+func set_owned_plots(plots: Dictionary) -> void:
+	owned_plots = plots.duplicate()
 
 
 func _init() -> void:
@@ -46,7 +56,9 @@ static func get_footprint(type: String, cell: Vector2i, rot: int) -> Array[Vecto
 
 
 func is_in_bounds(cell: Vector2i) -> bool:
-	return cell.x >= 0 and cell.x < GRID_SIZE and cell.y >= 0 and cell.y < GRID_SIZE
+	var px := int(floor(float(cell.x) / 10.0))
+	var py := int(floor(float(cell.y) / 10.0))
+	return owned_plots.has(Vector2i(px, py))
 
 
 func can_place(type: String, cell: Vector2i, rot: int = 0) -> Error:
@@ -107,11 +119,11 @@ func has_exit() -> bool:
 	while idx < valid_starts.size():
 		var cur := valid_starts[idx]
 		idx += 1
-		if cur.x == 0 or cur.x == GRID_SIZE - 1 or cur.y == 0 or cur.y == GRID_SIZE - 1:
-			return true
 		for d in dirs:
 			var nxt: Vector2i = cur + d
-			if is_in_bounds(nxt) and not visited.has(nxt) and is_passable(nxt):
+			if not is_in_bounds(nxt):
+				return true
+			if not visited.has(nxt) and is_passable(nxt):
 				visited[nxt] = true
 				valid_starts.append(nxt)
 	return false

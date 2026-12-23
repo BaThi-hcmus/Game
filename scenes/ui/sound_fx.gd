@@ -23,6 +23,15 @@ func _ready() -> void:
 	_streams["gold"] = _make_tone(880.0, 1320.0, 0.18, false)
 
 
+func _exit_tree() -> void:
+	for p in _players:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	_players.clear()
+	_streams.clear()
+
+
 func play(key: String) -> void:
 	if not _streams.has(key):
 		return

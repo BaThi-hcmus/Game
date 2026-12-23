@@ -208,6 +208,68 @@ func demolish(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 	return true
 
 
+func remove_for_inventory(id: int) -> Dictionary:
+	if id <= 1 or not buildings.has(id):
+		return {}
+	var b: Dictionary = buildings[id]
+	if bool(b.get("ruined", false)) or float(b.get("build_left", 0.0)) > 0.0:
+		return {}
+	var snapshot := {
+		"type": str(b["type"]),
+		"level": maxi(1, int(b.get("level", 1))),
+		"paid": (b.get("paid", {}) as Dictionary).duplicate(true),
+	}
+	grid.remove(id)
+	buildings.erase(id)
+	return snapshot
+
+
+func place_from_inventory(
+	type: String,
+	level: int,
+	cell: Vector2i,
+	rot: int,
+	paid: Dictionary,
+	stockpile: Stockpile = null
+) -> int:
+	if grid.can_place(type, cell, rot) != OK:
+		return -1
+	var id := _next_id
+	_next_id += 1
+	var lvl := maxi(1, level)
+	var mhp: int = int(MAX_HP.get(type, {}).get(lvl, MAX_HP.get(type, {}).get(1, 500)))
+	grid.place(id, type, cell, rot)
+	buildings[id] = {
+		"id": id,
+		"type": type,
+		"cell": cell,
+		"rot": rot,
+		"level": lvl,
+		"hp": mhp,
+		"max_hp": mhp,
+		"ruined": false,
+		"build_left": 0.0,
+		"paid": paid.duplicate(true),
+	}
+	if type == "warehouse" and stockpile != null:
+		stockpile.warehouse_count += 1
+	completed.emit(id)
+	return id
+
+
+func ids_matching_type_and_level(btype: String, level: int = -1, exclude_town_hall: bool = true) -> Array[int]:
+	var out: Array[int] = []
+	for bid in buildings.keys():
+		var ib := int(bid)
+		if exclude_town_hall and ib == 1:
+			continue
+		var b: Dictionary = buildings[bid]
+		if str(b.get("type", "")) == btype and (level < 0 or int(b.get("level", 1)) == level):
+			out.append(ib)
+	out.sort()
+	return out
+
+
 func set_ruined_passable(id: int, is_ruined: bool) -> void:
 	if not grid._buildings.has(id):
 		return

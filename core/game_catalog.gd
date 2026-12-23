@@ -85,7 +85,12 @@ const RULES_GUIDE_TEXT := """📖 CẨM NANG LUẬT CHƠI & PHÒNG THỦ THÀNH 
 
 5. ĐỔ NÁT, TRẠI CÔNG BINH & HẦM TRÚ ẨN DÂN THƯỜNG [Phím G & Phím V]
 • Thuê Thợ xây trong Cửa hàng [B] → Khai thác. Xây Trại Công Binh để chia đội Thợ xây trực sẵn ở các góc tường và tăng +15%/+30%/+45% tốc độ sửa chữa.
-• Xây Hầm Trú Ẩn (4×4 ô • chứa 12/24/40 dân): khi tập kích còn ≤ 20s (hoặc bấm Chuông [V]), toàn bộ Tiều phu/Thợ mỏ/Thợ xưởng chạy nước rút vào Hầm lánh nạn. Nếu Hầm quá tải hoặc chưa xây Hầm, dân kẹt bên ngoài có thể bị quái đánh chết (1–2 người/đợt) hoặc trọng thương!"""
+• Xây Hầm Trú Ẩn (4×4 ô • chứa 12/24/40 dân): khi tập kích còn ≤ 20s (hoặc bấm Chuông [V]), toàn bộ Tiều phu/Thợ mỏ/Thợ xưởng chạy nước rút vào Hầm lánh nạn. Nếu Hầm quá tải hoặc chưa xây Hầm, dân kẹt bên ngoài có thể bị quái đánh chết (1–2 người/đợt) hoặc trọng thương!
+
+6. MỞ RỘNG LÃNH THỔ [Phím L], CHỌN HÀNG LOẠT [Phím A] & TÚI ĐỒ CÁ NHÂN [Phím I]
+• Bấm [L] (Mở rộng đất): click chọn bất kỳ ô lãnh thổ 20×20m nào quanh thành để mua bằng Vàng + Gỗ + Đá. Vùng đất được chọn sẽ tự động san phẳng ngay lập tức (+100 ô xây dựng)!
+• Trong chế độ Chỉnh sửa: chọn 1 công trình rồi bấm [ Chọn cùng loại (A) ] để chọn toàn bộ công trình cùng loại & cùng cấp (ví dụ toàn bộ Tường gỗ), sau đó Nâng cấp / Cất vào túi / Xóa hàng loạt chỉ với 1 cú click!
+• Bấm [ Cất vào túi (K) ] để thu hồi công trình nguyên vẹn vào Túi Đồ [I] (không mất tài nguyên, giữ nguyên cấp độ) và lấy ra đặt lại miễn phí bất cứ lúc nào."""
 
 
 const RESOURCE_NAMES := {

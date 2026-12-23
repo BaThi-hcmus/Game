@@ -17,6 +17,8 @@ var alert_system: AlertSystem = AlertSystem.new()
 var command_center: CommandCenter = CommandCenter.new()
 var garrison_commander: GarrisonCommander = GarrisonCommander.new()
 var civilian_shelter: CivilianShelterSystem = CivilianShelterSystem.new()
+var territory_system: TerritorySystem = TerritorySystem.new()
+var building_inventory: BuildingInventory = BuildingInventory.new()
 var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
@@ -54,6 +56,8 @@ var _sawmill_pos: Vector3 = Vector3.ZERO
 var _ore_storage_pos: Vector3 = Vector3.ZERO
 var _placing_type: String = ""
 var _placing_rot: int = 0
+var _placing_from_inventory: bool = false
+var _placing_inv_level: int = 1
 var _ghost_node: Node3D = null
 var _building_nodes: Dictionary = {}
 var _workshops: Dictionary = {
@@ -64,12 +68,20 @@ var _workshops: Dictionary = {
 var _workshop_workers: Dictionary = {}
 var _edit_mode: bool = false
 var _selected_bid: int = -1
+var _selected_bids: Array[int] = []
+var _selection_highlights: Dictionary = {}
 var _moving_bid: int = -1
 var _selected_outpost_pid: int = -1
 var _moving_outpost_pid: int = -1
-var _drag_wall_start: Vector2i = Vector2i(-1, -1)
+var _drag_wall_start: Vector2i = Vector2i(-9999, -9999)
 var _prev_edit_keys: Dictionary = {}
 var _tgen: TerrainGen = null
+var _tview: TerrainView = null
+var _env_props: Array[Node3D] = []
+var _territory_mode: bool = false
+var _territory_plot_nodes: Dictionary = {}
+var _owned_border_holder: Node3D = null
+var _hovered_plot: Vector2i = Vector2i(9999, 9999)
 var _wcfg: Dictionary = {}
 var _worker_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _day_night: DayNight = DayNight.new()
@@ -80,6 +92,21 @@ var _next_enemy_id: int = 100
 var _next_civ_uid: int = 1
 var _current_user: String = "Khách"
 var _save_path: String = ""
+
+
+func _exit_tree() -> void:
+	if sfx != null and is_instance_valid(sfx):
+		sfx._exit_tree()
+	expedition = null
+	raid_director = null
+	repair_system = null
+	alert_system = null
+	command_center = null
+	garrison_commander = null
+	civilian_shelter = null
+	territory_system = null
+	building_inventory = null
+	battle_tracker = null
 
 
 func _ready() -> void:
@@ -122,9 +149,14 @@ func _ready() -> void:
 		hud.select_building_pressed.connect(_on_select_building)
 		hud.upgrade_town_hall_pressed.connect(_on_upgrade_town_hall)
 		hud.toggle_edit_mode_pressed.connect(_on_toggle_edit_mode)
+		hud.toggle_territory_mode_pressed.connect(_on_toggle_territory_mode)
+		hud.toggle_inventory_pressed.connect(_on_toggle_inventory_modal)
+		hud.place_inventory_item_pressed.connect(_on_place_from_inventory)
+		hud.edit_select_all_same_pressed.connect(_on_edit_select_all_same)
 		hud.edit_rotate_pressed.connect(_on_edit_rotate)
 		hud.edit_move_pressed.connect(_on_edit_move)
 		hud.edit_upgrade_pressed.connect(_on_edit_upgrade)
+		hud.edit_store_pressed.connect(_on_edit_store_to_inventory)
 		hud.edit_repair_pressed.connect(_on_edit_repair_priority)
 		hud.edit_quick_repair_pressed.connect(_on_edit_quick_repair)
 		hud.edit_delete_pressed.connect(_on_edit_delete)
@@ -155,6 +187,11 @@ func _ready() -> void:
 		tactical_hud.set_expedition_count_requested.connect(_on_set_expedition_count)
 		tactical_hud.recall_expedition_requested.connect(_on_recall_expedition)
 		tactical_hud.sos_retreat_to_camp_requested.connect(_on_sos_retreat_to_camp)
+		building_inventory.inventory_changed.connect(func():
+			if hud != null:
+				hud.refresh_inventory_ui(building_inventory)
+		)
+		hud.refresh_inventory_ui(building_inventory)
 
 	_init_terrain()
 	if general != null:
@@ -187,9 +224,12 @@ func _init_terrain() -> void:
 		if parsed is Dictionary:
 			_wcfg = parsed
 	_tgen = TerrainGen.new(_wcfg, int(_wcfg.get("seed", 20261223)))
-	var tview := TerrainView.new()
-	add_child(tview)
-	tview.build(_tgen)
+	_tgen.set_owned_plots(territory_system.owned_plots)
+	construction.grid.set_owned_plots(territory_system.owned_plots)
+	_tview = TerrainView.new()
+	add_child(_tview)
+	_tview.build(_tgen)
+	_rebuild_owned_territory_borders()
 
 
 func _spawn_environment_models() -> void:
@@ -361,7 +401,9 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_action_just_pressed("interact"):
 		_try_open_nearby_chest()
 	elif Input.is_action_just_pressed("attack") and get_viewport().gui_get_hovered_control() == null:
-		if _placing_type != "":
+		if _territory_mode:
+			_try_purchase_hovered_plot()
+		elif _placing_type != "":
 			if _placing_type.begins_with("wall_"):
 				_drag_wall_start = _hovered_grid_cell()
 			else:
@@ -385,14 +427,16 @@ func _physics_process(delta: float) -> void:
 					CombatFX.update_overhead_hp(hit_e, hit_e.unit_state.hp, hit_e.unit_state.max_hp)
 					if hit_e.unit_state.is_down():
 						hit_e.visible = false
-	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _drag_wall_start.x >= 0 and _placing_type.begins_with("wall_"):
+	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _drag_wall_start.x > -9000 and _placing_type.begins_with("wall_"):
 		_confirm_drag_walls(_drag_wall_start, _hovered_grid_cell())
-		_drag_wall_start = Vector2i(-1, -1)
+		_drag_wall_start = Vector2i(-9999, -9999)
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _just_pressed_key(KEY_ESCAPE):
 		if hud != null and hud.is_shop_open():
 			hud.close_shop()
 		elif tactical_hud != null and tactical_hud.is_any_modal_open():
 			tactical_hud.close_all_modals()
+		elif _territory_mode:
+			_set_territory_mode(false)
 		elif _placing_type != "":
 			_cancel_place_building()
 		elif _moving_bid > 0 or _moving_outpost_pid > 0:
@@ -406,12 +450,18 @@ func _physics_process(delta: float) -> void:
 		elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
 			_on_edit_rotate()
 	elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
-		if _just_pressed_key(KEY_M): _on_edit_move()
+		if _just_pressed_key(KEY_A): _on_edit_select_all_same()
+		elif _just_pressed_key(KEY_K): _on_edit_store_to_inventory()
+		elif _just_pressed_key(KEY_M): _on_edit_move()
 		elif _just_pressed_key(KEY_U): _on_edit_upgrade()
 		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
 
-	# Tactical & Defense hotkeys
-	if _just_pressed_key(KEY_T) and tactical_hud != null:
+	# Tactical, Territory & Bag hotkeys
+	if _just_pressed_key(KEY_L):
+		_on_toggle_territory_mode()
+	elif _just_pressed_key(KEY_I):
+		_on_toggle_inventory_modal()
+	elif _just_pressed_key(KEY_T) and tactical_hud != null:
 		tactical_hud.toggle_command_panel()
 	elif _just_pressed_key(KEY_G):
 		_on_toggle_auto_repair()
@@ -433,6 +483,8 @@ func _physics_process(delta: float) -> void:
 		_quick_hotkey_dispatch(1.00)
 
 	_update_building_ghost()
+	if _territory_mode:
+		_update_territory_hover()
 
 	var enemy_dicts := _gather_enemy_dicts()
 	var enemy_near := false
@@ -839,7 +891,7 @@ func _on_victory() -> void:
 
 
 func check_camp_entry(general_pos: Vector3) -> void:
-	var in_camp := CityZone.contains(general_pos)
+	var in_camp := CityZone.contains(general_pos) or territory_system.is_world_owned(general_pos)
 	if in_camp and not was_in_camp:
 		stockpile.bank_pending()
 		_revive_all_soldiers(false)
@@ -1185,12 +1237,21 @@ func _on_recruit_pressed(unit_type: int) -> void:
 
 
 func _on_select_building(b_type: String) -> void:
+	_set_territory_mode(false)
+	if _edit_mode:
+		_on_toggle_edit_mode()
 	_cancel_place_building()
 	_placing_type = b_type
+	_placing_from_inventory = false
+	_placing_inv_level = 1
 	if hud != null:
 		hud.close_shop()
 		var hint_extra := " (Đặt được cả ngoài thành tới 90m!)" if b_type == "guard_post" else ""
 		hud.set_hint("Đang đặt %s%s: Chuột trái đặt, R xoay, Chuột phải hủy" % [GameCatalog.building_name(b_type), hint_extra])
+	_create_placement_ghost(b_type, 1)
+
+
+func _create_placement_ghost(b_type: String, lvl: int = 1) -> void:
 	if b_type == "wall_wood":
 		_ghost_node = _place_wall_wood_4(Vector3.ZERO)
 		return
@@ -1200,12 +1261,14 @@ func _on_select_building(b_type: String) -> void:
 	elif b_type == "guard_post":
 		_ghost_node = _place_guard_post_visual(Vector3.ZERO)
 		return
-	var model_name := "watchtower_lv1" if b_type == "watchtower" else b_type
+	var model_name := ("watchtower_lv%d" % clampi(lvl, 1, 3)) if b_type == "watchtower" else b_type
 	_ghost_node = _place_glb("res://assets/models/%s.glb" % model_name, Vector3.ZERO)
 
 
 func _cancel_place_building() -> void:
 	_placing_type = ""
+	_placing_from_inventory = false
+	_placing_inv_level = 1
 	if _ghost_node != null:
 		_ghost_node.queue_free()
 		_ghost_node = null
@@ -1232,7 +1295,7 @@ func _hovered_world_pos() -> Vector3:
 
 func _hovered_grid_cell() -> Vector2i:
 	var hit := _hovered_world_pos()
-	return Vector2i(clampi(int(round((hit.x + 19.0) / 2.0)), 0, 19), clampi(int(round((hit.z + 19.0) / 2.0)), 0, 19))
+	return Vector2i(int(round((hit.x + 19.0) / 2.0)), int(round((hit.z + 19.0) / 2.0)))
 
 
 func _placement_world_pos(b_type: String, cell: Vector2i, rot: int) -> Vector3:
@@ -1262,7 +1325,7 @@ func _update_building_ghost() -> void:
 		return
 	if btype == "guard_post" and _placing_type == "guard_post":
 		var hw := _hovered_world_pos()
-		if not CityZone.contains(hw):
+		if not territory_system.is_world_owned(hw):
 			_ghost_node.global_position = Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
 			return
 	var cell := _hovered_grid_cell()
@@ -1372,19 +1435,45 @@ func _place_wall_stone_4(pos: Vector3) -> Node3D:
 func _confirm_drag_walls(a: Vector2i, b: Vector2i) -> void:
 	var cells := BaseGrid.line_cells(a, b)
 	var placed := 0
+	var used_bag := _placing_from_inventory
+	var bag_lvl := _placing_inv_level
+	var saved_type := _placing_type
 	for c in cells:
-		var id := construction.start(_placing_type, c, _placing_rot, stockpile, economy)
-		if id > 0:
-			var wpos := _placement_world_pos(_placing_type, c, _placing_rot)
-			_spawn_building_visual(id, _placing_type, wpos, _placing_rot, 1)
-			placed += 1
+		if used_bag:
+			if building_inventory.count_of(saved_type, bag_lvl) <= 0:
+				break
+			if construction.grid.can_place(saved_type, c, _placing_rot) != OK:
+				continue
+			var item := building_inventory.take_building(saved_type, bag_lvl)
+			if not bool(item.get("ok", false)):
+				break
+			var id_bag := construction.place_from_inventory(saved_type, bag_lvl, c, _placing_rot, item.get("paid", {}), stockpile)
+			if id_bag > 0:
+				var wpos_b := _placement_world_pos(saved_type, c, _placing_rot)
+				_spawn_building_visual(id_bag, saved_type, wpos_b, _placing_rot, bag_lvl)
+				placed += 1
 		else:
-			break
+			var id := construction.start(saved_type, c, _placing_rot, stockpile, economy)
+			if id > 0:
+				var wpos := _placement_world_pos(saved_type, c, _placing_rot)
+				_spawn_building_visual(id, saved_type, wpos, _placing_rot, 1)
+				placed += 1
+			else:
+				break
 	if placed > 0:
 		sfx.play("gold")
 		_sync_hud_resources()
-		if hud != null: hud.set_hint("Đã đặt %d ô tường!" % placed)
 		_auto_save()
+		if used_bag:
+			var rem := building_inventory.count_of(saved_type, bag_lvl)
+			if rem > 0:
+				if hud != null:
+					hud.set_hint("🎒 Đã đặt %d ô tường từ Túi đồ (Còn %d cái — Kéo chuột đặt tiếp hoặc Chuột phải thoát)" % [placed, rem])
+				return
+			if hud != null:
+				hud.set_hint("🎒 Đã đặt hết %d ô tường từ Túi đồ!" % placed)
+		elif hud != null:
+			hud.set_hint("Đã đặt %d ô tường!" % placed)
 	_cancel_place_building()
 
 
@@ -1401,62 +1490,102 @@ func _recalc_warehouse_count() -> void:
 
 
 func _confirm_place_building() -> void:
-	# Allow placing Guard Posts OUTSIDE CityZone up to 90m away!
-	if _placing_type == "guard_post":
+	var used_bag := _placing_from_inventory
+	var bag_lvl := _placing_inv_level
+	var cur_type := _placing_type
+
+	# Allow placing Guard Posts OUTSIDE owned territory up to 90m away!
+	if cur_type == "guard_post":
 		var hw := _hovered_world_pos()
-		if not CityZone.contains(hw):
+		if not territory_system.is_world_owned(hw):
 			if Vector2(hw.x, hw.z).length() > 90.0:
 				if hud != null: hud.set_hint("Trạm gác chỉ được đặt trong bán kính 90m quanh Nhà chính!")
 				return
 			if _tgen != null and _tgen.surface_at(hw.x, hw.z) == TerrainGen.Surface.WATER:
 				if hud != null: hud.set_hint("Không thể đặt Trạm gác trên mặt sông!")
 				return
-			var gp_cost: Dictionary = Construction.COSTS["guard_post"][1]
-			if not stockpile.spend(gp_cost):
-				if hud != null: hud.set_hint("Cần 30 Gỗ và 20 Đá để dựng Trạm gác!")
-				return
+			if used_bag:
+				if building_inventory.count_of("guard_post", bag_lvl) <= 0:
+					_cancel_place_building()
+					return
+			else:
+				var gp_cost: Dictionary = Construction.COSTS["guard_post"][1]
+				if not stockpile.spend(gp_cost):
+					if hud != null: hud.set_hint("Cần 30 Gỗ và 20 Đá để dựng Trạm gác!")
+					return
 			var gp_pos := Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
 			var pid := command_center.register_post(gp_pos, _placing_rot, -1)
 			if pid > 0:
+				if used_bag:
+					building_inventory.take_building("guard_post", bag_lvl)
 				var gp_vis := _place_guard_post_visual(gp_pos)
 				gp_vis.rotation_degrees.y = float(_placing_rot)
 				_outpost_post_nodes[pid] = gp_vis
 				sfx.play("gold")
 				_sync_hud_resources()
+				_auto_save()
+				if used_bag and building_inventory.count_of("guard_post", bag_lvl) > 0:
+					if hud != null: hud.set_hint("🎒 Đã đặt Trạm gác từ Túi đồ (Còn %d cái trong túi)!" % building_inventory.count_of("guard_post", bag_lvl))
+					return
 				if hud != null: hud.set_hint("🚩 Đã dựng Trạm gác tiền tiêu #%d! Bấm [T] để cử Đội ra canh gác." % pid)
 				_cancel_place_building()
-				_auto_save()
 			elif hud != null:
-				stockpile.add_stored("wood", 30, true)
-				stockpile.add_stored("stone", 20, true)
+				if not used_bag:
+					stockpile.add_stored("wood", 30, true)
+					stockpile.add_stored("stone", 20, true)
 				hud.set_hint("Đã đạt giới hạn tối đa 6 Trạm gác!")
 			return
 
 	var cell := _hovered_grid_cell()
-	var id := construction.start(_placing_type, cell, _placing_rot, stockpile, economy)
+	var id := -1
+	var placed_lvl := 1
+	if used_bag:
+		if construction.grid.can_place(cur_type, cell, _placing_rot) != OK:
+			if hud != null:
+				hud.set_hint("Vị trí không hợp lệ hoặc nằm ngoài vùng lãnh thổ đã mua (Bấm [L] mở rộng đất)!")
+			return
+		var item := building_inventory.take_building(cur_type, bag_lvl)
+		if not bool(item.get("ok", false)):
+			_cancel_place_building()
+			return
+		placed_lvl = int(item.get("level", 1))
+		id = construction.place_from_inventory(cur_type, placed_lvl, cell, _placing_rot, item.get("paid", {}), stockpile)
+	else:
+		id = construction.start(cur_type, cell, _placing_rot, stockpile, economy)
+		placed_lvl = 1
+
 	if id > 0:
 		construction.buildings[id]["build_left"] = 0.0
-		var wpos := _placement_world_pos(_placing_type, cell, _placing_rot)
-		if _placing_type == "sawmill":
+		var wpos := _placement_world_pos(cur_type, cell, _placing_rot)
+		if cur_type == "sawmill":
 			_sawmill_pos = wpos
-		elif _placing_type == "stoneworks":
+		elif cur_type == "stoneworks":
 			_ore_storage_pos = wpos
-		_spawn_building_visual(id, _placing_type, wpos, _placing_rot, 1)
-		if _placing_type == "watchtower":
-			_watchtowers.append({"id": id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": 1})
-		elif _placing_type == "guard_post":
+		_spawn_building_visual(id, cur_type, wpos, _placing_rot, placed_lvl)
+		if cur_type == "watchtower":
+			_watchtowers.append({"id": id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": placed_lvl})
+		elif cur_type == "guard_post":
 			var pid := command_center.register_post(wpos, _placing_rot, id)
 			if hud != null and pid > 0:
 				hud.set_hint("🚩 Đã đặt Trạm gác #%d! Mở Chỉ huy [T] để cử quân canh gác." % pid)
 		_recalc_warehouse_count()
 		sfx.play("gold")
 		_sync_hud_resources()
-		if _placing_type != "guard_post" and hud != null:
-			hud.set_hint("Đã đặt %s!" % GameCatalog.building_name(_placing_type))
-		_cancel_place_building()
 		_auto_save()
+		if used_bag:
+			var rem := building_inventory.count_of(cur_type, bag_lvl)
+			if rem > 0:
+				if hud != null:
+					hud.set_hint("🎒 Đã đặt %s (Cấp %d) từ Túi đồ — Còn %d cái cùng loại (Chuột trái đặt tiếp, Chuột phải thoát)" % [GameCatalog.building_name(cur_type), placed_lvl, rem])
+				return
+		if cur_type != "guard_post" and hud != null:
+			hud.set_hint("Đã đặt %s%s!" % [GameCatalog.building_name(cur_type), " (từ Túi đồ)" if used_bag else ""])
+		_cancel_place_building()
 	elif hud != null:
-		hud.set_hint("Không thể đặt ở đây hoặc thiếu tài nguyên!")
+		if not territory_system.is_cell_owned(cell):
+			hud.set_hint("Ô đất này nằm ngoài Lãnh thổ! Bấm [🗺️ Mở rộng đất (L)] để mua & san phẳng vùng đất này.")
+		else:
+			hud.set_hint("Không thể đặt ở đây hoặc thiếu tài nguyên!")
 
 
 func _sync_hud_resources() -> void:
@@ -1633,15 +1762,16 @@ func _step_workshops(delta: float) -> void:
 
 
 func _on_toggle_edit_mode() -> void:
+	_set_territory_mode(false)
 	if _placing_type != "":
 		_cancel_place_building()
 	_edit_mode = not _edit_mode
-	_selected_bid = -1
+	_set_selected_bids([])
 	_selected_outpost_pid = -1
 	_cancel_move_building()
 	if hud != null:
 		hud.set_edit_mode_ui(_edit_mode, "", "")
-		hud.set_hint("🛠️ Click công trình hoặc Trạm gác để Xoay/Di chuyển/Nâng cấp/Xóa" if _edit_mode else "")
+		hud.set_hint("🛠️ Click công trình để sửa • Bấm [☑️ Chọn tất cả (A)] để Nâng cấp / Cất vào túi [K] hàng loạt!" if _edit_mode else "")
 
 
 func _just_pressed_key(k: int) -> bool:
@@ -1667,8 +1797,8 @@ func _select_building_at_cursor() -> void:
 				best_outpost_dist = d_xz
 				picked_outpost_pid = int(pid)
 
-	# 2. Check CityZone grid & _building_nodes ONLY when clicking near/inside CityZone
-	if CityZone.contains(raw_hit, 22.5):
+	# 2. Check owned territory grid & _building_nodes
+	if territory_system.is_world_owned(raw_hit, 4.5) or CityZone.contains(raw_hit, 22.5):
 		var cell := _hovered_grid_cell()
 		if construction.grid._cells.has(cell):
 			picked_bid = int(construction.grid._cells[cell]["id"])
@@ -1683,7 +1813,7 @@ func _select_building_at_cursor() -> void:
 						picked_bid = int(bid)
 
 	if picked_outpost_pid > 0 and (picked_bid <= 0 or best_outpost_dist < best_b_dist):
-		_selected_bid = -1
+		_set_selected_bids([])
 		_selected_outpost_pid = picked_outpost_pid
 		var gn_sel: Node3D = _outpost_post_nodes[_selected_outpost_pid]
 		if is_instance_valid(gn_sel):
@@ -1693,10 +1823,10 @@ func _select_building_at_cursor() -> void:
 
 	_selected_outpost_pid = -1
 	if picked_bid <= 0 or not construction.buildings.has(picked_bid):
-		_selected_bid = -1
+		_set_selected_bids([])
 		if hud != null: hud.set_edit_mode_ui(true, "", "")
 		return
-	_selected_bid = picked_bid
+	_set_selected_bids([picked_bid])
 	if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
 		_play_hit_fx(_building_nodes[_selected_bid], _building_nodes[_selected_bid].global_position)
 	_refresh_selected_edit_bar()
@@ -1710,18 +1840,27 @@ func _refresh_selected_edit_bar() -> void:
 		return
 	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
 		var title_gp := "Trạm gác tiền tiêu #%d • ❤️ 700/700 [Bình thường]" % _selected_outpost_pid
-		hud.set_edit_mode_ui(true, title_gp, GameCatalog.building_desc("guard_post"))
+		hud.set_edit_mode_ui(true, title_gp, GameCatalog.building_desc("guard_post"), 1, false)
 		return
 	if _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
 		hud.set_edit_mode_ui(_edit_mode, "", "")
 		return
 	var b: Dictionary = construction.buildings[_selected_bid]
 	var bt: String = str(b.get("type", ""))
+	var blvl := int(b.get("level", 1))
+	var same_ids := construction.ids_matching_type_and_level(bt, blvl, true)
+	var same_cnt := same_ids.size() if _selected_bid != 1 else 1
+	var is_multi := _selected_bids.size() > 1
+	if is_multi:
+		var title_m := "☑️ Đang chọn hàng loạt: %d × %s (Cấp %d)" % [_selected_bids.size(), GameCatalog.building_name(bt), blvl]
+		var desc_m := "Thao tác nhanh cho toàn bộ %d công trình đã chọn: [⬆️ Nâng cấp (U)] • [🎒 Cất vào túi (K)] • [🗑️ Xóa (X)]" % _selected_bids.size()
+		hud.set_edit_mode_ui(true, title_m, desc_m, same_cnt, true)
+		return
 	var hp := int(b.get("hp", 500))
 	var mhp := int(b.get("max_hp", 500))
 	var st_txt := "ĐỔ NÁT" if bool(b.get("ruined", false)) else ("Hư hại" if hp < mhp else "Bình thường")
-	var title := "%s (Cấp %d) • ❤️ %d/%d [%s]" % [GameCatalog.building_name(bt), int(b.get("level", 1)), hp, mhp, st_txt]
-	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt))
+	var title := "%s (Cấp %d) • ❤️ %d/%d [%s]" % [GameCatalog.building_name(bt), blvl, hp, mhp, st_txt]
+	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt), same_cnt, false)
 
 
 func _on_edit_rotate() -> void:
@@ -1840,14 +1979,47 @@ func _confirm_move_building() -> void:
 
 
 func _on_upgrade_town_hall() -> void:
-	var prev_sel := _selected_bid
-	_selected_bid = 1
+	var prev_bids := _selected_bids.duplicate()
+	_set_selected_bids([1])
 	_on_edit_upgrade()
-	_selected_bid = prev_sel
+	_set_selected_bids(prev_bids)
 
 
 func _on_edit_upgrade() -> void:
-	if _selected_bid <= 0: return
+	if _selected_bid <= 0:
+		return
+	if _selected_bids.size() > 1:
+		var targets := _selected_bids.duplicate()
+		var upgraded_ids: Array[int] = []
+		var last_name := ""
+		var last_lvl := 1
+		for bid in targets:
+			if bid <= 0 or not construction.buildings.has(bid):
+				continue
+			if construction.upgrade(bid, stockpile, economy):
+				var b_up: Dictionary = construction.buildings[bid]
+				if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+					_building_nodes[bid].queue_free()
+				var wpos_u := CAMP_CENTER if bid == 1 else _placement_world_pos(b_up["type"], b_up["cell"], b_up["rot"])
+				_spawn_building_visual(bid, b_up["type"], wpos_u, b_up["rot"], b_up["level"])
+				for wt in _watchtowers:
+					if int(wt.get("id", -1)) == bid:
+						wt["level"] = int(b_up["level"])
+				upgraded_ids.append(bid)
+				last_name = GameCatalog.building_name(str(b_up["type"]))
+				last_lvl = int(b_up["level"])
+			else:
+				break
+		if not upgraded_ids.is_empty():
+			sfx.play("advance")
+			_sync_hud_resources()
+			_set_selected_bids(upgraded_ids)
+			_refresh_selected_edit_bar()
+			if hud != null:
+				hud.set_hint("⬆️ Đã nâng cấp hàng loạt %d/%d công trình → %s (Cấp %d)!" % [upgraded_ids.size(), targets.size(), last_name, last_lvl])
+			_auto_save()
+			return
+
 	if construction.upgrade(_selected_bid, stockpile, economy):
 		var b: Dictionary = construction.buildings[_selected_bid]
 		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
@@ -1859,6 +2031,7 @@ func _on_edit_upgrade() -> void:
 				wt["level"] = int(b["level"])
 		sfx.play("advance")
 		_sync_hud_resources()
+		_sync_selection_highlights()
 		if hud != null:
 			if _edit_mode:
 				_refresh_selected_edit_bar()
@@ -1879,31 +2052,60 @@ func _on_edit_upgrade() -> void:
 func _on_edit_repair_priority() -> void:
 	if _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
 		return
-	var b: Dictionary = construction.buildings[_selected_bid]
-	if int(b["hp"]) >= int(b["max_hp"]):
-		if hud != null: hud.set_hint("Công trình này đang nguyên vẹn!")
+	var targets := _selected_bids if not _selected_bids.is_empty() else [_selected_bid]
+	var cnt := 0
+	for bid in targets:
+		if construction.buildings.has(bid):
+			var b: Dictionary = construction.buildings[bid]
+			if int(b["hp"]) < int(b["max_hp"]):
+				repair_system.queue_repair(bid)
+				cnt += 1
+	if cnt <= 0:
+		if hud != null: hud.set_hint("Công trình đã chọn đang nguyên vẹn!")
 		return
-	repair_system.queue_repair(_selected_bid)
 	sfx.play("hold")
 	if hud != null:
-		hud.set_hint("🔧 Đã đưa %s lên đầu hàng đợi cho Thợ xây sửa chữa!" % GameCatalog.building_name(str(b["type"])))
+		hud.set_hint("🔧 Đã đưa %d công trình lên đầu hàng đợi cho Thợ xây sửa chữa!" % cnt)
 
 
 func _on_edit_quick_repair() -> void:
 	if _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
 		return
-	var b: Dictionary = construction.buildings[_selected_bid]
-	if str(b["type"]) == "town_hall":
+	var targets := _selected_bids if not _selected_bids.is_empty() else [_selected_bid]
+	if targets.size() == 1 and str(construction.buildings.get(_selected_bid, {}).get("type", "")) == "town_hall":
 		if hud != null: hud.set_hint("Nhà chính chỉ có thể sửa bằng Thợ xây (không sửa gấp)!")
 		return
-	if repair_system.quick_repair(_selected_bid, construction, stockpile):
+	var fixed := 0
+	for bid in targets:
+		if repair_system.quick_repair(bid, construction, stockpile):
+			fixed += 1
+	if fixed > 0:
 		sfx.play("advance")
 		_sync_hud_resources()
 		_refresh_selected_edit_bar()
-		if hud != null: hud.set_hint("⚡ Đã sửa gấp %s trở lại 100%% máu!" % GameCatalog.building_name(str(b["type"])))
+		if hud != null: hud.set_hint("⚡ Đã sửa gấp %d công trình trở lại 100%% máu!" % fixed)
 		_auto_save()
 	elif hud != null:
 		hud.set_hint("Công trình đã đầy máu hoặc không đủ gấp đôi vật liệu để sửa gấp!")
+
+
+func _cleanup_removed_building_visuals(bid: int) -> void:
+	if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+		_building_nodes[bid].queue_free()
+	_building_nodes.erase(bid)
+	_wall_colliders.erase(bid)
+	if _rubble_nodes.has(bid) and is_instance_valid(_rubble_nodes[bid]):
+		_rubble_nodes[bid].queue_free()
+	_rubble_nodes.erase(bid)
+	command_center.remove_post_by_building(bid)
+	if _workshop_workers.has(bid):
+		civilian_shelter.unregister_civilian(int(_workshop_workers[bid].get("civ_uid", -1)))
+		var wwn: Node3D = _workshop_workers[bid].get("node")
+		if is_instance_valid(wwn): wwn.queue_free()
+		_workshop_workers.erase(bid)
+	for i in range(_watchtowers.size() - 1, -1, -1):
+		if _watchtowers[i].get("id", -1) == bid:
+			_watchtowers.remove_at(i)
 
 
 func _on_delete_guard_post_by_pid(pid: int) -> void:
@@ -1912,10 +2114,10 @@ func _on_delete_guard_post_by_pid(pid: int) -> void:
 	var b_id := int(command_center.posts[pid].get("building_id", -1))
 	if b_id > 1 and construction.buildings.has(b_id):
 		_selected_outpost_pid = -1
-		_selected_bid = b_id
+		_set_selected_bids([b_id])
 		_on_edit_delete()
 		return
-	_selected_bid = -1
+	_set_selected_bids([])
 	_selected_outpost_pid = pid
 	_on_edit_delete()
 
@@ -1942,34 +2144,30 @@ func _on_edit_delete() -> void:
 		_auto_save()
 		return
 
-	if _selected_bid <= 1:
+	if _selected_bid <= 1 and _selected_bids.size() <= 1:
 		if hud != null: hud.set_hint("Không thể xóa Nhà chính!")
 		return
-	var was_ruined := bool(construction.buildings.get(_selected_bid, {}).get("ruined", false))
-	if construction.demolish(_selected_bid, stockpile, economy):
-		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
-			_building_nodes[_selected_bid].queue_free()
-		_building_nodes.erase(_selected_bid)
-		_wall_colliders.erase(_selected_bid)
-		if _rubble_nodes.has(_selected_bid) and is_instance_valid(_rubble_nodes[_selected_bid]):
-			_rubble_nodes[_selected_bid].queue_free()
-		_rubble_nodes.erase(_selected_bid)
-		command_center.remove_post_by_building(_selected_bid)
-		if _workshop_workers.has(_selected_bid):
-			civilian_shelter.unregister_civilian(int(_workshop_workers[_selected_bid].get("civ_uid", -1)))
-			var wwn: Node3D = _workshop_workers[_selected_bid].get("node")
-			if is_instance_valid(wwn): wwn.queue_free()
-			_workshop_workers.erase(_selected_bid)
-		for i in range(_watchtowers.size() - 1, -1, -1):
-			if _watchtowers[i].get("id", -1) == _selected_bid:
-				_watchtowers.remove_at(i)
+	var targets := _selected_bids.duplicate() if not _selected_bids.is_empty() else [_selected_bid]
+	var deleted_cnt := 0
+	var last_was_ruined := false
+	for bid in targets:
+		if bid <= 1 or not construction.buildings.has(bid):
+			continue
+		last_was_ruined = bool(construction.buildings[bid].get("ruined", false))
+		if construction.demolish(bid, stockpile, economy):
+			_cleanup_removed_building_visuals(bid)
+			deleted_cnt += 1
+	if deleted_cnt > 0:
 		_recalc_warehouse_count()
-		_selected_bid = -1
+		_set_selected_bids([])
 		sfx.play("retreat")
 		_sync_hud_resources()
 		if hud != null:
 			hud.set_edit_mode_ui(true, "", "")
-			hud.set_hint("Đã xóa công trình (hoàn %d%% tài nguyên)!" % (25 if was_ruined else 50))
+			if deleted_cnt > 1:
+				hud.set_hint("🗑️ Đã xóa hàng loạt %d công trình (hoàn tài nguyên vào kho)!" % deleted_cnt)
+			else:
+				hud.set_hint("Đã xóa công trình (hoàn %d%% tài nguyên)!" % (25 if last_was_ruined else 50))
 		_auto_save()
 
 
@@ -2157,27 +2355,33 @@ func _spawn_rich_world_props() -> void:
 		_place_glb("res://assets/models/lantern_post.glb", Vector3(2.5, _ground_y(2.5, float(lz)), float(lz)))
 		_place_glb("res://assets/models/pebbles.glb", Vector3(-1.5, _ground_y(-1.5, float(lz)), float(lz)))
 
-	# Environment scatter (skip river & lakes)
+	# Environment scatter (skip river & lakes, track in _env_props so expanded territory clears them)
 	var tgen := _tgen if _tgen != null else TerrainGen.new({}, 20261223)
 	for i in range(25):
 		var p := Vector3(randf_range(-100, 100), 0, randf_range(-110, 35))
 		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
 		p.y = roundf(tgen.height_at(p.x, p.z))
-		_place_glb("res://assets/models/tree_pine.glb", p)
-		_place_glb("res://assets/models/deco_grass.glb", p + Vector3(1.5, 0, 1.0))
+		var tp := _place_glb("res://assets/models/tree_pine.glb", p)
+		var dg := _place_glb("res://assets/models/deco_grass.glb", p + Vector3(1.5, 0, 1.0))
+		if tp != null: _env_props.append(tp)
+		if dg != null: _env_props.append(dg)
 	for i in range(12):
 		var p := Vector3(randf_range(-80, 80), 0, randf_range(-100, 20))
 		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
 		p.y = roundf(tgen.height_at(p.x, p.z))
-		_place_glb("res://assets/models/deco_flowers.glb", p)
-		_place_glb("res://assets/models/deco_bush.glb", p + Vector3(2, 0, 0))
+		var df := _place_glb("res://assets/models/deco_flowers.glb", p)
+		var db := _place_glb("res://assets/models/deco_bush.glb", p + Vector3(2, 0, 0))
+		if df != null: _env_props.append(df)
+		if db != null: _env_props.append(db)
 	for i in range(8):
 		var rp := Vector3(randf_range(-90, 90), 0, randf_range(-120, -25))
 		if tgen.surface_at(rp.x, rp.z) != TerrainGen.Surface.WATER:
-			_place_glb("res://assets/models/rock_big.glb", Vector3(rp.x, _ground_y(rp.x, rp.z), rp.z))
+			var rb := _place_glb("res://assets/models/rock_big.glb", Vector3(rp.x, _ground_y(rp.x, rp.z), rp.z))
+			if rb != null: _env_props.append(rb)
 		var lp := Vector3(randf_range(-70, 70), 0, randf_range(-80, 20))
 		if tgen.surface_at(lp.x, lp.z) != TerrainGen.Surface.WATER and CityZone.distance_to_edge(lp) >= 6.0:
-			_place_glb("res://assets/models/deco_log.glb", Vector3(lp.x, _ground_y(lp.x, lp.z), lp.z))
+			var dl := _place_glb("res://assets/models/deco_log.glb", Vector3(lp.x, _ground_y(lp.x, lp.z), lp.z))
+			if dl != null: _env_props.append(dl)
 
 	# Border cliffs & distant mountains
 	for bx in range(-180, 181, 20):
@@ -2311,6 +2515,15 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				for i in range(extra_cnt):
 					_create_soldier(army.add_unit(utype))
 
+			# Restore expanded territory plots & personal building inventory BEFORE restoring buildings!
+			if st.has("territory_plots") and st["territory_plots"] is Array:
+				territory_system.load_save_array(st["territory_plots"])
+				_apply_all_owned_territory_flattening()
+			if st.has("inventory") and st["inventory"] is Array:
+				building_inventory.load_save_array(st["inventory"])
+			if hud != null:
+				hud.refresh_inventory_ui(building_inventory)
+
 			# Restore buildings
 			for b in st.get("buildings", []):
 				var bt: String = b.get("type", "")
@@ -2406,7 +2619,7 @@ func _on_authenticated(username: String, save_path: String) -> void:
 
 
 func _auto_save() -> void:
-	if _save_path == "":
+	if _save_path == "" or expedition == null or territory_system == null or building_inventory == null:
 		return
 	var st := SaveData.new_game()
 	st["gold"] = economy.banked
@@ -2433,6 +2646,8 @@ func _auto_save() -> void:
 	st["command"] = command_center.to_save_dict()
 	st["raid_director"] = raid_director.to_save_dict()
 	st["garrison_commander"] = garrison_commander.to_save_dict()
+	st["territory_plots"] = territory_system.to_save_array()
+	st["inventory"] = building_inventory.to_save_array()
 	SaveData.write(st, _save_path)
 
 
@@ -2887,10 +3102,10 @@ func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
 	# Keep raid spawns well inside terrain bounds [-185, 185] x [-190, 56] and aligned with bridge on North!
 	var base := Vector3.ZERO
 	match dir_idx % 4:
-		0: base = Vector3(0.0, 0.0, -45.0)  # North road straight into Stone Bridge (0, 0, -30)
-		1: base = Vector3(54.0, 0.0, 0.0)   # East dry plain
-		2: base = Vector3(0.0, 0.0, 50.0)   # South dry plain (safely 30m inside z_max = 80!)
-		3: base = Vector3(-54.0, 0.0, 0.0)  # West dry plain
+		0: base = Vector3(0.0, 0.0, -maxf(45.0, territory_system.max_extent_in_direction(0) + 14.0))
+		1: base = Vector3(minf(158.0, maxf(54.0, territory_system.max_extent_in_direction(1) + 16.0)), 0.0, 0.0)
+		2: base = Vector3(0.0, 0.0, minf(62.0, maxf(50.0, territory_system.max_extent_in_direction(2) + 12.0)))
+		3: base = Vector3(-minf(158.0, maxf(54.0, territory_system.max_extent_in_direction(3) + 16.0)), 0.0, 0.0)
 	if _tgen == null:
 		return base
 	var dv := GameCatalog.direction_vector(dir_idx)
@@ -3006,6 +3221,13 @@ func _check_raid_completion_now() -> void:
 		if not bool(g["spawned"]):
 			all_spawned = false
 			break
+	if not all_spawned and _living_raider_count() == 0:
+		for g in raid_director.planned_groups:
+			if not bool(g["spawned"]):
+				g["spawned"] = true
+				raid_director.raid_group_due.emit(g)
+				break
+		return
 	if all_spawned and _living_raider_count() == 0:
 		_conclude_active_raid(true)
 	elif raid_director.active_elapsed > 240.0:
@@ -3805,3 +4027,364 @@ func _update_shelter_overhead_labels() -> void:
 		var is_full := occ >= cap and cap > 0
 		lbl.text = "🏠 Hầm C%d: %d/%d dân%s" % [int(b.get("level", 1)), occ, cap, " (ĐẦY!)" if is_full else ""]
 		lbl.modulate = Color(1.0, 0.45, 0.30) if is_full else Color(0.45, 0.98, 0.55)
+
+
+# ==============================================================================
+# M35: Territory Expansion + Terrain Flattening, Multi-Select & Personal Bag
+# ==============================================================================
+
+func _set_selected_bids(bids: Array) -> void:
+	_selected_bids.clear()
+	for v in bids:
+		var ib := int(v)
+		if ib > 0 and construction.buildings.has(ib) and not (ib in _selected_bids):
+			_selected_bids.append(ib)
+	_selected_bid = _selected_bids[0] if not _selected_bids.is_empty() else -1
+	_sync_selection_highlights()
+
+
+func _sync_selection_highlights() -> void:
+	for k in _selection_highlights.keys():
+		var hn: Node3D = _selection_highlights[k]
+		if is_instance_valid(hn):
+			hn.queue_free()
+	_selection_highlights.clear()
+	if not _edit_mode or _selected_bids.is_empty():
+		return
+	var hmat := StandardMaterial3D.new()
+	hmat.albedo_color = Color(1.0, 0.85, 0.18, 0.48)
+	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for bid in _selected_bids:
+		if not construction.buildings.has(bid):
+			continue
+		var b: Dictionary = construction.buildings[bid]
+		var bt := str(b["type"])
+		var sz: Vector2i = BaseGrid.SIZES.get(bt, Vector2i(1, 1))
+		if int(b.get("rot", 0)) % 180 != 0:
+			sz = Vector2i(sz.y, sz.x)
+		var pad := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(float(sz.x) * 2.05, 0.14, float(sz.y) * 2.05)
+		pad.mesh = bm
+		pad.material_override = hmat
+		var wpos := _building_world_pos(bid)
+		pad.position = Vector3(wpos.x, wpos.y + 0.08, wpos.z)
+		add_child(pad)
+		_selection_highlights[bid] = pad
+
+
+func _on_edit_select_all_same() -> void:
+	if _selected_bid <= 1 or not construction.buildings.has(_selected_bid):
+		if hud != null:
+			hud.set_hint("Hãy chọn 1 công trình (ngoài Nhà chính) trước khi bấm Chọn tất cả cùng loại!")
+		return
+	var b: Dictionary = construction.buildings[_selected_bid]
+	var bt := str(b["type"])
+	var blvl := int(b.get("level", 1))
+	var all_same := construction.ids_matching_type_and_level(bt, blvl, true)
+	if _selected_bids.size() > 1 and _selected_bids.size() >= all_same.size():
+		_set_selected_bids([_selected_bid])
+		sfx.play("hold")
+		_refresh_selected_edit_bar()
+		if hud != null:
+			hud.set_hint("Đã thu gọn về 1 %s." % GameCatalog.building_name(bt))
+		return
+	_set_selected_bids(all_same)
+	sfx.play("advance")
+	_refresh_selected_edit_bar()
+	if hud != null:
+		hud.set_hint("☑️ Đã chọn tất cả %d × %s (Cấp %d)! Bấm [U] Nâng cấp, [K] Cất vào túi, hoặc [X] Xóa hàng loạt." % [all_same.size(), GameCatalog.building_name(bt), blvl])
+
+
+func _on_edit_store_to_inventory() -> void:
+	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
+		var pid := _selected_outpost_pid
+		if _outpost_post_nodes.has(pid) and is_instance_valid(_outpost_post_nodes[pid]):
+			_outpost_post_nodes[pid].queue_free()
+		_outpost_post_nodes.erase(pid)
+		command_center.remove_post(pid)
+		building_inventory.store_building("guard_post", 1, Construction.COSTS["guard_post"][1])
+		_selected_outpost_pid = -1
+		_moving_outpost_pid = -1
+		sfx.play("gold")
+		if hud != null:
+			hud.set_edit_mode_ui(_edit_mode, "", "")
+			hud.set_hint("🎒 Đã cất Trạm gác vào Túi đồ [I]! Mở Túi đồ để đặt lại miễn phí.")
+		_auto_save()
+		return
+
+	if _selected_bid <= 1 and _selected_bids.size() <= 1:
+		if hud != null:
+			hud.set_hint("Không thể cất Nhà chính vào Túi đồ!")
+		return
+	var targets := _selected_bids.duplicate() if not _selected_bids.is_empty() else [_selected_bid]
+	var stored_cnt := 0
+	var skipped_ruined := 0
+	var last_name := ""
+	for bid in targets:
+		if bid <= 1 or not construction.buildings.has(bid):
+			continue
+		if bool(construction.buildings[bid].get("ruined", false)):
+			skipped_ruined += 1
+			continue
+		var snap := construction.remove_for_inventory(bid)
+		if not snap.is_empty():
+			_cleanup_removed_building_visuals(bid)
+			building_inventory.store_building(str(snap["type"]), int(snap["level"]), snap["paid"])
+			last_name = GameCatalog.building_name(str(snap["type"]))
+			stored_cnt += 1
+	if stored_cnt > 0:
+		_recalc_warehouse_count()
+		_set_selected_bids([])
+		sfx.play("gold")
+		_sync_hud_resources()
+		if hud != null:
+			hud.set_edit_mode_ui(_edit_mode, "", "")
+			if stored_cnt > 1:
+				hud.set_hint("🎒 Đã cất hàng loạt %d công trình vào Túi đồ [I]!" % stored_cnt)
+			else:
+				hud.set_hint("🎒 Đã cất %s vào Túi đồ [I]! Bấm [I] để lấy ra đặt lại miễn phí." % last_name)
+		_auto_save()
+	elif skipped_ruined > 0 and hud != null:
+		hud.set_hint("Không thể cất công trình đang ĐỔ NÁT — Hãy để Thợ xây sửa lại trước khi cất vào túi!")
+
+
+func _on_toggle_inventory_modal() -> void:
+	_set_territory_mode(false)
+	if _placing_type != "":
+		_cancel_place_building()
+	if tactical_hud != null:
+		tactical_hud.close_all_modals()
+	if hud != null:
+		hud.refresh_inventory_ui(building_inventory)
+		hud.toggle_bag()
+
+
+func _on_place_from_inventory(btype: String, level: int) -> void:
+	if building_inventory.count_of(btype, level) <= 0:
+		return
+	_set_territory_mode(false)
+	if _edit_mode:
+		_on_toggle_edit_mode()
+	_cancel_place_building()
+	_placing_type = btype
+	_placing_from_inventory = true
+	_placing_inv_level = maxi(1, level)
+	_create_placement_ghost(btype, _placing_inv_level)
+	if hud != null:
+		var cnt := building_inventory.count_of(btype, _placing_inv_level)
+		var drag_tip := " (Kéo chuột đặt hàng loạt!)" if btype.begins_with("wall_") else ""
+		hud.set_hint("🎒 Đang đặt %s (Cấp %d) từ Túi đồ [Còn %d cái]%s — Chuột trái đặt miễn phí, R xoay, Chuột phải hủy" % [
+			GameCatalog.building_name(btype), _placing_inv_level, cnt, drag_tip
+		])
+
+
+func _on_toggle_territory_mode() -> void:
+	_set_territory_mode(not _territory_mode)
+
+
+func _set_territory_mode(active: bool) -> void:
+	if _territory_mode == active:
+		return
+	if active:
+		if _placing_type != "":
+			_cancel_place_building()
+		if _edit_mode:
+			_edit_mode = false
+			_set_selected_bids([])
+			_selected_outpost_pid = -1
+			_cancel_move_building()
+			if hud != null:
+				hud.set_edit_mode_ui(false, "", "")
+		if hud != null:
+			hud.close_shop()
+		if tactical_hud != null:
+			tactical_hud.close_all_modals()
+	_territory_mode = active
+	_hovered_plot = Vector2i(9999, 9999)
+	if hud != null:
+		hud.set_territory_mode_ui(_territory_mode)
+		if _territory_mode:
+			var cost := territory_system.next_plot_cost()
+			hud.set_hint("🗺️ CHẾ ĐỘ MỞ RỘNG LÃNH THỔ: Click chọn bất kỳ ô đất 20×20m nào (%d Vàng, %d Gỗ, %d Đá) để mua & tự động san phẳng! [Esc hủy]" % [
+				int(cost["gold"]), int(cost["wood"]), int(cost["stone"])
+			])
+		else:
+			hud.set_hint("")
+	_rebuild_territory_plot_selectors()
+
+
+func _clear_territory_plot_selectors() -> void:
+	for pv in _territory_plot_nodes.keys():
+		var n: Node3D = _territory_plot_nodes[pv]
+		if is_instance_valid(n):
+			n.queue_free()
+	_territory_plot_nodes.clear()
+
+
+func _rebuild_territory_plot_selectors() -> void:
+	_clear_territory_plot_selectors()
+	if not _territory_mode:
+		return
+	var valid_plots := territory_system.list_purchasable_plots(_tgen, _wcfg)
+	var cost := territory_system.next_plot_cost()
+	for plot in valid_plots:
+		var holder := Node3D.new()
+		var center := TerritorySystem.plot_center_world(plot)
+		center.y = _ground_y(center.x, center.z)
+		holder.position = center
+		var adj := territory_system.is_adjacent_to_owned(plot)
+
+		var pad := MeshInstance3D.new()
+		pad.name = "Pad"
+		var bm := BoxMesh.new()
+		bm.size = Vector3(19.2, 0.22, 19.2)
+		pad.mesh = bm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.22, 0.85, 0.42, 0.28) if adj else Color(0.28, 0.65, 0.95, 0.22)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pad.material_override = mat
+		pad.position.y = 0.25
+		holder.add_child(pad)
+
+		var lbl := Label3D.new()
+		lbl.name = "CostLabel"
+		lbl.font_size = 28
+		lbl.outline_size = 7
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.position = Vector3(0.0, 2.2, 0.0)
+		lbl.text = "🗺️ Vùng đất (%d,%d) [+100 ô]\n💰%d Vàng • 🪵%d Gỗ • 🪨%d Đá" % [
+			plot.x, plot.y, int(cost["gold"]), int(cost["wood"]), int(cost["stone"])
+		]
+		lbl.modulate = Color(0.65, 1.0, 0.72) if adj else Color(0.75, 0.90, 1.0)
+		holder.add_child(lbl)
+
+		add_child(holder)
+		_territory_plot_nodes[plot] = holder
+
+
+func _update_territory_hover() -> void:
+	var hit := _hovered_world_pos()
+	var plot := TerritorySystem.world_to_plot(hit)
+	if plot == _hovered_plot:
+		return
+	if _territory_plot_nodes.has(_hovered_plot) and is_instance_valid(_territory_plot_nodes[_hovered_plot]):
+		var prev_h: Node3D = _territory_plot_nodes[_hovered_plot]
+		var prev_pad := prev_h.get_node_or_null("Pad") as MeshInstance3D
+		var prev_adj := territory_system.is_adjacent_to_owned(_hovered_plot)
+		if prev_pad != null and prev_pad.material_override is StandardMaterial3D:
+			(prev_pad.material_override as StandardMaterial3D).albedo_color = Color(0.22, 0.85, 0.42, 0.28) if prev_adj else Color(0.28, 0.65, 0.95, 0.22)
+	_hovered_plot = plot
+	if _territory_plot_nodes.has(_hovered_plot) and is_instance_valid(_territory_plot_nodes[_hovered_plot]):
+		var cur_h: Node3D = _territory_plot_nodes[_hovered_plot]
+		var cur_pad := cur_h.get_node_or_null("Pad") as MeshInstance3D
+		if cur_pad != null and cur_pad.material_override is StandardMaterial3D:
+			(cur_pad.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.86, 0.20, 0.52)
+
+
+func _try_purchase_hovered_plot() -> void:
+	var hit := _hovered_world_pos()
+	var plot := TerritorySystem.world_to_plot(hit)
+	var res := territory_system.purchase_plot(plot, economy, stockpile, _tgen, _wcfg)
+	if bool(res.get("ok", false)):
+		_apply_all_owned_territory_flattening()
+		sfx.play("gold")
+		_sync_hud_resources()
+		_rebuild_territory_plot_selectors()
+		_auto_save()
+	else:
+		sfx.play("retreat")
+	if hud != null:
+		hud.set_hint(str(res.get("reason", "")))
+
+
+func _apply_all_owned_territory_flattening() -> void:
+	construction.grid.set_owned_plots(territory_system.owned_plots)
+	if _tgen != null:
+		_tgen.set_owned_plots(territory_system.owned_plots)
+	if _tview != null and _tgen != null:
+		_tview.rebuild(_tgen)
+
+	# Clear decorative wild trees/rocks/bushes inside all owned flattened plots
+	for i in range(_env_props.size() - 1, -1, -1):
+		var prop: Node3D = _env_props[i]
+		if not is_instance_valid(prop):
+			_env_props.remove_at(i)
+			continue
+		if territory_system.is_world_owned(prop.global_position, 1.5):
+			prop.queue_free()
+			_env_props.remove_at(i)
+		else:
+			prop.position.y = _ground_y(prop.position.x, prop.position.z)
+
+	# Relocate or snap resource nodes so newly flattened territory is 100% clean for building!
+	for rn in _resource_nodes:
+		var rpos: Vector3 = rn["pos"]
+		if territory_system.is_world_owned(rpos, 1.0):
+			# Nudge wild tree/rock outside the newly claimed plot so it doesn't block grid cells
+			var pushed := rpos
+			for dist_out in [14.0, 22.0, 30.0]:
+				var dir_out := Vector3(rpos.x, 0.0, rpos.z).normalized()
+				if dir_out.length_squared() < 0.01:
+					dir_out = Vector3(1.0, 0.0, 0.0)
+				var cand := rpos + dir_out * float(dist_out)
+				cand.x = clampf(cand.x, -175.0, 175.0)
+				cand.z = clampf(cand.z, -185.0, 62.0)
+				if not territory_system.is_world_owned(cand, 2.5) and (_tgen == null or _tgen.surface_at(cand.x, cand.z) != TerrainGen.Surface.WATER):
+					pushed = cand
+					break
+			pushed.y = _ground_y(pushed.x, pushed.z)
+			rn["pos"] = pushed
+			var rnode: Node3D = rn.get("node")
+			if is_instance_valid(rnode):
+				rnode.position = pushed
+		else:
+			rpos.y = _ground_y(rpos.x, rpos.z)
+			rn["pos"] = rpos
+			var rnode2: Node3D = rn.get("node")
+			if is_instance_valid(rnode2):
+				rnode2.position.y = rpos.y
+
+	_rebuild_owned_territory_borders()
+	_clamp_characters_above_terrain()
+
+
+func _rebuild_owned_territory_borders() -> void:
+	if _owned_border_holder != null and is_instance_valid(_owned_border_holder):
+		_owned_border_holder.queue_free()
+	_owned_border_holder = Node3D.new()
+	_owned_border_holder.name = "OwnedTerritoryBorders"
+	add_child(_owned_border_holder)
+
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.95, 0.78, 0.24, 0.75)
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# Draw thin golden border strips ONLY along exterior edges of owned plots
+	for pv in territory_system.owned_plots.keys():
+		var plot: Vector2i = pv
+		var r := TerritorySystem.plot_world_rect(plot)
+		var cx := r.position.x + 10.0
+		var cz := r.position.y + 10.0
+		if not territory_system.is_plot_owned(plot + Vector2i(0, -1)):
+			_add_territory_edge_strip(Vector3(cx, 0.08, r.position.y), Vector3(20.0, 0.12, 0.28), bmat)
+		if not territory_system.is_plot_owned(plot + Vector2i(0, 1)):
+			_add_territory_edge_strip(Vector3(cx, 0.08, r.position.y + 20.0), Vector3(20.0, 0.12, 0.28), bmat)
+		if not territory_system.is_plot_owned(plot + Vector2i(-1, 0)):
+			_add_territory_edge_strip(Vector3(r.position.x, 0.08, cz), Vector3(0.28, 0.12, 20.0), bmat)
+		if not territory_system.is_plot_owned(plot + Vector2i(1, 0)):
+			_add_territory_edge_strip(Vector3(r.position.x + 20.0, 0.08, cz), Vector3(0.28, 0.12, 20.0), bmat)
+
+
+func _add_territory_edge_strip(pos: Vector3, sz: Vector3, mat: StandardMaterial3D) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	_owned_border_holder.add_child(mi)
