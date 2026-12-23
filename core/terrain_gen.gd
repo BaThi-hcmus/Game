@@ -32,13 +32,16 @@ func height_at(x: float, z: float) -> float:
 		var t := smoothstep(30.0, 16.0, db)
 		h = lerpf(h, 3.0, t)
 
-	# Normal camps flatten
+	# Normal camps flatten (always above water)
 	for cname in ["camp_1", "camp_2", "camp_3"]:
 		var cc: Array = _cfg.get("camps", {}).get(cname, {}).get("center", [0, -48])
 		var dc := Vector2(x - float(cc[0]), z - float(cc[1])).length()
 		if dc <= 12.0:
 			var ch := _noise.get_noise_2d(float(cc[0]), float(cc[1])) * 6.0 * smoothstep(0.0, 24.0, CityZone.distance_to_edge(Vector3(float(cc[0]), 0, float(cc[1]))))
-			return ch
+			return maxf(0.5, ch)
+
+	# Keep dry land >= 0.0 so noise valleys never flood under the water plane
+	h = maxf(0.0, h)
 
 	# Winding river
 	var rz := -30.0 + 12.0 * sin(x * 0.03)

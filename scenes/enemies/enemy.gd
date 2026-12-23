@@ -17,6 +17,8 @@ var move_speed: float = 4.0
 var body_radius: float = 0.4
 var gold_drop: int = 10
 var is_boss: bool = false
+var gate_pos: Vector3 = Vector3.ZERO
+var has_gate: bool = false
 
 var cooldown_remaining: float = 0.0
 var _retarget_timer: float = 0.0
@@ -88,8 +90,11 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
 
 	if state == State.RETURN:
-		var diff := Vector3(home_pos.x - global_position.x, 0.0, home_pos.z - global_position.z)
-		if diff.length() <= 0.3:
+		var dest := home_pos
+		if has_gate and global_position.z > gate_pos.z + 1.0:
+			dest = gate_pos
+		var diff := Vector3(dest.x - global_position.x, 0.0, dest.z - global_position.z)
+		if diff.length() <= 0.4 and dest == home_pos:
 			global_position = home_pos
 			unit_state.restore()
 			state = State.GUARD
@@ -138,7 +143,10 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 			attacked.emit(tid, dmg)
 	else:
 		state = State.CHASE
-		var diff := Vector3(tpos.x - global_position.x, 0.0, tpos.z - global_position.z)
+		var chase_dest := tpos
+		if has_gate and global_position.z < gate_pos.z - 0.5 and tpos.z > gate_pos.z + 1.0:
+			chase_dest = gate_pos
+		var diff := Vector3(chase_dest.x - global_position.x, 0.0, chase_dest.z - global_position.z)
 		var next_pos := global_position + diff.normalized() * move_speed * delta
 		if next_pos.distance_to(camp_center) < camp_radius:
 			velocity = Vector3.ZERO

@@ -31,11 +31,13 @@ func test_ac29_1_2_3_4_6_terrain_gen() -> void:
 
 	assert_almost_eq(t1.height_at(0, 0), 0.0, 0.001, "AC29.2: City center flat 0")
 	assert_almost_eq(t1.height_at(18, -18), 0.0, 0.001, "AC29.2: City corner flat 0")
-	assert_almost_eq(t1.height_at(0, -120), 3.0, 0.1, "AC29.4: Boss plateau height 3")
+	var bc: Array = cfg["camps"]["boss_lair"]["center"]
+	assert_almost_eq(t1.height_at(float(bc[0]), float(bc[1])), 3.0, 0.1, "AC29.4: Boss plateau height 3")
 
-	assert_eq(t1.surface_at(-75, -30), TerrainGen.Surface.WATER, "AC29.6: Lake center is WATER")
-	assert_almost_eq(t1.speed_factor_at(-75, -30), 0.6, 0.01, "AC29.6: Water speed factor 0.6")
-	assert_false(t1.is_buildable(-75, -30), "AC29.6: Water not buildable")
+	var lc: Array = cfg["lakes"][0]["center"]
+	assert_eq(t1.surface_at(float(lc[0]), float(lc[1])), TerrainGen.Surface.WATER, "AC29.6: Lake center is WATER")
+	assert_almost_eq(t1.speed_factor_at(float(lc[0]), float(lc[1])), 0.6, 0.01, "AC29.6: Water speed factor 0.6")
+	assert_false(t1.is_buildable(float(lc[0]), float(lc[1])), "AC29.6: Water not buildable")
 	assert_true(t1.is_buildable(0, 0), "AC29.6: City center buildable")
 
 

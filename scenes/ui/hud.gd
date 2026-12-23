@@ -21,6 +21,9 @@ var iron_stored: int = 0
 var _info_label: Label
 var _hint_label: Label
 var _shop_panel: PanelContainer
+var _boss_box: VBoxContainer
+var _boss_bar: ProgressBar
+var _boss_label: Label
 
 
 func _ready() -> void:
@@ -92,6 +95,28 @@ func _ready() -> void:
 
 	_shop_panel.add_child(tabs)
 	add_child(_shop_panel)
+
+	# Boss Health Bar (top-center)
+	_boss_box = VBoxContainer.new()
+	_boss_box.anchor_left = 0.5
+	_boss_box.anchor_right = 0.5
+	_boss_box.offset_left = -200
+	_boss_box.offset_right = 200
+	_boss_box.offset_top = 16
+	_boss_box.visible = false
+	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_label = Label.new()
+	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_label.text = "💀 TRÙM: 1500 / 1500"
+	_boss_bar = ProgressBar.new()
+	_boss_bar.custom_minimum_size = Vector2(400, 24)
+	_boss_bar.max_value = 1500
+	_boss_bar.value = 1500
+	_boss_bar.show_percentage = false
+	_boss_box.add_child(_boss_label)
+	_boss_box.add_child(_boss_bar)
+	add_child(_boss_box)
+
 	_refresh()
 
 
@@ -165,6 +190,16 @@ func on_army_changed(army: Army) -> void:
 func toggle_shop() -> void:
 	if _shop_panel != null:
 		_shop_panel.visible = not _shop_panel.visible
+
+
+func set_boss_hp(hp: int, max_hp: int, show_bar: bool) -> void:
+	if _boss_box == null:
+		return
+	_boss_box.visible = show_bar and hp > 0
+	if _boss_box.visible:
+		_boss_bar.max_value = max_hp
+		_boss_bar.value = hp
+		_boss_label.text = "💀 TRÙM: %d / %d" % [hp, max_hp]
 
 
 func set_hint(text: String) -> void:

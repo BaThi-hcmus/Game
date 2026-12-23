@@ -4,7 +4,7 @@ extends Node3D
 const TILE_NAMES := ["dirt", "grass_top", "grass_side", "sand", "stone"]
 
 
-func build(tgen: TerrainGen, x_min: int = -140, x_max: int = 140, z_min: int = -160, z_max: int = 60, step: int = 2) -> void:
+func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 80, step: int = 2) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 

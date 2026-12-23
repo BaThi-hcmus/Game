@@ -25,6 +25,7 @@ var _resource_nodes: Array[Dictionary] = []
 var _woodcutters: Array[Dictionary] = []
 var _miners: Array[Dictionary] = []
 var _watchtowers: Array[Dictionary] = []
+var _gates: Array[Dictionary] = []
 var _has_sawmill: bool = false
 var _has_ore_storage: bool = false
 var _sawmill_pos: Vector3 = Vector3.ZERO
@@ -84,7 +85,8 @@ func _spawn_environment_models() -> void:
 	_add_box_collider(th, Vector3(6.0, 4.0, 6.0))
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
-	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -120.0))
+	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, _ground_y(0, -170), -170.0))
+	_build_monster_fortresses()
 	_spawn_rich_world_props()
 	var ground_node := get_node_or_null("Ground")
 	if ground_node != null:
@@ -133,10 +135,10 @@ func _create_soldier(u: UnitState) -> void:
 
 
 func _spawn_camps() -> void:
-	_create_camp(Vector3(0, 0, -48), 8, 0, false)
-	_create_camp(Vector3(-50, 0, -75), 10, 6, false)
-	_create_camp(Vector3(50, 0, -85), 14, 10, false)
-	_create_camp(Vector3(0, 0, -120), 6, 4, true)
+	_create_camp(Vector3(0, 0, -55), 8, 0, false)
+	_create_camp(Vector3(-85, 0, -100), 10, 6, false)
+	_create_camp(Vector3(85, 0, -110), 14, 10, false)
+	_create_camp(Vector3(0, 0, -170), 6, 4, true)
 
 
 func _create_camp(center: Vector3, melee_count: int, ranged_count: int, has_boss: bool) -> void:
@@ -145,7 +147,7 @@ func _create_camp(center: Vector3, melee_count: int, ranged_count: int, has_boss
 	add_child(camp)
 	camp.enemy_down.connect(_on_enemy_down)
 	if not has_boss:
-		_place_glb("res://assets/models/monster_totem.glb", center)
+		_place_glb("res://assets/models/monster_totem.glb", Vector3(center.x, _ground_y(center.x, center.z), center.z))
 	if has_boss:
 		_add_enemy_to_camp(camp, "BOSS", center)
 	for i in range(melee_count):
@@ -188,8 +190,8 @@ func _ground_y(x: float, z: float) -> float:
 
 
 func _spawn_chests() -> void:
-	var p1 := Vector3(-30, _ground_y(-30, -40), -40)
-	var p2 := Vector3(65, _ground_y(65, -60), -60)
+	var p1 := Vector3(-45, _ground_y(-45, -50), -50)
+	var p2 := Vector3(95, _ground_y(95, -70), -70)
 	_chests["chest_1"] = {"pos": p1, "node": _place_glb("res://assets/models/treasure_chest.glb", p1)}
 	_add_box_collider(_chests["chest_1"]["node"], Vector3(1.0, 1.0, 1.0))
 	_chests["chest_2"] = {"pos": p2, "node": _place_glb("res://assets/models/treasure_chest.glb", p2)}
@@ -253,8 +255,18 @@ func _physics_process(delta: float) -> void:
 	battle_tracker.update(delta, enemy_near)
 
 	var player_dicts := _gather_player_dicts()
+	var boss_hp := 0
+	var boss_max := 1500
+	var show_boss := false
 	for camp in _camps:
 		camp.step(delta, player_dicts, CAMP_CENTER, CAMP_RADIUS)
+		for e in camp.enemies:
+			if e.is_boss and not e.unit_state.is_down() and general.global_position.distance_to(e.global_position) <= 35.0:
+				boss_hp = e.unit_state.hp
+				boss_max = e.unit_state.max_hp
+				show_boss = true
+	if hud != null:
+		hud.set_boss_hp(boss_hp, boss_max, show_boss)
 
 	var idx_by_type := {0: 0, 1: 0, 2: 0, 3: 0}
 	for s in _soldier_nodes:
@@ -268,6 +280,7 @@ func _physics_process(delta: float) -> void:
 	_step_woodcutters(delta)
 	_step_miners(delta)
 	_step_watchtowers(delta)
+	_step_gates()
 	_step_sky_and_clouds(delta)
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
@@ -742,6 +755,87 @@ func _place_wall_wood_4(pos: Vector3) -> Node3D:
 	return holder
 
 
+func _build_monster_fortresses() -> void:
+	# Camp 1 (0, -55): Open Outpost (no walls, 1 watchtower + archer)
+	_place_tower_archer(Vector3(-8, _ground_y(-8, -55), -55), "monster_watchtower_lv1", 0)
+
+	# Camp 2 (-85, -100): Open Outpost (no walls, 2 watchtowers + archers)
+	_place_tower_archer(Vector3(-95, _ground_y(-95, -94), -94), "monster_watchtower_lv1", 1)
+	_place_tower_archer(Vector3(-75, _ground_y(-75, -94), -94), "monster_watchtower_lv1", 1)
+	_place_glb("res://assets/models/monster_barracks.glb", Vector3(-85, _ground_y(-85, -108), -108))
+
+	# Camp 3 (85, -110): Dark Citadel WITH walls & gate
+	_build_fort_ring(Vector3(85, 0, -110), 14.0, "monster_wall_dark", "monster_gate_dark", 2)
+	_place_tower_archer(Vector3(75, _ground_y(75, -100), -100), "monster_watchtower_lv2", 2)
+	_place_tower_archer(Vector3(95, _ground_y(95, -100), -100), "monster_watchtower_lv2", 2)
+	_place_glb("res://assets/models/monster_altar.glb", Vector3(85, _ground_y(85, -110), -110))
+	_place_glb("res://assets/models/monster_barracks.glb", Vector3(85, _ground_y(85, -118), -118))
+
+	# Boss Lair (0, -170): Grand Citadel WITH walls & gate
+	_build_fort_ring(Vector3(0, 0, -170), 15.0, "monster_wall_dark", "monster_gate_boss", 3)
+	_place_tower_archer(Vector3(-12, _ground_y(-12, -158), -158), "monster_watchtower_lv2", 3)
+	_place_tower_archer(Vector3(12, _ground_y(12, -158), -158), "monster_watchtower_lv2", 3)
+	_place_glb("res://assets/models/boss_throne.glb", Vector3(0, _ground_y(0, -176), -176))
+
+
+func _build_fort_ring(center: Vector3, half: float, wall_model: String, gate_model: String, camp_idx: int) -> void:
+	var gpos := Vector3(center.x, _ground_y(center.x, center.z + half), center.z + half)
+	var g := _place_glb("res://assets/models/%s.glb" % gate_model, gpos)
+	if g != null:
+		g.scale = Vector3(1.4, 1.6, 1.4)
+		var anim := g.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		_gates.append({"node": g, "pos": g.position, "anim": anim, "open": false})
+	if camp_idx < _camps.size():
+		for e in _camps[camp_idx].enemies:
+			e.has_gate = true
+			e.gate_pos = gpos
+		_add_enemy_to_camp(_camps[camp_idx], "MELEE", Vector3(center.x - 1.5, 0, center.z + half + 2.0))
+		_add_enemy_to_camp(_camps[camp_idx], "MELEE", Vector3(center.x + 1.5, 0, center.z + half + 2.0))
+	for x in range(int(center.x - half), int(center.x + half + 1), 2):
+		if absf(float(x) - center.x) > 2.5:
+			var w := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(x, _ground_y(x, center.z + half), center.z + half))
+			if w != null:
+				w.scale = Vector3(1.0, 1.5, 1.0)
+				_add_wall_collider(w, Vector3(2.0, 3.5, 1.5))
+		var wn := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(x, _ground_y(x, center.z - half), center.z - half))
+		if wn != null:
+			wn.scale = Vector3(1.0, 1.5, 1.0)
+			_add_wall_collider(wn, Vector3(2.0, 3.5, 1.5))
+	for z in range(int(center.z - half + 2), int(center.z + half), 2):
+		var w1 := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(center.x - half, _ground_y(center.x - half, z), z))
+		if w1 != null:
+			w1.rotation_degrees.y = 90.0
+			w1.scale = Vector3(1.0, 1.5, 1.0)
+			_add_wall_collider(w1, Vector3(2.0, 3.5, 1.5))
+		var w2 := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(center.x + half, _ground_y(center.x + half, z), z))
+		if w2 != null:
+			w2.rotation_degrees.y = 90.0
+			w2.scale = Vector3(1.0, 1.5, 1.0)
+			_add_wall_collider(w2, Vector3(2.0, 3.5, 1.5))
+
+
+func _place_tower_archer(pos: Vector3, tower_model: String, camp_idx: int) -> void:
+	var t := _place_glb("res://assets/models/%s.glb" % tower_model, pos)
+	if t != null: t.scale = Vector3(1.5, 1.7, 1.5)
+	if camp_idx < _camps.size():
+		var e := Enemy.new()
+		var col := CollisionShape3D.new()
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.4
+		cap.height = 1.4
+		col.shape = cap
+		col.position = Vector3(0, 0.7, 0)
+		e.add_child(col)
+		e.collision_layer = 8
+		e.collision_mask = 1
+		e.setup(_next_enemy_id, "RANGED", pos + Vector3(0, 4.5, 0))
+		e.attack_range = 15.0
+		_next_enemy_id += 1
+		_attach_glb(e, "res://assets/models/enemy_ranged.glb")
+		e.attacked.connect(_on_enemy_attacked)
+		_camps[camp_idx].add_enemy(e)
+
+
 func _spawn_rich_world_props() -> void:
 	# Sky & Fog
 	_sun_light = get_node_or_null("DirectionalLight3D")
@@ -798,15 +892,12 @@ func _spawn_rich_world_props() -> void:
 		deck_sb.add_child(deck_mi)
 		br.add_child(deck_sb)
 	_place_glb("res://assets/models/waterfall.glb", Vector3(-130, 0, -22))
-	for rx in range(-110, 111, 22):
-		var rz := -30.0 + 12.0 * sin(float(rx) * 0.03)
-		_place_glb("res://assets/models/river_rock.glb", Vector3(float(rx), -0.4, rz + 4.5))
 	for lz in [-24, -38, -56, -72, -92]:
-		_place_glb("res://assets/models/lantern_post.glb", Vector3(2.5, 0, float(lz)))
-		_place_glb("res://assets/models/pebbles.glb", Vector3(-1.5, 0, float(lz)))
+		_place_glb("res://assets/models/lantern_post.glb", Vector3(2.5, _ground_y(2.5, float(lz)), float(lz)))
+		_place_glb("res://assets/models/pebbles.glb", Vector3(-1.5, _ground_y(-1.5, float(lz)), float(lz)))
 
 	# Environment scatter (skip river & lakes)
-	var tgen := TerrainGen.new({}, 20261223)
+	var tgen := _tgen if _tgen != null else TerrainGen.new({}, 20261223)
 	for i in range(25):
 		var p := Vector3(randf_range(-100, 100), 0, randf_range(-110, 35))
 		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
@@ -826,25 +917,24 @@ func _spawn_rich_world_props() -> void:
 		var lp := Vector3(randf_range(-70, 70), 0, randf_range(-80, 20))
 		if tgen.surface_at(lp.x, lp.z) != TerrainGen.Surface.WATER and CityZone.distance_to_edge(lp) >= 6.0:
 			_place_glb("res://assets/models/deco_log.glb", Vector3(lp.x, _ground_y(lp.x, lp.z), lp.z))
-		_place_glb("res://assets/models/reeds.glb", Vector3(-75 + cos(i) * 18, -0.5, -30 + sin(i) * 18))
 
 	# Border cliffs & distant mountains
-	for bx in range(-120, 121, 20):
-		_place_glb("res://assets/models/cliff_segment.glb", Vector3(bx, 0, -150))
-	_place_glb("res://assets/models/mountain_peak.glb", Vector3(-110, 0, -155))
-	_place_glb("res://assets/models/mountain_peak.glb", Vector3(110, 0, -155))
+	for bx in range(-180, 181, 20):
+		_place_glb("res://assets/models/cliff_segment.glb", Vector3(bx, 0, -210))
+	_place_glb("res://assets/models/mountain_peak.glb", Vector3(-160, 0, -215))
+	_place_glb("res://assets/models/mountain_peak.glb", Vector3(160, 0, -215))
 
 	# Enemy camp & boss lair props
-	for cp in [Vector3(0, 0, -48), Vector3(-50, 0, -75), Vector3(50, 0, -85)]:
+	for cp in [Vector3(0, 0, -55), Vector3(-85, 0, -100), Vector3(85, 0, -110)]:
 		var cy := _ground_y(cp.x, cp.z)
 		_place_glb("res://assets/models/enemy_tent.glb", Vector3(cp.x + 4, _ground_y(cp.x + 4, cp.z - 3), cp.z - 3))
 		_place_glb("res://assets/models/skull_pole.glb", Vector3(cp.x - 4, _ground_y(cp.x - 4, cp.z + 2), cp.z + 2))
 		_place_glb("res://assets/models/bone_pile.glb", Vector3(cp.x + 2, _ground_y(cp.x + 2, cp.z + 3), cp.z + 3))
 		_place_glb("res://assets/models/spike_fence.glb", Vector3(cp.x, cy, cp.z + 5))
-	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, _ground_y(-6, -120), -120))
-	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -120), -120))
-	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -115), -115))
-	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -115), -115))
+	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, _ground_y(-6, -170), -170))
+	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -170), -170))
+	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -165), -165))
+	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -165), -165))
 
 
 func _step_sky_and_clouds(delta: float) -> void:
@@ -865,6 +955,42 @@ func _step_sky_and_clouds(delta: float) -> void:
 		c.position.x += 2.0 * delta
 		if c.position.x > 150.0:
 			c.position.x = -150.0
+
+
+func _step_gates() -> void:
+	for g in _gates:
+		var near := general != null and general.global_position.distance_to(g["pos"]) <= 4.5
+		if not near:
+			for camp in _camps:
+				for e in camp.enemies:
+					if not e.unit_state.is_down() and e.global_position.distance_to(g["pos"]) <= 4.5:
+						near = true
+						break
+				if near:
+					break
+		if near != g["open"]:
+			g["open"] = near
+			var anim: AnimationPlayer = g.get("anim")
+			if anim != null and anim.has_animation("open" if near else "closed"):
+				anim.play("open" if near else "closed")
+			else:
+				var n: Node3D = g["node"]
+				if n != null:
+					n.visible = not near
+
+
+func _add_wall_collider(parent: Node3D, size: Vector3) -> void:
+	if parent == null:
+		return
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 1
+	var col := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	col.shape = box
+	col.position.y = size.y * 0.5
+	sb.add_child(col)
+	parent.add_child(sb)
 
 
 func _add_box_collider(_parent: Node3D, _size: Vector3) -> void:
