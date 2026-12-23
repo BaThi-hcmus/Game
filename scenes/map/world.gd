@@ -228,7 +228,10 @@ func _create_soldier(u: UnitState) -> void:
 	_attach_glb(s, model_path)
 	s.attacked.connect(_on_soldier_attacked)
 	add_child(s)
-	s.global_position = Vector3(randf_range(-2, 2), 0, randf_range(1, 3))
+	var init_idx := _soldier_nodes.size()
+	var init_slot := command_center.garrison_slot_pos(init_idx, u.type, CAMP_CENTER)
+	init_slot.y = _ground_y(init_slot.x, init_slot.z) + 0.2
+	s.global_position = init_slot
 	_soldier_nodes.append(s)
 
 
@@ -423,8 +426,17 @@ func _physics_process(delta: float) -> void:
 	var enemy_dicts := _gather_enemy_dicts()
 	var enemy_near := false
 	for ed in enemy_dicts:
-		if ed["hp"] > 0 and general.global_position.distance_to(ed["position"]) <= 20.0:
+		if int(ed["hp"]) <= 0:
+			continue
+		var ep: Vector3 = ed["position"]
+		if bool(ed.get("is_raider", false)) or general.global_position.distance_to(ep) <= 20.0:
 			enemy_near = true
+			break
+		for s in _soldier_nodes:
+			if not s.unit_state.is_down() and s.global_position.distance_to(ep) <= 18.0:
+				enemy_near = true
+				break
+		if enemy_near:
 			break
 	battle_tracker.update(delta, enemy_near)
 
@@ -502,6 +514,7 @@ func _physics_process(delta: float) -> void:
 	_step_workshops(delta)
 	_step_gates()
 	_step_sky_and_clouds(delta)
+	_clamp_characters_above_terrain()
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
 	var gen_moving := Vector2(general.velocity.x, general.velocity.z).length_squared() > 0.1
@@ -701,34 +714,81 @@ func _try_open_nearby_chest() -> void:
 			return
 
 
+func _revive_all_soldiers(force_reposition_all_in_camp: bool = false) -> void:
+	army.restore_all()
+	var gar_i := 0
+	for s in _soldier_nodes:
+		if not is_instance_valid(s) or s.unit_state == null:
+			continue
+		var t := command_center.ensure_unit_task(s.unit_state.id)
+		var pid := int(t["post_id"])
+		var pool_val := int(t.get("pool", CommandCenter.Pool.GARRISON))
+		var floor_y := _ground_y(s.global_position.x, s.global_position.z)
+		var trapped_in_hall := Vector2(s.global_position.x, s.global_position.z).length() < 3.6
+		var fell_under := s.global_position.y < floor_y - 0.35 or absf(s.global_position.x) > 190.0 or s.global_position.z > 72.0 or s.global_position.z < -212.0
+		if not s.visible or fell_under or trapped_in_hall or force_reposition_all_in_camp:
+			var spawn_p := CAMP_CENTER
+			if pid > 0 and command_center.posts.has(pid):
+				spawn_p = command_center.post_slot_pos(pid, int(t["slot_idx"]), s.unit_state.type)
+				if _tgen != null and (_tgen.surface_at(spawn_p.x, spawn_p.z) == TerrainGen.Surface.WATER or _ground_y(spawn_p.x, spawn_p.z) < 0.0):
+					spawn_p = command_center.posts[pid]["pos"]
+			elif pool_val == CommandCenter.Pool.EXPEDITION and general != null:
+				var ang := float(gar_i) * 0.9
+				spawn_p = general.global_position + Vector3(cos(ang) * 2.5, 0.0, sin(ang) * 2.5)
+			else:
+				spawn_p = command_center.garrison_slot_pos(gar_i, s.unit_state.type, CAMP_CENTER)
+			spawn_p.x = clampf(spawn_p.x, -185.0, 185.0)
+			spawn_p.z = clampf(spawn_p.z, -205.0, 65.0)
+			spawn_p.y = _ground_y(spawn_p.x, spawn_p.z) + 0.25
+			s.global_position = spawn_p
+			s.velocity = Vector3.ZERO
+		gar_i += 1
+		s.visible = true
+		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+	if hud != null:
+		hud.on_army_changed(army)
+
+
+func _clamp_body_above_ground(body: CharacterBody3D) -> void:
+	if body == null or not is_instance_valid(body) or not body.is_inside_tree():
+		return
+	var p := body.global_position
+	var clamped_x := clampf(p.x, -188.0, 188.0)
+	var clamped_z := clampf(p.z, -208.0, 68.0)
+	var fy := _ground_y(clamped_x, clamped_z)
+	if p.x != clamped_x or p.z != clamped_z or p.y < fy - 0.30:
+		body.global_position = Vector3(clamped_x, fy + 0.18, clamped_z)
+		if body.velocity.y < 0.0:
+			body.velocity.y = 0.0
+
+
+func _clamp_characters_above_terrain() -> void:
+	if general != null:
+		_clamp_body_above_ground(general)
+	for s in _soldier_nodes:
+		if is_instance_valid(s) and s.visible:
+			_clamp_body_above_ground(s)
+	for camp in _camps:
+		for e in camp.enemies:
+			if is_instance_valid(e) and e.visible and not e.is_perched:
+				_clamp_body_above_ground(e)
+	for re in _raiders:
+		if is_instance_valid(re) and re.visible:
+			_clamp_body_above_ground(re)
+
+
 func _on_battle_ended() -> void:
 	if general != null:
 		general.unit_state.restore()
 		if hud != null:
 			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
-	# Revive downed guard-post soldiers at their post!
-	army.restore_all()
-	for s in _soldier_nodes:
-		if not s.visible:
-			var t := command_center.ensure_unit_task(s.unit_state.id)
-			var pid := int(t["post_id"])
-			if pid > 0 and command_center.posts.has(pid):
-				s.global_position = command_center.posts[pid]["pos"] + Vector3(0, 0.2, 0)
-			else:
-				s.global_position = general.global_position + Vector3(randf_range(-2.0, 2.0), 0.2, randf_range(-2.0, 2.0))
-			s.visible = true
-		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+	_revive_all_soldiers(false)
 	for camp in _camps:
 		camp.on_battle_ended()
 
 
 func _on_returned_to_camp() -> void:
-	army.restore_all()
-	for s in _soldier_nodes:
-		if not s.visible:
-			s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0.2, randf_range(-2.5, 2.5))
-		s.visible = true
-		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+	_revive_all_soldiers(false)
 	for camp in _camps:
 		if not camp.is_boss_camp or not expedition.boss_defeated:
 			camp.respawn_all()
@@ -741,16 +801,13 @@ func _on_returned_to_camp() -> void:
 
 func _on_defeated() -> void:
 	if general != null:
-		general.global_position = Vector3(0, _ground_y(0, 6.0) + 0.2, 6.0)
+		general.global_position = Vector3(0, _ground_y(0, 6.0) + 0.25, 6.0)
+		general.velocity = Vector3.ZERO
 		general.unit_state.restore()
 		if hud != null:
 			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
 			hud.set_hint("Đã thất bại! Rút về thành trì, mất chiến lợi phẩm chưa cất.")
-	army.restore_all()
-	for s in _soldier_nodes:
-		s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0.2, randf_range(1.0, 4.0))
-		s.visible = true
-		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+	_revive_all_soldiers(true)
 	for camp in _camps:
 		if not camp.is_boss_camp or not expedition.boss_defeated:
 			camp.respawn_all()
@@ -770,14 +827,20 @@ func check_camp_entry(general_pos: Vector3) -> void:
 	var in_camp := CityZone.contains(general_pos)
 	if in_camp and not was_in_camp:
 		stockpile.bank_pending()
-		army.restore_all()
-		for s in _soldier_nodes:
-			if not s.visible:
-				s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0.2, randf_range(-2.5, 2.5))
-			s.visible = true
-			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+		_revive_all_soldiers(false)
 		if not battle_tracker.in_battle():
 			expedition.return_to_camp()
+	elif in_camp and raid_director.state != RaidDirector.State.ACTIVE and not battle_tracker.in_battle():
+		# Guarantee any downed/hidden/lost soldiers revive even if General was already standing inside the Stronghold!
+		var need_revive := false
+		for s in _soldier_nodes:
+			if not s.visible or s.unit_state.is_down() or s.global_position.y < _ground_y(s.global_position.x, s.global_position.z) - 0.35:
+				need_revive = true
+				break
+		if need_revive:
+			economy.bank_pending()
+			stockpile.bank_pending()
+			_revive_all_soldiers(false)
 	was_in_camp = in_camp
 
 
@@ -2698,18 +2761,25 @@ func _on_raid_started(wave: int, _groups: Array, is_major: bool) -> void:
 
 
 func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
-	var dist := float(raid_director.cfg.get("spawn_distance", 80.0))
-	var dv := GameCatalog.direction_vector(dir_idx)
-	var base := dv * dist
+	# Keep raid spawns well inside terrain bounds [-185, 185] x [-190, 56] and aligned with bridge on North!
+	var base := Vector3.ZERO
+	match dir_idx % 4:
+		0: base = Vector3(0.0, 0.0, -45.0)  # North road straight into Stone Bridge (0, 0, -30)
+		1: base = Vector3(54.0, 0.0, 0.0)   # East dry plain
+		2: base = Vector3(0.0, 0.0, 50.0)   # South dry plain (safely 30m inside z_max = 80!)
+		3: base = Vector3(-54.0, 0.0, 0.0)  # West dry plain
 	if _tgen == null:
 		return base
-	for lateral in [0.0, 12.0, -12.0, 24.0, -24.0]:
+	var dv := GameCatalog.direction_vector(dir_idx)
+	for lateral in [0.0, 8.0, -8.0, 16.0, -16.0]:
 		var perp := Vector3(-dv.z, 0.0, dv.x)
 		var cand: Vector3 = base + perp * float(lateral)
+		cand.x = clampf(cand.x, -160.0, 160.0)
+		cand.z = clampf(cand.z, -170.0, 54.0)
 		if _tgen.surface_at(cand.x, cand.z) != TerrainGen.Surface.WATER:
-			cand.y = _ground_y(cand.x, cand.z)
+			cand.y = _ground_y(cand.x, cand.z) + 0.2
 			return cand
-	base.y = _ground_y(base.x, base.z)
+	base.y = _ground_y(base.x, base.z) + 0.2
 	return base
 
 
@@ -2722,16 +2792,20 @@ func _on_raid_group_due(group: Dictionary) -> void:
 	for kind in ["BRUTE", "MELEE", "RANGED"]:
 		var cnt := int(counts.get(kind, 0))
 		for i in range(cnt):
-			var offset := Vector3(cos(float(spawned_n) * 1.1) * 2.5, 0, sin(float(spawned_n) * 1.1) * 2.5)
-			_spawn_raider_enemy(kind, spawn_center + offset, int(group.get("index", 0)))
+			var offset := Vector3(cos(float(spawned_n) * 1.1) * 2.2, 0, sin(float(spawned_n) * 1.1) * 2.2)
+			var sp_pos := spawn_center + offset
+			sp_pos.x = clampf(sp_pos.x, -170.0, 170.0)
+			sp_pos.z = clampf(sp_pos.z, -180.0, 58.0)
+			_spawn_raider_enemy(kind, sp_pos, int(group.get("index", 0)))
 			spawned_n += 1
 			epow += Power.enemy_power(kind)
 	if spawned_n > 0:
 		alert_system.report_threat(spawn_center, spawned_n, epow, _ally_power_near(spawn_center), false)
+	_refresh_tactical_hud_now()
 
 
 func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
-	pos.y = _ground_y(pos.x, pos.z)
+	pos.y = _ground_y(pos.x, pos.z) + 0.25
 	var e := Enemy.new()
 	e.is_raider = true
 	e.raid_group_id = group_id
@@ -2763,9 +2837,55 @@ func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
 	_raiders.append(e)
 
 
+func _living_raider_count() -> int:
+	var cnt := 0
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down():
+			cnt += 1
+	return cnt
+
+
+func _refresh_tactical_hud_now() -> void:
+	if tactical_hud == null:
+		return
+	tactical_hud.refresh_tactical_state(
+		raid_director,
+		_living_raider_count(),
+		repair_system,
+		_builders.size(),
+		repair_system.max_builders_for_hall(construction.town_hall_level()),
+		construction.buildings,
+		command_center,
+		army,
+		construction.town_hall_level(),
+		garrison_commander
+	)
+
+
 func _on_raider_downed(_eid: int, gold: int, _is_boss: bool) -> void:
 	_raid_killed_count += 1
 	economy.add_pending(gold)
+	_check_raid_completion_now()
+	_refresh_tactical_hud_now()
+
+
+func _check_raid_completion_now() -> void:
+	if raid_director.state != RaidDirector.State.ACTIVE:
+		return
+	var th: Dictionary = construction.buildings.get(1, {})
+	if bool(th.get("ruined", false)) or int(th.get("hp", 1500)) <= 0:
+		_conclude_active_raid(false)
+		return
+	var all_spawned := true
+	for g in raid_director.planned_groups:
+		if not bool(g["spawned"]):
+			all_spawned = false
+			break
+	if all_spawned and _living_raider_count() == 0:
+		_conclude_active_raid(true)
+	elif raid_director.active_elapsed > 240.0:
+		# Town Hall survived full 240s siege -> remaining stragglers retreat in defeat, defenders WIN!
+		_conclude_active_raid(true)
 
 
 func _on_raider_attacked_building(bid: int, amount: int) -> void:
@@ -2841,21 +2961,7 @@ func _step_raiders(delta: float, player_dicts: Array) -> void:
 		alive_raiders += 1
 		re.step_raid(delta, player_dicts, target_bldgs)
 
-	if raid_director.state == RaidDirector.State.ACTIVE:
-		# Check lose condition: Town Hall destroyed (0 HP) or > 240s timeout
-		var th: Dictionary = construction.buildings.get(1, {})
-		if bool(th.get("ruined", false)) or int(th.get("hp", 1500)) <= 0:
-			_conclude_active_raid(false)
-			return
-		var all_spawned := true
-		for g in raid_director.planned_groups:
-			if not bool(g["spawned"]):
-				all_spawned = false
-				break
-		if all_spawned and alive_raiders == 0:
-			_conclude_active_raid(true)
-		elif raid_director.active_elapsed > 240.0:
-			_conclude_active_raid(alive_raiders <= 2)
+	_check_raid_completion_now()
 
 
 func _conclude_active_raid(won: bool) -> void:
@@ -2863,6 +2969,11 @@ func _conclude_active_raid(won: bool) -> void:
 		if is_instance_valid(re):
 			re.queue_free()
 	_raiders.clear()
+	# Clear all raid alerts immediately so UI & garrison return to peaceful state at once
+	var active_aids := alert_system.alerts.keys()
+	for aid in active_aids:
+		alert_system.alerts.erase(aid)
+		alert_system.alert_resolved.emit(int(aid))
 	var end_alive := 0
 	for u in army.get_units():
 		if not u.is_down():
@@ -2870,20 +2981,24 @@ func _conclude_active_raid(won: bool) -> void:
 	var alive_frac := float(end_alive) / float(maxi(1, _raid_start_alive))
 	var dmg_frac := clampf(float(_raid_bldg_damage_taken) / float(maxi(1, _raid_start_bldg_hp)), 0.0, 1.0)
 	var reward := raid_director.finish_raid(won, _raid_killed_count, alive_frac, dmg_frac, economy, stockpile, construction)
+	economy.bank_pending()
+	_revive_all_soldiers(false)
 	garrison_commander.recover_after_battle()
 	_sync_commander_visuals()
 	if tactical_hud != null:
 		tactical_hud.hide_sos_prompt()
+		tactical_hud.show_alert_prompt({}, army.total(), false)
 	_sync_building_damage_visual(1)
 	_sync_hud_resources()
+	_refresh_tactical_hud_now()
 	if won:
 		sfx.play("gold")
 		if hud != null:
-			hud.set_hint("🏆 ĐÃ ĐẨY LÙI ĐỢT TẬP KÍCH! Thưởng +%d Vàng & +15 vật liệu!" % reward)
+			hud.set_hint("🏆 ĐÃ ĐẨY LÙI ĐỢT TẬP KÍCH! Thưởng +%d Vàng & +15 vật liệu (Quân phòng thủ đã hồi phục)!" % reward)
 	else:
 		sfx.play("retreat")
 		if hud != null:
-			hud.set_hint("💔 Thất thủ đợt tập kích! Mất 20%% kho, Nhà chính còn 25%% máu (đợt sau quái sẽ yếu đi).")
+			hud.set_hint("💔 Nhà chính thất thủ! Mất 20%% kho, Nhà chính còn 25%% máu (Quân đội đã hồi phục).")
 	_auto_save()
 
 
@@ -2897,6 +3012,8 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 
 	if tactical_hud != null:
 		tactical_hud.update_edge_indicator(get_viewport().get_camera_3d())
+		if raid_director.state == RaidDirector.State.ACTIVE or raid_director.state == RaidDirector.State.WARNING:
+			_refresh_tactical_hud_now()
 
 	if _sos_flare_timer > 0.0:
 		_sos_flare_timer -= delta
@@ -3169,10 +3286,17 @@ func _play_hit_fx(node: Node3D, from_pos: Vector3 = Vector3.ZERO) -> void:
 		var m := node.get_node_or_null("Model") as Node3D
 		if m != null:
 			fx_target = m
-	else:
+	elif node is CharacterBody3D:
 		var push := Vector3(node.global_position.x - from_pos.x, 0.0, node.global_position.z - from_pos.z)
 		if push.length_squared() > 0.001:
-			node.global_position += push.normalized() * 1.1
+			var cur_y := _ground_y(node.global_position.x, node.global_position.z)
+			var cand_p := node.global_position + push.normalized() * 0.35
+			cand_p.x = clampf(cand_p.x, -185.0, 185.0)
+			cand_p.z = clampf(cand_p.z, -205.0, 66.0)
+			var next_y := _ground_y(cand_p.x, cand_p.z)
+			var on_water := _tgen != null and _tgen.surface_at(cand_p.x, cand_p.z) == TerrainGen.Surface.WATER
+			if not on_water and absf(next_y - cur_y) <= 0.6:
+				node.global_position = Vector3(cand_p.x, maxf(node.global_position.y, next_y + 0.15), cand_p.z)
 	var tw := create_tween()
 	tw.tween_property(fx_target, "scale", Vector3(1.25, 0.8, 1.25), 0.06)
 	tw.tween_property(fx_target, "scale", Vector3.ONE, 0.08)

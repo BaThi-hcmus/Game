@@ -333,12 +333,14 @@ func step_raid(delta: float, player_units: Array, target_buildings: Array) -> vo
 				attacked.emit(tid, dmg)
 		else:
 			state = State.CHASE
-			var diff := Vector3(tpos.x - cur_pos.x, 0.0, tpos.z - cur_pos.z)
+			var move_dest := _route_across_bridge_if_needed(cur_pos, tpos)
+			var diff := Vector3(move_dest.x - cur_pos.x, 0.0, move_dest.z - cur_pos.z)
 			_apply_ground_move(diff.normalized(), delta)
 		return
 
 	if best_b.is_empty():
-		var to_center := Vector3(-cur_pos.x, 0.0, -cur_pos.z)
+		var fallback_dest := _route_across_bridge_if_needed(cur_pos, Vector3.ZERO)
+		var to_center := Vector3(fallback_dest.x - cur_pos.x, 0.0, fallback_dest.z - cur_pos.z)
 		if to_center.length() > 2.0:
 			state = State.CHASE
 			_apply_ground_move(to_center.normalized(), delta)
@@ -357,5 +359,13 @@ func step_raid(delta: float, player_units: Array, target_buildings: Array) -> vo
 			building_attacked.emit(b_id, base_damage)
 	else:
 		state = State.CHASE
-		var bdiff := Vector3(b_pos.x - cur_pos.x, 0.0, b_pos.z - cur_pos.z)
+		var b_dest := _route_across_bridge_if_needed(cur_pos, b_pos)
+		var bdiff := Vector3(b_dest.x - cur_pos.x, 0.0, b_dest.z - cur_pos.z)
 		_apply_ground_move(bdiff.normalized(), delta)
+
+
+func _route_across_bridge_if_needed(cur_pos: Vector3, dest: Vector3) -> Vector3:
+	# Route northern raiders across the Stone Bridge at (0, 0, -30) instead of falling into the river trench
+	if cur_pos.z < -27.5 and dest.z > -25.0 and absf(cur_pos.x) > 3.2:
+		return Vector3(0.0, cur_pos.y, -30.0)
+	return dest

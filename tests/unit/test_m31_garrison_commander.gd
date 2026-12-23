@@ -367,3 +367,68 @@ func test_normal_vs_major_raid_frequency_and_90s_warning() -> void:
 	assert_gt(b_maj, 100.0, "Major wave scales against total power (%.1f)" % b_maj)
 	rd.trigger_warning(240.0, -1.0, 80.0)
 	assert_almost_eq(rd.countdown, 90.0, 0.1, "Major wave gives 90s early warning for General to return")
+
+
+func test_raid_spawns_in_bounds_concludes_instantly_and_revives_soldiers() -> void:
+	var real_save := AccountManager.save_path_for("thi")
+	var backup_bytes := PackedByteArray()
+	var had_real_save := FileAccess.file_exists(real_save)
+	if had_real_save:
+		backup_bytes = FileAccess.get_file_as_bytes(real_save)
+
+	var w := World.new()
+	add_child_autofree(w)
+	w._save_path = "" # Never overwrite user's real save during unit test!
+
+	# 1. Verify all 4 raid spawn directions stay strictly inside terrain bounds (never past z_max=80 or on water)
+	for dir_i in range(4):
+		var sp := w._find_dry_raid_spawn(dir_i)
+		assert_true(sp.x >= -170.0 and sp.x <= 170.0, "Raid spawn X in bounds for dir %d" % dir_i)
+		assert_true(sp.z >= -180.0 and sp.z <= 58.0, "Raid spawn Z safely inside z_max=80 for dir %d (got %.1f)" % [dir_i, sp.z])
+		if w._tgen != null:
+			assert_ne(w._tgen.surface_at(sp.x, sp.z), TerrainGen.Surface.WATER, "Raid never spawns on water")
+
+	# 2. Down all soldiers & hide them while General is ALREADY inside camp (was_in_camp == true)
+	w.was_in_camp = true
+	for s in w._soldier_nodes:
+		s.unit_state.take_damage(9999)
+		s.visible = false
+		s.global_position = Vector3(0, -50.0, 0) # Simulate fallen below terrain too!
+	assert_eq(w.army.standing_count(CombatRules.UnitType.INFANTRY), 0, "All infantry downed")
+
+	# check_camp_entry must still revive & unhide & snap above ground even when was_in_camp was already true!
+	w.check_camp_entry(Vector3(0, 0.2, 5.0))
+	assert_eq(w.army.standing_count(CombatRules.UnitType.INFANTRY), w.army.count(CombatRules.UnitType.INFANTRY), "All infantry revived in camp")
+	for s in w._soldier_nodes:
+		assert_true(s.visible, "Revived soldier is visible")
+		assert_true(s.global_position.y >= 0.0, "Revived soldier snapped above terrain")
+
+	# 3. Trigger an active raid, kill all spawned raiders -> raid concludes IMMEDIATELY as Victory (never stuck or false defeat)
+	w.stockpile.add_stored("wood", 100, true)
+	var wood_before := w.stockpile.stored("wood")
+	w.raid_director.state = RaidDirector.State.IDLE
+	w.raid_director.next_wave = 1
+	w.raid_director.start_active(100.0, 60.0)
+	assert_eq(w.raid_director.state, RaidDirector.State.ACTIVE)
+	assert_gt(w._living_raider_count(), 0, "Raiders spawned")
+
+	# Down 1 defender during the raid, then kill every raider
+	w._soldier_nodes[0].unit_state.take_damage(9999)
+	w._soldier_nodes[0].visible = false
+	for i in range(w._raiders.size()):
+		var r: Enemy = w._raiders[i]
+		if is_instance_valid(r) and not r.unit_state.is_down():
+			r.take_damage(99999)
+
+	assert_eq(w._living_raider_count(), 0, "Zero living raiders immediately")
+	assert_eq(w.raid_director.state, RaidDirector.State.COOLDOWN, "Raid concludes immediately on last raider death")
+	assert_true(w.stockpile.stored("wood") >= wood_before, "No 20% resource penalty when raiders defeated")
+	assert_true(w._soldier_nodes[0].visible and not w._soldier_nodes[0].unit_state.is_down(), "Fallen defender revived automatically on raid end")
+
+	if had_real_save:
+		var wf := FileAccess.open(real_save, FileAccess.WRITE)
+		if wf != null:
+			wf.store_buffer(backup_bytes)
+			wf.close()
+	elif FileAccess.file_exists(real_save):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(real_save))
