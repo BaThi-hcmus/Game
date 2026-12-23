@@ -820,11 +820,13 @@ func _spawn_rich_world_props() -> void:
 		_place_glb("res://assets/models/deco_flowers.glb", p)
 		_place_glb("res://assets/models/deco_bush.glb", p + Vector3(2, 0, 0))
 	for i in range(8):
-		_place_glb("res://assets/models/rock_big.glb", Vector3(randf_range(-90, 90), 0, randf_range(-120, -25)))
-		_place_glb("res://assets/models/rock_cluster.glb", Vector3(randf_range(-90, 90), 0, randf_range(-120, -25)))
-		_place_glb("res://assets/models/deco_log.glb", Vector3(randf_range(-70, 70), 0, randf_range(-80, 20)))
-		_place_glb("res://assets/models/deco_stump.glb", Vector3(randf_range(-70, 70), 0, randf_range(-80, 20)))
-		_place_glb("res://assets/models/reeds.glb", Vector3(-75 + cos(i) * 18, 0, -30 + sin(i) * 18))
+		var rp := Vector3(randf_range(-90, 90), 0, randf_range(-120, -25))
+		if tgen.surface_at(rp.x, rp.z) != TerrainGen.Surface.WATER:
+			_place_glb("res://assets/models/rock_big.glb", Vector3(rp.x, _ground_y(rp.x, rp.z), rp.z))
+		var lp := Vector3(randf_range(-70, 70), 0, randf_range(-80, 20))
+		if tgen.surface_at(lp.x, lp.z) != TerrainGen.Surface.WATER and CityZone.distance_to_edge(lp) >= 6.0:
+			_place_glb("res://assets/models/deco_log.glb", Vector3(lp.x, _ground_y(lp.x, lp.z), lp.z))
+		_place_glb("res://assets/models/reeds.glb", Vector3(-75 + cos(i) * 18, -0.5, -30 + sin(i) * 18))
 
 	# Border cliffs & distant mountains
 	for bx in range(-120, 121, 20):
