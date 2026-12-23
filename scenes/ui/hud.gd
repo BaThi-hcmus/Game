@@ -72,15 +72,23 @@ func _ready() -> void:
 	tabs.add_child(tab_eco)
 
 	# Tab 3: Thành trì
+	var tab_build_scroll := ScrollContainer.new()
+	tab_build_scroll.name = "Thành trì"
 	var tab_build := VBoxContainer.new()
-	tab_build.name = "Thành trì"
+	tab_build.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_add_btn(tab_build, "Tường gỗ (5 Gỗ)", "wall_wood_post", func(): select_building_pressed.emit("wall_wood"))
+	_add_btn(tab_build, "Tường đá (4 Đá khối)", "wall_stone_post", func(): select_building_pressed.emit("wall_stone"))
 	_add_btn(tab_build, "Cổng gỗ (40 Gỗ)", "gate_wood", func(): select_building_pressed.emit("gate_wood"))
+	_add_btn(tab_build, "Cổng đá (30 Đá khối, 10 Sắt)", "gate_stone", func(): select_building_pressed.emit("gate_stone"))
 	_add_btn(tab_build, "Tháp canh (40 Gỗ, 30 Đá)", "watchtower_lv1", func(): select_building_pressed.emit("watchtower"))
 	_add_btn(tab_build, "Nhà kho (60 Gỗ)", "warehouse", func(): select_building_pressed.emit("warehouse"))
 	_add_btn(tab_build, "Xưởng cưa (60 Gỗ, 20 Đá)", "sawmill", func(): select_building_pressed.emit("sawmill"))
 	_add_btn(tab_build, "Xưởng đá (60 Gỗ, 40 Đá)", "stoneworks", func(): select_building_pressed.emit("stoneworks"))
-	tabs.add_child(tab_build)
+	_add_btn(tab_build, "Lò luyện (40 Ván, 40 Đá khối)", "smelter", func(): select_building_pressed.emit("smelter"))
+	_add_btn(tab_build, "Lò rèn (40 Ván, 20 K, 20 T)", "forge", func(): select_building_pressed.emit("forge"))
+	_add_btn(tab_build, "Xưởng giáp (30 Ván, 30 K, 20 T)", "armory", func(): select_building_pressed.emit("armory"))
+	tab_build_scroll.add_child(tab_build)
+	tabs.add_child(tab_build_scroll)
 
 	_shop_panel.add_child(tabs)
 	add_child(_shop_panel)
@@ -97,10 +105,10 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 	sv.transparent_bg = true
 	sv.size = Vector2i(64, 64)
 	var cam := Camera3D.new()
-	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood"]
+	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory"]
 	cam.position = Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6)
-	cam.look_at(Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0), Vector3.UP)
 	sv.add_child(cam)
+	cam.look_at(Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0), Vector3.UP)
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-45, 45, 0)
 	sv.add_child(light)
@@ -108,7 +116,9 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 	if ResourceLoader.exists(path):
 		var sc := load(path) as PackedScene
 		if sc != null:
-			sv.add_child(sc.instantiate())
+			var inst := sc.instantiate() as Node3D
+			inst.rotation_degrees.y = 180.0
+			sv.add_child(inst)
 	svc.add_child(sv)
 	row.add_child(svc)
 

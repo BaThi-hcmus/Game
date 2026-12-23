@@ -74,7 +74,6 @@ func _spawn_environment_models() -> void:
 			m.name = "Model"
 	_place_glb("res://assets/models/camp_zone_ring.glb", CAMP_CENTER)
 	_place_glb("res://assets/models/town_hall_lv1.glb", CAMP_CENTER)
-	_place_glb("res://assets/models/camp_tent.glb", Vector3(-6.5, 0, -4.5))
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
 	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -120.0))
@@ -731,20 +730,7 @@ func _spawn_rich_world_props() -> void:
 	env.environment = e
 	add_child(env)
 
-	# Village props inside Stronghold
-	_place_glb("res://assets/models/house_small.glb", Vector3(-12, 0, -12))
-	_place_glb("res://assets/models/house_small.glb", Vector3(12, 0, -12))
-	_place_glb("res://assets/models/well.glb", Vector3(-8, 0, 8))
-	_place_glb("res://assets/models/market_stall.glb", Vector3(8, 0, 8))
-	_place_glb("res://assets/models/torch_post.glb", Vector3(-4, 0, -16))
-	_place_glb("res://assets/models/torch_post.glb", Vector3(4, 0, -16))
-	_place_glb("res://assets/models/hay_bale.glb", Vector3(11, 0, 5))
-	_place_glb("res://assets/models/barrel.glb", Vector3(9, 0, 6))
-	_place_glb("res://assets/models/crate.glb", Vector3(10, 0, 6))
-	_place_glb("res://assets/models/cart.glb", Vector3(-11, 0, 5))
-	_place_glb("res://assets/models/training_dummy.glb", Vector3(-14, 0, 0))
-	_place_glb("res://assets/models/weapon_rack.glb", Vector3(-14, 0, -3))
-	_place_glb("res://assets/models/signpost.glb", Vector3(2, 0, -21))
+	# Bridge outside stronghold
 	_place_glb("res://assets/models/bridge_wood.glb", Vector3(-55, 0, -30))
 
 	# Environment scatter

@@ -26,6 +26,9 @@ func _input(event: InputEvent) -> void:
 		target_yaw -= event.relative.x * 0.006
 		target_pitch = clampf(target_pitch - event.relative.y * 0.006, -1.35, -0.25)
 	elif event is InputEventMouseButton and event.pressed:
+		var hovered := get_viewport().gui_get_hovered_control()
+		if hovered != null:
+			return
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			cam_dist = maxf(6.0, cam_dist - 1.5)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
