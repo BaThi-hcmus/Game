@@ -18,6 +18,8 @@ var cooldown_remaining: float = 0.0
 var current_target_id: int = -1
 var _stuck_timer: float = 0.0
 var _stuck_anchor: Vector3 = Vector3.ZERO
+var _avoid_sign: float = 1.0
+var _avoid_timer: float = 0.0
 
 
 func setup(p_state: UnitState) -> void:
@@ -113,12 +115,16 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
 		_stuck_anchor = global_position
 		return
 
-	var hvel := diff.normalized() * move_speed
+	var dir := diff.normalized()
+	if _avoid_timer > 0.0:
+		_avoid_timer = maxf(0.0, _avoid_timer - delta)
+	var steer := _steer_around_obstacles(dir)
+	var hvel := steer * move_speed
 	velocity.x = hvel.x
 	velocity.z = hvel.z
 	if not is_on_floor():
 		velocity.y -= 20.0 * delta
-	elif is_on_wall():
+	elif is_on_wall() and steer == dir:
 		velocity.y = 8.5
 	if is_inside_tree():
 		look_at(global_position + hvel.normalized(), Vector3.UP)
@@ -126,7 +132,27 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
 
 	_stuck_timer += delta
 	if _stuck_timer >= STUCK_WINDOW:
-		if global_position.distance_to(_stuck_anchor) < STUCK_MIN_DIST and global_position.distance_to(general_pos) > STUCK_TELEPORT_DIST:
-			global_position = general_pos + Vector3(1.0, 0.0, 1.0)
+		if global_position.distance_to(_stuck_anchor) < STUCK_MIN_DIST and global_position.distance_to(general_pos) > 10.0:
+			global_position = general_pos + Vector3(1.0, 0.5, 1.0)
 		_stuck_timer = 0.0
 		_stuck_anchor = global_position
+
+
+func _steer_around_obstacles(dir: Vector3) -> Vector3:
+	if not is_inside_tree():
+		return dir
+	# Raise slightly to ignore 0.5m steppable curbs; detect >0.9m tall walls/blocks
+	var probe_xf := global_transform
+	probe_xf.origin.y += 0.9
+	if not test_move(probe_xf, dir * 1.3):
+		return dir
+
+	var angles := [40.0, 75.0, 110.0]
+	for a in angles:
+		for s in [_avoid_sign, -_avoid_sign]:
+			var cand := dir.rotated(Vector3.UP, deg_to_rad(a * s))
+			if not test_move(probe_xf, cand * 1.3):
+				_avoid_sign = s
+				_avoid_timer = 0.6
+				return cand
+	return dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
