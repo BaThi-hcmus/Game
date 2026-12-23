@@ -67,9 +67,7 @@ func _ready() -> void:
 	# Tab 2: Khai thác
 	var tab_eco := VBoxContainer.new()
 	tab_eco.name = "Khai thác"
-	_add_btn(tab_eco, "🪚 Nhà máy gỗ (60 Vàng)", func(): buy_sawmill_pressed.emit())
 	_add_btn(tab_eco, "🪓 Thuê Tiều phu (30 Vàng)", func(): buy_woodcutter_pressed.emit())
-	_add_btn(tab_eco, "🏛️ Kho quặng & đá (60 Vàng)", func(): buy_ore_storage_pressed.emit())
 	_add_btn(tab_eco, "⛏️ Thuê Thợ mỏ (35 Vàng)", func(): buy_miner_pressed.emit())
 	tabs.add_child(tab_eco)
 
@@ -80,6 +78,7 @@ func _ready() -> void:
 	_add_btn(tab_build, "🚪 Cổng gỗ (40 Gỗ)", func(): select_building_pressed.emit("gate_wood"))
 	_add_btn(tab_build, "🗼 Tháp canh (40 Gỗ, 30 Đá)", func(): select_building_pressed.emit("watchtower"))
 	_add_btn(tab_build, "📦 Nhà kho (60 Gỗ)", func(): select_building_pressed.emit("warehouse"))
+	_add_btn(tab_build, "🪚 Xưởng cưa (60 Gỗ, 20 Đá)", func(): select_building_pressed.emit("sawmill"))
 	_add_btn(tab_build, "🪨 Xưởng đá (60 Gỗ, 40 Đá)", func(): select_building_pressed.emit("stoneworks"))
 	tabs.add_child(tab_build)
 

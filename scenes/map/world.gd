@@ -24,10 +24,11 @@ var _chests: Dictionary = {}
 var _resource_nodes: Array[Dictionary] = []
 var _woodcutters: Array[Dictionary] = []
 var _miners: Array[Dictionary] = []
+var _watchtowers: Array[Dictionary] = []
 var _has_sawmill: bool = false
 var _has_ore_storage: bool = false
-var _sawmill_pos: Vector3 = Vector3(10, 0, 0)
-var _ore_storage_pos: Vector3 = Vector3(-10, 0, 0)
+var _sawmill_pos: Vector3 = Vector3.ZERO
+var _ore_storage_pos: Vector3 = Vector3.ZERO
 var _placing_type: String = ""
 var _ghost_node: Node3D = null
 var _next_enemy_id: int = 100
@@ -241,6 +242,7 @@ func _physics_process(delta: float) -> void:
 	check_camp_entry(general.global_position)
 	_step_woodcutters(delta)
 	_step_miners(delta)
+	_step_watchtowers(delta)
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
 	var t := Time.get_ticks_msec() * 0.015
@@ -427,9 +429,6 @@ func _on_buy_sawmill() -> void:
 
 
 func _on_buy_woodcutter() -> void:
-	if not _has_sawmill:
-		if hud != null: hud.set_hint("Cần mua Nhà máy gỗ trước!")
-		return
 	if economy.spend(30):
 		var wc := _place_glb("res://assets/models/woodcutter.glb", _sawmill_pos + Vector3(0, 0, 2))
 		_woodcutters.append({"node": wc, "state": "TO_TREE", "timer": 0.0, "carry": 0})
@@ -503,9 +502,6 @@ func _on_buy_ore_storage() -> void:
 
 
 func _on_buy_miner() -> void:
-	if not _has_ore_storage:
-		if hud != null: hud.set_hint("Cần mua Kho quặng & đá trước!")
-		return
 	if economy.spend(35):
 		var m := _place_glb("res://assets/models/miner.glb", _ore_storage_pos + Vector3(0, 0, 2))
 		_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
@@ -644,31 +640,19 @@ func _update_building_ghost() -> void:
 
 func _confirm_place_building() -> void:
 	var cell := _hovered_grid_cell()
-	var wpos := BaseGrid.cell_to_world(cell)
-	if _placing_type == "sawmill":
-		if economy.spend(60):
-			_has_sawmill = true
-			_sawmill_pos = wpos
-			_place_glb("res://assets/models/sawmill.glb", wpos)
-			sfx.play("gold")
-			if hud != null: hud.set_hint("Đã đặt Nhà máy gỗ!")
-			_cancel_place_building()
-		return
-	if _placing_type == "ore_storage":
-		if economy.spend(60):
-			_has_ore_storage = true
-			_ore_storage_pos = wpos
-			_place_glb("res://assets/models/ore_storage.glb", wpos)
-			sfx.play("gold")
-			if hud != null: hud.set_hint("Đã đặt Kho quặng & đá!")
-			_cancel_place_building()
-		return
 	var id := construction.start(_placing_type, cell, 0, stockpile, economy)
 	if id > 0:
+		var wpos := BaseGrid.cell_to_world(cell)
+		if _placing_type == "sawmill":
+			_sawmill_pos = wpos
+		elif _placing_type == "stoneworks":
+			_ore_storage_pos = wpos
 		var model_name := _placing_type
 		if _placing_type == "wall_wood": model_name = "wall_wood_post"
 		elif _placing_type == "watchtower": model_name = "watchtower_lv1"
 		_place_glb("res://assets/models/%s.glb" % model_name, BaseGrid.cell_to_world(cell))
+		if _placing_type == "watchtower":
+			_watchtowers.append({"pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0})
 		sfx.play("gold")
 		if hud != null:
 			hud.wood_stored = stockpile.stored("wood")
@@ -678,6 +662,31 @@ func _confirm_place_building() -> void:
 		_cancel_place_building()
 	elif hud != null:
 		hud.set_hint("Không thể đặt ở đây hoặc thiếu tài nguyên!")
+
+
+func _step_watchtowers(delta: float) -> void:
+	for wt in _watchtowers:
+		wt["cooldown"] = maxf(0.0, wt["cooldown"] - delta)
+		if wt["cooldown"] > 0.0:
+			continue
+		var best_e: Enemy = null
+		var best_dist: float = 14.0
+		for camp in _camps:
+			for e in camp.enemies:
+				if e.unit_state.is_down() or e.state == Enemy.State.RETURN:
+					continue
+				var d: float = wt["pos"].distance_to(e.global_position)
+				if d <= best_dist:
+					best_dist = d
+					best_e = e
+		if best_e != null:
+			wt["cooldown"] = 1.5
+			_spawn_arrow(wt["pos"] + Vector3(0, 2.5, 0), best_e.global_position)
+			sfx.play("bow")
+			best_e.take_damage(12)
+			_play_hit_fx(best_e, wt["pos"])
+			if best_e.unit_state.is_down():
+				best_e.visible = false
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:
