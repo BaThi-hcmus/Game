@@ -56,6 +56,8 @@ func _ready() -> void:
 		hud.recruit_pressed.connect(_on_recruit_pressed)
 		hud.select_building_pressed.connect(_on_select_building)
 
+	if general != null:
+		general.position = Vector3(0, 0.2, 6.0)
 	_spawn_environment_models()
 	_spawn_initial_army()
 	_spawn_camps()
@@ -74,7 +76,8 @@ func _spawn_environment_models() -> void:
 		if m != null:
 			m.name = "Model"
 	_place_glb("res://assets/models/camp_zone_ring.glb", CAMP_CENTER)
-	_place_glb("res://assets/models/town_hall_lv1.glb", CAMP_CENTER)
+	var th := _place_glb("res://assets/models/town_hall_lv1.glb", CAMP_CENTER)
+	_add_box_collider(th, Vector3(6.0, 4.0, 6.0))
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
 	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -120.0))
@@ -184,7 +187,9 @@ func _spawn_chests() -> void:
 	var p1 := Vector3(-30, _ground_y(-30, -40), -40)
 	var p2 := Vector3(65, _ground_y(65, -60), -60)
 	_chests["chest_1"] = {"pos": p1, "node": _place_glb("res://assets/models/treasure_chest.glb", p1)}
+	_add_box_collider(_chests["chest_1"]["node"], Vector3(1.0, 1.0, 1.0))
 	_chests["chest_2"] = {"pos": p2, "node": _place_glb("res://assets/models/treasure_chest.glb", p2)}
+	_add_box_collider(_chests["chest_2"]["node"], Vector3(1.0, 1.0, 1.0))
 
 
 func _spawn_resource_nodes() -> void:
@@ -198,6 +203,7 @@ func _spawn_resource_nodes() -> void:
 		elif item["type"] == "iron_ore":
 			model_path = "res://assets/models/resource_iron.glb"
 		var n := _place_glb(model_path, pos)
+		_add_box_collider(n, Vector3(1.2, 2.5, 1.2))
 		_resource_nodes.append({"type": item["type"], "pos": pos, "remaining": item["remaining"], "node": n})
 
 
@@ -675,11 +681,13 @@ func _confirm_place_building() -> void:
 		if _placing_type == "wall_wood":
 			var wn := _place_wall_wood_4(wpos)
 			wn.rotation_degrees.y = float(_placing_rot)
+			_add_box_collider(wn, Vector3(2.0, 3.0, 2.0))
 		else:
 			if _placing_type == "watchtower": model_name = "watchtower_lv1"
 			var bn := _place_glb("res://assets/models/%s.glb" % model_name, wpos)
 			if bn != null:
 				bn.rotation_degrees.y = float(_placing_rot)
+				_add_box_collider(bn, Vector3(2.0, 3.0, 2.0) if _placing_type == "wall_stone" else Vector3(4.5, 3.5, 4.5))
 		if _placing_type == "watchtower":
 			_watchtowers.append({"pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0})
 		sfx.play("gold")
@@ -743,9 +751,27 @@ func _spawn_rich_world_props() -> void:
 	add_child(env)
 
 	# River & Road props
-	var br := _place_glb("res://assets/models/bridge_stone.glb", Vector3(0, -0.3, -30))
+	var br := _place_glb("res://assets/models/bridge_stone.glb", Vector3(0, 0.0, -30))
 	if br != null:
 		br.rotation_degrees.y = 90.0
+		var deck_sb := StaticBody3D.new()
+		deck_sb.collision_layer = 1
+		var deck_col := CollisionShape3D.new()
+		var deck_box := BoxShape3D.new()
+		deck_box.size = Vector3(8.0, 0.35, 3.0)
+		deck_col.shape = deck_box
+		deck_col.position.y = 0.175
+		deck_sb.add_child(deck_col)
+		var deck_mi := MeshInstance3D.new()
+		var deck_mesh := BoxMesh.new()
+		deck_mesh.size = Vector3(8.0, 0.35, 3.0)
+		deck_mi.mesh = deck_mesh
+		deck_mi.position.y = 0.175
+		var deck_mat := StandardMaterial3D.new()
+		deck_mat.albedo_color = Color(0.52, 0.50, 0.48)
+		deck_mi.material_override = deck_mat
+		deck_sb.add_child(deck_mi)
+		br.add_child(deck_sb)
 	_place_glb("res://assets/models/waterfall.glb", Vector3(-130, 0, -22))
 	for rx in range(-110, 111, 22):
 		var rz := -30.0 + 12.0 * sin(float(rx) * 0.03)
@@ -792,6 +818,10 @@ func _spawn_rich_world_props() -> void:
 	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -120), -120))
 	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -115), -115))
 	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -115), -115))
+
+
+func _add_box_collider(_parent: Node3D, _size: Vector3) -> void:
+	pass
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:
