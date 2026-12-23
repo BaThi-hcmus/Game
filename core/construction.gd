@@ -11,6 +11,8 @@ const BUILD_TIMES := {
 	"forge": 30.0,
 	"armory": 30.0,
 	"watchtower": 20.0,
+	"builder_hut": 0.0,
+	"shelter": 0.0,
 	"guard_post": 0.0,
 	"wall_wood": 0.0,
 	"wall_stone": 0.0,
@@ -26,6 +28,16 @@ const COSTS := {
 	"forge": {1: {"plank": 40, "stone_block": 20, "iron_ingot": 20}, 2: {"plank": 60, "stone_block": 40, "iron_ingot": 40}, 3: {"plank": 80, "stone_block": 60, "iron_ingot": 80}},
 	"armory": {1: {"plank": 30, "stone_block": 30, "iron_ingot": 20}, 2: {"plank": 50, "stone_block": 50, "iron_ingot": 40}, 3: {"plank": 70, "stone_block": 70, "iron_ingot": 80}},
 	"watchtower": {1: {"wood": 40, "stone": 30}, 2: {"plank": 30, "stone_block": 30}, 3: {"stone_block": 40, "iron_ingot": 30}},
+	"builder_hut": {
+		1: {"wood": 50, "stone": 30},
+		2: {"plank": 40, "stone_block": 30, "gold": 100},
+		3: {"plank": 60, "stone_block": 50, "iron_ingot": 25, "gold": 250}
+	},
+	"shelter": {
+		1: {"wood": 80, "stone": 60},
+		2: {"plank": 60, "stone_block": 60, "gold": 150},
+		3: {"plank": 90, "stone_block": 100, "iron_ingot": 40, "gold": 350}
+	},
 	"guard_post": {1: {"wood": 30, "stone": 20}},
 	"wall_wood": {1: {"wood": 5}},
 	"wall_stone": {1: {"stone_block": 4}},
@@ -43,6 +55,8 @@ const MAX_HP := {
 	"forge": {1: 600, 2: 800, 3: 1000},
 	"armory": {1: 600, 2: 800, 3: 1000},
 	"watchtower": {1: 500, 2: 800, 3: 1200},
+	"builder_hut": {1: 800, 2: 1100, 3: 1500},
+	"shelter": {1: 2000, 2: 2800, 3: 3800},
 	"guard_post": {1: 700},
 	"wall_wood": {1: 300},
 	"wall_stone": {1: 900},

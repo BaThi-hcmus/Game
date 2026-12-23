@@ -280,7 +280,7 @@ func _pick_nearest_player_unit(player_units: Array) -> Dictionary:
 	return best
 
 
-func step_raid(delta: float, player_units: Array, target_buildings: Array) -> void:
+func step_raid(delta: float, player_units: Array, target_buildings: Array, exposed_civilians: Array = []) -> void:
 	if unit_state == null or unit_state.is_down():
 		velocity = Vector3.ZERO
 		return
@@ -317,7 +317,24 @@ func step_raid(delta: float, player_units: Array, target_buildings: Array) -> vo
 			best_b_edge = b_edge
 			best_b = b
 
-	# Attack whichever is strictly closer (soldier or building/wall)!
+	# 3. Check exposed civilians within 6.5m if closer than soldiers and not behind an closer wall
+	var best_civ: Dictionary = {}
+	var best_civ_edge := INF
+	for civ in exposed_civilians:
+		if int(civ.get("hp", 0)) <= 0:
+			continue
+		var cpos: Vector3 = civ.get("position", Vector3.ZERO)
+		var crad: float = float(civ.get("radius", 0.4))
+		var c_edge := maxf(0.0, cur_pos.distance_to(cpos) - crad)
+		if c_edge <= 6.5 and c_edge < best_civ_edge:
+			best_civ_edge = c_edge
+			best_civ = civ
+
+	if not best_civ.is_empty() and best_civ_edge < best_u_edge and (best_b.is_empty() or best_civ_edge <= best_b_edge + 1.0):
+		best_u = best_civ
+		best_u_edge = best_civ_edge
+
+	# Attack whichever is strictly closer (unit/civilian or building/wall)!
 	var target_is_unit := (not best_u.is_empty()) and (best_b.is_empty() or best_u_edge <= best_b_edge)
 	if target_is_unit:
 		var tpos: Vector3 = best_u.get("position", Vector3.ZERO)

@@ -409,6 +409,7 @@ func test_raid_spawns_in_bounds_concludes_instantly_and_revives_soldiers() -> vo
 	w.raid_director.state = RaidDirector.State.IDLE
 	w.raid_director.next_wave = 1
 	w.raid_director.start_active(100.0, 60.0)
+	w.raid_director.step(30.0, 100.0, 2, 60.0)
 	assert_eq(w.raid_director.state, RaidDirector.State.ACTIVE)
 	assert_gt(w._living_raider_count(), 0, "Raiders spawned")
 

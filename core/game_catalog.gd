@@ -9,6 +9,8 @@ const BUILDING_NAMES := {
 	"smelter": "Lò luyện",
 	"forge": "Lò rèn",
 	"armory": "Xưởng giáp",
+	"builder_hut": "Trại công binh",
+	"shelter": "Hầm trú ẩn",
 	"watchtower": "Tháp canh",
 	"guard_post": "Trạm gác",
 	"wall_wood": "Tường gỗ",
@@ -25,6 +27,8 @@ const BUILDING_DESCRIPTIONS := {
 	"smelter": "Tự động có Thợ luyện kim nung 2 Quặng sắt + 1 Gỗ → 1 Thỏi sắt liên tục vào kho.",
 	"forge": "Mở khóa Rèn Vũ khí trong Cửa hàng (+10% sát thương mỗi cấp cho từng binh chủng). Cấp vũ khí tối đa bằng cấp Lò rèn.",
 	"armory": "Mở khóa Rèn Giáp trong Cửa hàng (+10% máu tối đa mỗi cấp cho từng binh chủng). Cấp giáp tối đa bằng cấp Xưởng giáp.",
+	"builder_hut": "Trạm nghỉ chân & phân vùng trực chiến của Thợ xây (800–1500 Máu). Xây nhiều trại ở các góc thành để chia đều thợ túc trực gần tường. Tăng +15% / +30% / +45% tốc độ sửa & giảm 10% / 15% / 20% vật liệu sửa theo cấp trại cao nhất.",
+	"shelter": "Hầm lánh nạn kiên cố (4×4 ô • 2000–3800 Máu • Sức chứa C1: 12, C2: 24, C3: 40 dân). Tự động thu Tiều phu, Thợ mỏ, Thợ xưởng vào trú ẩn an toàn trước khi quái ập tới (hoặc bấm [V]). Thiếu chỗ trú có thể khiến 1–2 thợ thiệt mạng!",
 	"watchtower": "Tự động bắn tên tiêu diệt quái trong tầm (Cấp 1: 12 công/14m • Cấp 2: 18 công/15m • Cấp 3: 26 công/16m).",
 	"guard_post": "Đặt được cả ngoài thành (bán kính 90m). Nơi đóng quân của Đội canh gác: tự phát hiện quái 22m, đánh chặn 30m, hồi 1% máu/giây.",
 	"wall_wood": "Chắn đường quái tập kích (300 Máu). Có thể kéo chuột đặt hàng loạt, nâng cấp trực tiếp lên Tường đá khi Nhà chính đạt Cấp 2.",
@@ -79,8 +83,9 @@ const RULES_GUIDE_TEXT := """📖 CẨM NANG LUẬT CHƠI & PHÒNG THỦ THÀNH 
 • Đặt Trạm gác ở các ngả đường ngoài thành (tới 90m) và bầu Phó chỉ huy (Cấp ≥ 2, 150 Vàng) để buff +10% Công & Tốc đánh trong 12m.
 • Khi màn hình báo động Đỏ [Phím Tab]: chọn nhanh số quân cử đi chi viện (25% / 50% / Tất cả), dẹp xong quái quân tự rút về vị trí cũ!
 
-5. ĐỔ NÁT & THỢ XÂY TỰ ĐỘNG SỬA CHỮA [Phím G]
-• Thuê Thợ xây trong Cửa hàng [B] → Khai thác. Khi bật Tự động sửa [G], Thợ xây tự cầm búa đi sửa các công trình hư hại/đổ nát theo thứ tự ưu tiên phòng thủ."""
+5. ĐỔ NÁT, TRẠI CÔNG BINH & HẦM TRÚ ẨN DÂN THƯỜNG [Phím G & Phím V]
+• Thuê Thợ xây trong Cửa hàng [B] → Khai thác. Xây Trại Công Binh để chia đội Thợ xây trực sẵn ở các góc tường và tăng +15%/+30%/+45% tốc độ sửa chữa.
+• Xây Hầm Trú Ẩn (4×4 ô • chứa 12/24/40 dân): khi tập kích còn ≤ 20s (hoặc bấm Chuông [V]), toàn bộ Tiều phu/Thợ mỏ/Thợ xưởng chạy nước rút vào Hầm lánh nạn. Nếu Hầm quá tải hoặc chưa xây Hầm, dân kẹt bên ngoài có thể bị quái đánh chết (1–2 người/đợt) hoặc trọng thương!"""
 
 
 const RESOURCE_NAMES := {

@@ -11,6 +11,8 @@ static func play_anim(node: Node3D, anim_name: String, force: bool = false) -> v
 	var resolved := anim_name
 	if not ap.has_animation(resolved):
 		resolved = anim_name.replace("-loop", "")
+	if not ap.has_animation(resolved) and resolved in ["walk", "carry_walk"] and ap.has_animation("idle"):
+		resolved = "idle"
 	if not ap.has_animation(resolved):
 		return
 	if resolved in ["idle", "idle-loop", "walk", "walk-loop", "carry_walk", "work"]:

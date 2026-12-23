@@ -23,6 +23,58 @@ func max_builders_for_hall(hall_level: int) -> int:
 	return int(by_hall.get(str(clampi(hall_level, 1, 3)), 4))
 
 
+const HUT_SPEED_BONUS := {1: 0.15, 2: 0.30, 3: 0.45}
+const HUT_COST_DISCOUNT := {1: 0.10, 2: 0.15, 3: 0.20}
+
+
+func highest_active_builder_hut_level(buildings: Dictionary) -> int:
+	var best := 0
+	for bid in buildings.keys():
+		var b: Dictionary = buildings[bid]
+		if str(b.get("type", "")) == "builder_hut" and not bool(b.get("ruined", false)) and float(b.get("build_left", 0.0)) <= 0.0:
+			best = maxi(best, clampi(int(b.get("level", 1)), 1, 3))
+	return best
+
+
+func builder_hut_speed_multiplier(buildings: Dictionary) -> float:
+	var lvl := highest_active_builder_hut_level(buildings)
+	if lvl <= 0:
+		return 1.0
+	return 1.0 + float(HUT_SPEED_BONUS.get(lvl, 0.0))
+
+
+func builder_hut_cost_multiplier(buildings: Dictionary) -> float:
+	var lvl := highest_active_builder_hut_level(buildings)
+	if lvl <= 0:
+		return 1.0
+	return clampf(1.0 - float(HUT_COST_DISCOUNT.get(lvl, 0.0)), 0.5, 1.0)
+
+
+func builder_idle_slot_pos(
+	builder_idx: int,
+	buildings: Dictionary,
+	building_positions: Dictionary,
+	fallback_center: Vector3 = Vector3.ZERO
+) -> Vector3:
+	var hut_ids: Array[int] = []
+	for bid in buildings.keys():
+		var b: Dictionary = buildings[bid]
+		if str(b.get("type", "")) == "builder_hut" and not bool(b.get("ruined", false)) and float(b.get("build_left", 0.0)) <= 0.0:
+			hut_ids.append(int(bid))
+	hut_ids.sort()
+	if hut_ids.is_empty():
+		return fallback_center + Vector3(float((builder_idx % 4) - 1.5) * 1.4, 0.0, 3.2 + float(int(builder_idx / 4)) * 1.35)
+	var chosen_bid: int = hut_ids[builder_idx % hut_ids.size()]
+	var local_i: int = int(builder_idx / hut_ids.size())
+	var hpos: Vector3 = building_positions.get(chosen_bid, fallback_center)
+	var hrot: float = deg_to_rad(float(buildings[chosen_bid].get("rot", 0)))
+	var front := Vector3(0.0, 0.0, -1.0).rotated(Vector3.UP, hrot)
+	var right := Vector3(1.0, 0.0, 0.0).rotated(Vector3.UP, hrot)
+	var col := float((local_i % 3) - 1) * 1.15
+	var row := 2.45 + float(int(local_i / 3)) * 1.15
+	return hpos + front * row + right * col
+
+
 func builder_cost() -> int:
 	return int(cfg.get("builder_cost", 40))
 
@@ -125,7 +177,7 @@ func queue_all_damaged(buildings: Dictionary) -> int:
 	return cnt
 
 
-func missing_material_for_building(b: Dictionary, stockpile: Stockpile) -> String:
+func missing_material_for_building(b: Dictionary, stockpile: Stockpile, buildings: Dictionary = {}) -> String:
 	if stockpile == null:
 		return ""
 	var max_hp := maxi(1, int(b.get("max_hp", 500)))
@@ -137,7 +189,8 @@ func missing_material_for_building(b: Dictionary, stockpile: Stockpile) -> Strin
 	var start_hp := int(b.get("repair_start_hp", cur_hp))
 	var cur_prog := float(b.get("repair_progress", 0.0))
 	var paid_map: Dictionary = b.get("repair_paid", {})
-	var total_cost := repair_cost_for(btype, lvl, start_hp, max_hp, 0.5)
+	var cost_mul := 0.5 * (builder_hut_cost_multiplier(buildings) if not buildings.is_empty() else 1.0)
+	var total_cost := repair_cost_for(btype, lvl, start_hp, max_hp, cost_mul)
 	var next_milestone := minf(1.0, (floorf(cur_prog * 20.0) + 1.0) / 20.0)
 	for res_id in total_cost.keys():
 		var rk := str(res_id)
@@ -190,7 +243,7 @@ func assign_builders(
 		var check_r := danger_r if (not raid_active or is_manual) else safe_auto_r
 		if not is_site_safe(bpos, enemies, check_r):
 			continue
-		if stockpile != null and missing_material_for_building(b, stockpile) != "":
+		if stockpile != null and missing_material_for_building(b, stockpile, buildings) != "":
 			continue
 		var sc := priority_score(b, bpos)
 		var tier := 2 if is_manual else (1 if int(bid) == 1 else 0)
@@ -277,10 +330,13 @@ func step_building_repair(
 		b["repair_paid"] = {}
 
 	var start_hp := int(b["repair_start_hp"])
-	var total_cost := repair_cost_for(btype, lvl, start_hp, max_hp, 0.5)
+	var all_bldgs: Dictionary = construction.buildings if construction != null else {}
+	var cost_mul := 0.5 * (builder_hut_cost_multiplier(all_bldgs) if not all_bldgs.is_empty() else 1.0)
+	var speed_mul := builder_hut_speed_multiplier(all_bldgs) if not all_bldgs.is_empty() else 1.0
+	var total_cost := repair_cost_for(btype, lvl, start_hp, max_hp, cost_mul)
 	var work_total := maxf(0.5, work_total_for(btype, lvl, start_hp, max_hp))
 	var capped_n := mini(n_workers_on_site, worker_cap_for(btype))
-	var next_prog := clampf(float(b["repair_progress"]) + rate_for_workers(capped_n) * delta / work_total, 0.0, 1.0)
+	var next_prog := clampf(float(b["repair_progress"]) + rate_for_workers(capped_n) * speed_mul * delta / work_total, 0.0, 1.0)
 
 	# Incremental material payment every 5% milestone
 	var paid_map: Dictionary = b.get("repair_paid", {})
@@ -365,7 +421,7 @@ func estimate_summary(buildings: Dictionary, total_builders: int, stockpile: Sto
 		var mhp := int(b.get("max_hp", 0))
 		if hp < mhp and float(b.get("build_left", 0.0)) <= 0.0:
 			count += 1
-			var miss := missing_material_for_building(b, stockpile)
+			var miss := missing_material_for_building(b, stockpile, buildings)
 			if miss != "":
 				if blocked_btype == "" or int(bid) == 1:
 					blocked_btype = str(b.get("type", ""))
@@ -374,7 +430,8 @@ func estimate_summary(buildings: Dictionary, total_builders: int, stockpile: Sto
 				total_work += work_total_for(str(b.get("type", "")), int(b.get("level", 1)), hp, mhp)
 	var est_sec := 0.0
 	if total_work > 0.0 and total_builders > 0:
-		est_sec = total_work / maxf(1.0, rate_for_workers(total_builders))
+		var speed_mul := builder_hut_speed_multiplier(buildings)
+		est_sec = total_work / maxf(1.0, rate_for_workers(total_builders) * speed_mul)
 	return {
 		"damaged_count": count,
 		"eta_sec": est_sec,

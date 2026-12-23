@@ -1,0 +1,30 @@
+{
+  "evac_warning_sec": 20.0,
+  "threat_radius": 60.0,
+  "sprint_multiplier": 1.35,
+  "door_enter_radius": 2.4,
+  "shelter_capacity": {
+    "1": 12,
+    "2": 24,
+    "3": 40
+  },
+  "builder_hut_speed_bonus": {
+    "1": 0.15,
+    "2": 0.30,
+    "3": 0.45
+  },
+  "builder_hut_cost_discount": {
+    "1": 0.10,
+    "2": 0.15,
+    "3": 0.20
+  },
+  "worker_hp": {
+    "woodcutter": 80,
+    "miner": 80,
+    "workshop": 80,
+    "builder": 110
+  },
+  "raider_chase_civilian_range": 6.5,
+  "max_permanent_deaths_per_raid": 2,
+  "wounded_recovery_sec": 45.0
+}

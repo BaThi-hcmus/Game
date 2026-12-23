@@ -16,6 +16,7 @@ var repair_system: RepairSystem = RepairSystem.new()
 var alert_system: AlertSystem = AlertSystem.new()
 var command_center: CommandCenter = CommandCenter.new()
 var garrison_commander: GarrisonCommander = GarrisonCommander.new()
+var civilian_shelter: CivilianShelterSystem = CivilianShelterSystem.new()
 var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
@@ -76,6 +77,7 @@ var _sky_mat: ProceduralSkyMaterial = null
 var _sun_light: DirectionalLight3D = null
 var _clouds: Array[MeshInstance3D] = []
 var _next_enemy_id: int = 100
+var _next_civ_uid: int = 1
 var _current_user: String = "Khách"
 var _save_path: String = ""
 
@@ -101,6 +103,11 @@ func _ready() -> void:
 	garrison_commander.sos_requested.connect(_on_commander_sos_requested)
 	garrison_commander.commander_downed.connect(_on_commander_downed)
 	garrison_commander.commander_recovered.connect(_on_commander_recovered)
+	civilian_shelter.alarm_changed.connect(_on_shelter_alarm_changed)
+	civilian_shelter.worker_killed_permanently.connect(_on_civilian_killed_permanently)
+	civilian_shelter.worker_wounded.connect(_on_civilian_wounded)
+	civilian_shelter.worker_recovered.connect(_on_civilian_recovered)
+	civilian_shelter.shelter_collapsed.connect(_on_shelter_collapsed)
 
 	if hud != null:
 		economy.gold_changed.connect(hud.on_gold_changed)
@@ -131,6 +138,7 @@ func _ready() -> void:
 		tactical_hud.modal_opened.connect(func(): hud.close_shop())
 		hud.toggle_command_pressed.connect(func(): tactical_hud.toggle_command_panel())
 		hud.toggle_auto_repair_pressed.connect(_on_toggle_auto_repair)
+		hud.toggle_shelter_alarm_pressed.connect(_on_toggle_shelter_alarm)
 		hud.toggle_rules_pressed.connect(func(): tactical_hud.toggle_rules_panel())
 		tactical_hud.create_squad_requested.connect(_on_create_squad_requested)
 		tactical_hud.place_guard_post_requested.connect(func(): _on_select_building("guard_post"))
@@ -407,6 +415,8 @@ func _physics_process(delta: float) -> void:
 		tactical_hud.toggle_command_panel()
 	elif _just_pressed_key(KEY_G):
 		_on_toggle_auto_repair()
+	elif _just_pressed_key(KEY_V):
+		_on_toggle_shelter_alarm()
 	elif _just_pressed_key(KEY_H) and tactical_hud != null:
 		tactical_hud.toggle_rules_panel()
 	elif _just_pressed_key(KEY_TAB) and tactical_hud != null:
@@ -505,6 +515,7 @@ func _physics_process(delta: float) -> void:
 
 	check_camp_entry(general.global_position)
 	construction.update(delta, stockpile)
+	_step_civilian_shelters(delta, enemy_dicts)
 	_step_woodcutters(delta)
 	_step_miners(delta)
 	_step_builders(delta, enemy_dicts)
@@ -675,6 +686,9 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 			_play_hit_fx(_commander_node, CAMP_CENTER)
 			CombatFX.spawn_damage_number(self, _commander_node.global_position, amount, Color(1.0, 0.35, 0.25))
 			CombatFX.update_overhead_hp(_commander_node, garrison_commander.hp, garrison_commander.max_hp)
+		return
+	if target_id >= 100000:
+		_on_civilian_attacked(target_id - 100000, amount)
 		return
 	for s in _soldier_nodes:
 		if s.unit_state.id == target_id:
@@ -861,9 +875,18 @@ func _get_dropoff_pos(btype: String, ref_pos: Vector3 = Vector3.ZERO) -> Vector3
 	return best_pos
 
 
-func _make_worker_dict(n: Node3D, default_res: String) -> Dictionary:
+func _alloc_civ_uid(kind: String) -> int:
+	var uid := _next_civ_uid
+	_next_civ_uid += 1
+	civilian_shelter.register_civilian(uid, kind)
+	return uid
+
+
+func _make_worker_dict(n: Node3D, default_res: String, civ_kind: String = "") -> Dictionary:
+	var k := civ_kind if civ_kind != "" else ("woodcutter" if default_res == "wood" else "miner")
 	return {
 		"node": n,
+		"civ_uid": _alloc_civ_uid(k),
 		"state": "TO_NODE",
 		"timer": 0.0,
 		"carry": 0,
@@ -871,6 +894,7 @@ func _make_worker_dict(n: Node3D, default_res: String) -> Dictionary:
 		"target_idx": -1,
 		"path": [],
 		"path_i": 0,
+		"huddle_offset": Vector3(randf_range(-2.4, 2.4), 0.0, randf_range(3.6, 5.8)),
 	}
 
 
@@ -958,6 +982,8 @@ func _step_woodcutters(delta: float) -> void:
 	for wc in _woodcutters:
 		var n: Node3D = wc["node"]
 		if n == null:
+			continue
+		if _step_single_civilian_evac(wc, delta):
 			continue
 		var st_name: String = str(wc.get("state", "TO_NODE"))
 		if st_name == "TO_TREE":
@@ -1056,6 +1082,8 @@ func _step_miners(delta: float) -> void:
 	for m in _miners:
 		var n: Node3D = m["node"]
 		if n == null:
+			continue
+		if _step_single_civilian_evac(m, delta):
 			continue
 		var st_name: String = str(m.get("state", "TO_NODE"))
 		if st_name == "TO_ORE":
@@ -1211,6 +1239,11 @@ func _placement_world_pos(b_type: String, cell: Vector2i, rot: int) -> Vector3:
 	var p := BaseGrid.cell_to_world(cell)
 	if b_type.begins_with("gate_"):
 		p += Vector3(1.0, 0.0, 0.0) if rot == 0 else Vector3(0.0, 0.0, 1.0)
+	elif b_type in ["builder_hut", "shelter"]:
+		var sz: Vector2i = BaseGrid.SIZES.get(b_type, Vector2i(1, 1))
+		if rot % 180 != 0:
+			sz = Vector2i(sz.y, sz.x)
+		p += Vector3(float(sz.x - 1), 0.0, float(sz.y - 1))
 	p.y = _ground_y(p.x, p.z)
 	return p
 
@@ -1305,9 +1338,23 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 	if btype in ["sawmill", "stoneworks", "smelter"] and not _workshop_workers.has(id):
 		var w_model := "carpenter" if btype == "sawmill" else ("stonemason" if btype == "stoneworks" else "smelter_worker")
 		var recipe := "plank" if btype == "sawmill" else ("stone_block" if btype == "stoneworks" else "iron_ingot")
-		var wn := _place_glb("res://assets/models/%s.glb" % w_model, wpos + Vector3(0, 0, 2.2))
+		var home_p := wpos + Vector3(0, 0, 2.2)
+		home_p.y = _ground_y(home_p.x, home_p.z)
+		var wn := _place_glb("res://assets/models/%s.glb" % w_model, home_p)
 		if wn != null:
-			_workshop_workers[id] = {"node": wn, "type": btype, "recipe": recipe, "timer": 0.0}
+			_workshop_workers[id] = {
+				"node": wn,
+				"civ_uid": _alloc_civ_uid("workshop"),
+				"type": btype,
+				"recipe": recipe,
+				"timer": 0.0,
+				"home_pos": home_p,
+				"path": [],
+				"path_i": 0,
+				"carry": 0,
+				"res": "",
+				"huddle_offset": Vector3(randf_range(-2.0, 2.0), 0.0, 4.2),
+			}
 	_sync_building_damage_visual(id)
 	return n
 
@@ -1550,10 +1597,20 @@ func _step_workshops(delta: float) -> void:
 	for bid in _workshop_workers.keys():
 		var ww: Dictionary = _workshop_workers[bid]
 		var wn: Node3D = ww.get("node")
+		if wn != null and _step_single_civilian_evac(ww, delta):
+			continue
 		var b: Dictionary = construction.buildings.get(bid, {})
 		if b.is_empty() or b.get("ruined", false):
 			if wn != null: CombatFX.play_anim(wn, "idle")
 			continue
+		if wn != null:
+			var hp_dest: Vector3 = ww.get("home_pos", _building_world_pos(int(bid)) + Vector3(0, 0, 2.2))
+			var d_home := Vector2(hp_dest.x - wn.global_position.x, hp_dest.z - wn.global_position.z).length()
+			if d_home > 0.7:
+				_follow_worker_waypoints(ww, hp_dest, 4.5, delta)
+				CombatFX.play_anim(wn, "walk")
+				continue
+			wn.position.y = _ground_y(wn.global_position.x, wn.global_position.z)
 		var rec_id: String = ww["recipe"]
 		var rinfo: Dictionary = Workshop.RECIPES[rec_id]
 		var out_id: String = rinfo["out"]
@@ -1597,7 +1654,7 @@ func _just_pressed_key(k: int) -> bool:
 func _select_building_at_cursor() -> void:
 	var raw_hit := _hovered_world_pos()
 	var picked_bid := -1
-	var best_b_dist := 4.0
+	var best_b_dist := 5.5
 
 	# 1. Check outpost Guard Posts (placed outside CityZone)
 	var picked_outpost_pid := -1
@@ -1767,8 +1824,12 @@ func _confirm_move_building() -> void:
 		for wt in _watchtowers:
 			if wt.get("id", -1) == _moving_bid: wt["pos"] = wpos
 		if _workshop_workers.has(_moving_bid):
+			var new_hp := wpos + Vector3(0, 0, 2.2)
+			new_hp.y = _ground_y(new_hp.x, new_hp.z)
+			_workshop_workers[_moving_bid]["home_pos"] = new_hp
 			var wwn: Node3D = _workshop_workers[_moving_bid].get("node")
-			if wwn != null: wwn.position = wpos + Vector3(0, 0, 2.2)
+			if wwn != null and not civilian_shelter.evacuation_active:
+				wwn.position = new_hp
 		_moving_bid = -1
 		_ghost_node = null
 		sfx.play("gold")
@@ -1895,6 +1956,7 @@ func _on_edit_delete() -> void:
 		_rubble_nodes.erase(_selected_bid)
 		command_center.remove_post_by_building(_selected_bid)
 		if _workshop_workers.has(_selected_bid):
+			civilian_shelter.unregister_civilian(int(_workshop_workers[_selected_bid].get("civ_uid", -1)))
 			var wwn: Node3D = _workshop_workers[_selected_bid].get("node")
 			if is_instance_valid(wwn): wwn.queue_free()
 			_workshop_workers.erase(_selected_bid)
@@ -2397,7 +2459,10 @@ func _on_buy_builder() -> void:
 
 func _spawn_builder_worker() -> void:
 	var bi := _builders.size()
-	var sp := CAMP_CENTER + Vector3(float((bi % 4) - 1.5) * 1.4, 0, 3.2 + float(int(bi / 4)) * 1.35)
+	var bpos_map: Dictionary = {}
+	for bid in construction.buildings.keys():
+		bpos_map[bid] = _building_world_pos(int(bid))
+	var sp := repair_system.builder_idle_slot_pos(bi, construction.buildings, bpos_map, CAMP_CENTER)
 	sp.y = _ground_y(sp.x, sp.z)
 	var has_builder_glb := ResourceLoader.exists("res://assets/models/builder.glb")
 	var model_path := "res://assets/models/builder.glb" if has_builder_glb else "res://assets/models/woodcutter.glb"
@@ -2416,7 +2481,16 @@ func _spawn_builder_worker() -> void:
 			hat.material_override = hmat
 			bn.add_child(hat)
 		CombatFX.play_anim(bn, "idle")
-	_builders.append({"node": bn, "target_bid": -1, "path": [], "path_i": 0})
+	_builders.append({
+		"node": bn,
+		"civ_uid": _alloc_civ_uid("builder"),
+		"target_bid": -1,
+		"path": [],
+		"path_i": 0,
+		"carry": 0,
+		"res": "",
+		"huddle_offset": Vector3(randf_range(-2.2, 2.2), 0.0, randf_range(3.2, 5.2)),
+	})
 
 
 func _on_toggle_auto_repair() -> void:
@@ -2520,13 +2594,29 @@ func _step_builders(delta: float, enemy_dicts: Array) -> void:
 		var n: Node3D = bw["node"]
 		if n == null:
 			continue
+		var uid := int(bw.get("civ_uid", -1))
+		if civilian_shelter.civilians.has(uid):
+			var cst := int(civilian_shelter.civilians[uid]["state"])
+			if cst == CivilianShelterSystem.CivState.DEAD:
+				continue
+			if cst == CivilianShelterSystem.CivState.WOUNDED:
+				n.visible = true
+				n.rotation.z = PI * 0.5
+				continue
+		n.rotation.z = 0.0
+		var home_p := repair_system.builder_idle_slot_pos(bi, construction.buildings, bpos_map, CAMP_CENTER)
 		var target_bid := int(assign.get(bi, -1))
+		var has_safe_job := target_bid > 0 and construction.buildings.has(target_bid)
+		var b_evac := civilian_shelter.set_builder_working_in_raid(uid, has_safe_job, n.global_position, home_p)
+		if not bool(b_evac.get("working", true)):
+			_step_single_civilian_evac(bw, delta)
+			continue
+		n.visible = true
 		if target_bid != int(bw.get("target_bid", -1)):
 			bw["target_bid"] = target_bid
 			bw["path"] = []
 			bw["path_i"] = 0
-		if target_bid <= 0 or not construction.buildings.has(target_bid):
-			var home_p := CAMP_CENTER + Vector3(float((bi % 4) - 1.5) * 1.4, 0, 3.2 + float(int(bi / 4)) * 1.35)
+		if not has_safe_job:
 			var hd := Vector2(home_p.x - n.global_position.x, home_p.z - n.global_position.z).length()
 			if hd > 0.65:
 				_follow_worker_waypoints(bw, home_p, 4.6, delta)
@@ -2775,6 +2865,7 @@ func _on_raid_warning(wave: int, cd: float, dirs: Array, is_major: bool) -> void
 
 
 func _on_raid_started(wave: int, _groups: Array, is_major: bool) -> void:
+	civilian_shelter.reset_raid_death_counter()
 	_raid_killed_count = 0
 	_raid_bldg_damage_taken = 0
 	_raid_start_alive = 0
@@ -2891,7 +2982,8 @@ func _refresh_tactical_hud_now() -> void:
 		army,
 		construction.town_hall_level(),
 		garrison_commander,
-		stockpile
+		stockpile,
+		civilian_shelter
 	)
 
 
@@ -2970,7 +3062,9 @@ func _step_raiders(delta: float, player_dicts: Array) -> void:
 		var rad := 1.8
 		if bt == "town_hall":
 			prio = 4.0; rad = 3.2
-		elif bt == "watchtower" or bt == "guard_post":
+		elif bt == "shelter":
+			prio = 3.8; rad = 3.9
+		elif bt == "watchtower" or bt == "guard_post" or bt == "builder_hut":
 			prio = 5.0; rad = 2.0
 		elif bt.begins_with("gate_") or bt.begins_with("wall_"):
 			prio = 3.5; rad = 1.3
@@ -2983,6 +3077,7 @@ func _step_raiders(delta: float, player_dicts: Array) -> void:
 			"priority": prio,
 		})
 
+	var exposed_civs := _gather_exposed_civilian_dicts()
 	var alive_raiders := 0
 	for i in range(_raiders.size() - 1, -1, -1):
 		var re := _raiders[i]
@@ -2992,7 +3087,7 @@ func _step_raiders(delta: float, player_dicts: Array) -> void:
 			_raiders.remove_at(i)
 			continue
 		alive_raiders += 1
-		re.step_raid(delta, player_dicts, target_bldgs)
+		re.step_raid(delta, player_dicts, target_bldgs, exposed_civs)
 
 	_check_raid_completion_now()
 
@@ -3014,6 +3109,8 @@ func _conclude_active_raid(won: bool) -> void:
 	var alive_frac := float(end_alive) / float(maxi(1, _raid_start_alive))
 	var dmg_frac := clampf(float(_raid_bldg_damage_taken) / float(maxi(1, _raid_start_bldg_hp)), 0.0, 1.0)
 	var reward := raid_director.finish_raid(won, _raid_killed_count, alive_frac, dmg_frac, economy, stockpile, construction)
+	civilian_shelter.set_manual_alarm(false)
+	civilian_shelter.evaluate_alarm(false, 999.0, false, INF)
 	economy.bank_pending()
 	_revive_all_soldiers(false)
 	garrison_commander.recover_after_battle()
@@ -3353,3 +3450,358 @@ func _place_glb(path: String, pos: Vector3) -> Node3D:
 			add_child(inst)
 			return inst
 	return null
+
+
+# ==============================================================================
+# M34: Builder Hut & Civilian Shelter Evacuation System
+# ==============================================================================
+
+func _on_toggle_shelter_alarm() -> void:
+	var manual_on := civilian_shelter.toggle_manual_alarm()
+	var nearest_e := _nearest_enemy_dist_to_city(_gather_enemy_dicts())
+	civilian_shelter.evaluate_alarm(
+		raid_director.state == RaidDirector.State.WARNING,
+		raid_director.countdown,
+		raid_director.state == RaidDirector.State.ACTIVE,
+		nearest_e
+	)
+	if hud != null:
+		hud.set_shelter_alarm_ui(civilian_shelter.evacuation_active, manual_on)
+		if manual_on:
+			sfx.play("retreat")
+			hud.set_hint("🔔 Đã rung Chuông Trú Ẩn [V]! Toàn bộ Tiều phu, Thợ mỏ, Thợ xưởng đang chạy vào Hầm Trú Ẩn!")
+		elif civilian_shelter.evacuation_active:
+			hud.set_hint("🔔 Đã tắt khóa tay, nhưng đang có quái tập kích nên dân vẫn ở trong Hầm cho tới khi sạch quái!")
+		else:
+			sfx.play("hold")
+			hud.set_hint("📯 Đã tắt Chuông Trú Ẩn — Toàn bộ thợ quay trở lại làm việc!")
+	_refresh_tactical_hud_now()
+
+
+func _nearest_enemy_dist_to_city(enemy_dicts: Array) -> float:
+	var best := INF
+	for ed in enemy_dicts:
+		if int(ed.get("hp", 0)) <= 0:
+			continue
+		# Only count actual attacking raiders (wild camp monsters at z=-55 across the river stay in their camps!)
+		if bool(ed.get("is_raider", false)):
+			var ep: Vector3 = ed.get("position", Vector3.ZERO)
+			best = minf(best, ep.distance_to(CAMP_CENTER))
+	return best
+
+
+func _step_civilian_shelters(delta: float, enemy_dicts: Array) -> void:
+	var bpos_map: Dictionary = {}
+	for bid in construction.buildings.keys():
+		bpos_map[bid] = _building_world_pos(int(bid))
+	civilian_shelter.sync_shelters(construction.buildings, bpos_map)
+	var nearest_e := _nearest_enemy_dist_to_city(enemy_dicts)
+	civilian_shelter.evaluate_alarm(
+		raid_director.state == RaidDirector.State.WARNING,
+		raid_director.countdown,
+		raid_director.state == RaidDirector.State.ACTIVE,
+		nearest_e
+	)
+	civilian_shelter.step_wounded(delta, raid_director.state == RaidDirector.State.ACTIVE)
+	_update_shelter_overhead_labels()
+
+
+func _step_single_civilian_evac(w_dict: Dictionary, delta: float) -> bool:
+	var n: Node3D = w_dict.get("node")
+	if n == null or not is_instance_valid(n):
+		return true
+	var uid := int(w_dict.get("civ_uid", -1))
+	if uid <= 0 or not civilian_shelter.civilians.has(uid):
+		return false
+	var civ: Dictionary = civilian_shelter.civilians[uid]
+	var st := int(civ["state"])
+	if st == CivilianShelterSystem.CivState.DEAD:
+		return true
+	if st == CivilianShelterSystem.CivState.WOUNDED:
+		n.visible = true
+		n.rotation.z = PI * 0.5
+		n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+		return true
+	n.rotation.z = 0.0
+
+	if not civilian_shelter.evacuation_active:
+		if not n.visible:
+			n.visible = true
+		return false
+
+	if st == CivilianShelterSystem.CivState.SHELTERED:
+		n.visible = false
+		return true
+
+	var huddle: Vector3 = CAMP_CENTER + Vector3(w_dict.get("huddle_offset", Vector3(0, 0, 4.5)))
+	var dest_info := civilian_shelter.assign_shelter_target(uid, n.global_position, huddle)
+	var dest_pos: Vector3 = dest_info["target_pos"]
+	var d_xz := Vector2(dest_pos.x - n.global_position.x, dest_pos.z - n.global_position.z).length()
+	var sprint_spd := 4.5 * civilian_shelter.sprint_multiplier()
+
+	if bool(dest_info["has_shelter"]):
+		if d_xz <= civilian_shelter.door_enter_radius():
+			var carry_amt := int(w_dict.get("carry", 0))
+			var carry_res := str(w_dict.get("res", ""))
+			if carry_amt > 0 and carry_res != "":
+				stockpile.add_stored(carry_res, carry_amt)
+				w_dict["carry"] = 0
+				_sync_hud_resources()
+			if civilian_shelter.notify_arrived_at_shelter(uid):
+				n.visible = false
+				w_dict["path"] = []
+				w_dict["path_i"] = 0
+				return true
+		n.visible = true
+		_follow_worker_waypoints(w_dict, dest_pos, sprint_spd, delta)
+		CombatFX.play_anim(n, "carry_walk" if int(w_dict.get("carry", 0)) > 0 else "walk")
+		return true
+
+	# EXPOSED (no shelter or all shelters full -> huddle near Town Hall)
+	n.visible = true
+	if d_xz > 1.0:
+		_follow_worker_waypoints(w_dict, dest_pos, sprint_spd, delta)
+		CombatFX.play_anim(n, "walk")
+	else:
+		n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+		CombatFX.play_anim(n, "idle")
+	return true
+
+
+func _gather_exposed_civilian_dicts() -> Array:
+	var out: Array = []
+	for list_ref in [_woodcutters, _miners, _builders]:
+		for w in list_ref:
+			var n: Node3D = w.get("node")
+			var uid := int(w.get("civ_uid", -1))
+			if n == null or not is_instance_valid(n) or not n.visible or not civilian_shelter.civilians.has(uid):
+				continue
+			var civ: Dictionary = civilian_shelter.civilians[uid]
+			var st := int(civ["state"])
+			if st in [CivilianShelterSystem.CivState.SHELTERED, CivilianShelterSystem.CivState.WOUNDED, CivilianShelterSystem.CivState.DEAD]:
+				continue
+			out.append({
+				"id": 100000 + uid,
+				"position": n.global_position,
+				"radius": 0.4,
+				"hp": int(civ["hp"]),
+				"type": CombatRules.UnitType.NONE,
+			})
+	for bid in _workshop_workers.keys():
+		var ww: Dictionary = _workshop_workers[bid]
+		var wn: Node3D = ww.get("node")
+		var uid2 := int(ww.get("civ_uid", -1))
+		if wn == null or not is_instance_valid(wn) or not wn.visible or not civilian_shelter.civilians.has(uid2):
+			continue
+		var civ2: Dictionary = civilian_shelter.civilians[uid2]
+		var st2 := int(civ2["state"])
+		if st2 in [CivilianShelterSystem.CivState.SHELTERED, CivilianShelterSystem.CivState.WOUNDED, CivilianShelterSystem.CivState.DEAD]:
+			continue
+		out.append({
+			"id": 100000 + uid2,
+			"position": wn.global_position,
+			"radius": 0.4,
+			"hp": int(civ2["hp"]),
+			"type": CombatRules.UnitType.NONE,
+		})
+	return out
+
+
+func _find_worker_entry_by_uid(uid: int) -> Dictionary:
+	for i in range(_woodcutters.size()):
+		if int(_woodcutters[i].get("civ_uid", -1)) == uid:
+			return {"list": "woodcutter", "index": i, "dict": _woodcutters[i]}
+	for i in range(_miners.size()):
+		if int(_miners[i].get("civ_uid", -1)) == uid:
+			return {"list": "miner", "index": i, "dict": _miners[i]}
+	for i in range(_builders.size()):
+		if int(_builders[i].get("civ_uid", -1)) == uid:
+			return {"list": "builder", "index": i, "dict": _builders[i]}
+	for bid in _workshop_workers.keys():
+		if int(_workshop_workers[bid].get("civ_uid", -1)) == uid:
+			return {"list": "workshop", "index": int(bid), "dict": _workshop_workers[bid]}
+	return {}
+
+
+func _civilian_kind_vn(kind: String) -> String:
+	match kind:
+		"woodcutter": return "Tiều phu"
+		"miner": return "Thợ mỏ"
+		"builder": return "Thợ xây"
+		"workshop": return "Thợ xưởng"
+	return "Thợ"
+
+
+func _on_civilian_attacked(uid: int, amount: int) -> void:
+	var found := _find_worker_entry_by_uid(uid)
+	if found.is_empty() or not civilian_shelter.civilians.has(uid):
+		return
+	var w_dict: Dictionary = found["dict"]
+	var n: Node3D = w_dict.get("node")
+	var outcome := civilian_shelter.apply_damage_to_civilian(uid, amount)
+	if outcome == "" or n == null or not is_instance_valid(n):
+		return
+	_play_hit_fx(n, CAMP_CENTER)
+	CombatFX.spawn_damage_number(self, n.global_position, amount, Color(1.0, 0.3, 0.25))
+	CombatFX.spawn_hit_sparks(self, n.global_position, Color(1.0, 0.35, 0.2))
+	if civilian_shelter.civilians.has(uid) and outcome == "hit":
+		var civ: Dictionary = civilian_shelter.civilians[uid]
+		CombatFX.update_overhead_hp(n, int(civ["hp"]), int(civ["max_hp"]))
+
+
+func _on_civilian_killed_permanently(uid: int, kind: String) -> void:
+	var found := _find_worker_entry_by_uid(uid)
+	if not found.is_empty():
+		var w_dict: Dictionary = found["dict"]
+		var n: Node3D = w_dict.get("node")
+		var lname := str(found["list"])
+		var idx := int(found["index"])
+		if lname == "woodcutter" and idx >= 0 and idx < _woodcutters.size():
+			_woodcutters.remove_at(idx)
+		elif lname == "miner" and idx >= 0 and idx < _miners.size():
+			_miners.remove_at(idx)
+		elif lname == "builder" and idx >= 0 and idx < _builders.size():
+			_builders.remove_at(idx)
+		if n != null and is_instance_valid(n):
+			n.visible = true
+			n.rotation.z = PI * 0.5
+			if is_inside_tree():
+				get_tree().create_timer(2.0).timeout.connect(func():
+					if is_instance_valid(n):
+						n.queue_free()
+				)
+			else:
+				n.queue_free()
+	civilian_shelter.unregister_civilian(uid)
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("💀 1 %s đã THIỆT MẠNG vì không kịp vào Hầm Trú Ẩn! Hãy nâng cấp hoặc xây thêm Hầm Trú Ẩn!" % _civilian_kind_vn(kind))
+	_refresh_tactical_hud_now()
+	_auto_save()
+
+
+func _on_civilian_wounded(uid: int, kind: String) -> void:
+	var found := _find_worker_entry_by_uid(uid)
+	if not found.is_empty():
+		var w_dict: Dictionary = found["dict"]
+		w_dict["carry"] = 0
+		var n: Node3D = w_dict.get("node")
+		if n != null and is_instance_valid(n):
+			n.visible = true
+			n.rotation.z = PI * 0.5
+			CombatFX.update_overhead_hp(n, 0, 100)
+	if hud != null:
+		hud.set_hint("🩸 1 %s bị trọng thương bên ngoài hầm (cần 45s dưỡng thương sau trận)!" % _civilian_kind_vn(kind))
+	_refresh_tactical_hud_now()
+
+
+func _on_civilian_recovered(uid: int, _kind: String) -> void:
+	var found := _find_worker_entry_by_uid(uid)
+	if not found.is_empty():
+		var n: Node3D = found["dict"].get("node")
+		if n != null and is_instance_valid(n):
+			n.rotation.z = 0.0
+			n.visible = true
+			CombatFX.play_anim(n, "idle")
+
+
+func _on_shelter_collapsed(sbid: int, ejected_uids: Array) -> void:
+	var center := _building_world_pos(sbid)
+	for i in range(ejected_uids.size()):
+		var uid := int(ejected_uids[i])
+		var found := _find_worker_entry_by_uid(uid)
+		if found.is_empty():
+			continue
+		var w_dict: Dictionary = found["dict"]
+		var n: Node3D = w_dict.get("node")
+		if n != null and is_instance_valid(n):
+			var ang := float(i) * TAU / float(maxi(1, ejected_uids.size()))
+			var ep := center + Vector3(cos(ang), 0.0, sin(ang)) * 3.8
+			ep.y = _ground_y(ep.x, ep.z)
+			n.global_position = ep
+			n.rotation.z = 0.0
+			n.visible = true
+			w_dict["path"] = []
+			w_dict["path_i"] = 0
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("💥 Hầm Trú Ẩn đã bị đánh sập! %d người thợ bên trong bị bật ra ngoài!" % ejected_uids.size())
+
+
+func _on_shelter_alarm_changed(active: bool, manual: bool) -> void:
+	if hud != null:
+		hud.set_shelter_alarm_ui(active, manual)
+	if active:
+		if not manual and hud != null:
+			sfx.play("retreat")
+			hud.set_hint("🔔 CHUÔNG TRÚ ẨN TỰ ĐỘNG! Quái sắp ập tới — Toàn bộ thợ đang chạy nước rút vào Hầm Trú Ẩn!")
+	else:
+		# Place exiting workers neatly outside their shelter doors and clear all evac paths so everyone disperses to work!
+		var fan_idx := 0
+		var shelter_bids := civilian_shelter.shelters.keys()
+		for list_ref in [_woodcutters, _miners, _builders]:
+			for w in list_ref:
+				var n: Node3D = w.get("node")
+				if n != null and is_instance_valid(n):
+					if not n.visible and not shelter_bids.is_empty():
+						var sbid := int(shelter_bids[fan_idx % shelter_bids.size()])
+						var ep := civilian_shelter.exit_fan_position(sbid, fan_idx)
+						ep.y = _ground_y(ep.x, ep.z)
+						n.global_position = ep
+						fan_idx += 1
+					n.visible = true
+					n.rotation.z = 0.0
+				w["path"] = []
+				w["path_i"] = 0
+				if w.has("target_idx") and str(w.get("state", "TO_NODE")) == "TO_NODE":
+					w["target_idx"] = -1
+		for bid in _workshop_workers.keys():
+			var ww: Dictionary = _workshop_workers[bid]
+			var wn: Node3D = ww.get("node")
+			if wn != null and is_instance_valid(wn):
+				if not wn.visible and not shelter_bids.is_empty():
+					var sbid2 := int(shelter_bids[fan_idx % shelter_bids.size()])
+					var ep2 := civilian_shelter.exit_fan_position(sbid2, fan_idx)
+					ep2.y = _ground_y(ep2.x, ep2.z)
+					wn.global_position = ep2
+					fan_idx += 1
+				wn.visible = true
+				wn.rotation.z = 0.0
+			ww["path"] = []
+			ww["path_i"] = 0
+
+
+func _update_shelter_overhead_labels() -> void:
+	for bid in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[bid]
+		if str(b.get("type", "")) != "shelter":
+			continue
+		if not _building_nodes.has(bid) or not is_instance_valid(_building_nodes[bid]):
+			continue
+		var bn: Node3D = _building_nodes[bid]
+		var lbl := bn.get_node_or_null("ShelterLabel") as Label3D
+		if bool(b.get("ruined", false)):
+			if lbl != null:
+				lbl.visible = false
+			continue
+		var occ_info := civilian_shelter.shelter_occupancy(int(bid))
+		var occ := int(occ_info["occupied"])
+		var cap := int(occ_info["capacity"])
+		var show_lbl := occ > 0 or civilian_shelter.evacuation_active or _edit_mode
+		if not show_lbl:
+			if lbl != null:
+				lbl.visible = false
+			continue
+		if lbl == null:
+			lbl = Label3D.new()
+			lbl.name = "ShelterLabel"
+			lbl.font_size = 30
+			lbl.outline_size = 7
+			lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			lbl.no_depth_test = true
+			lbl.position = Vector3(0.0, 5.1, 0.0)
+			bn.add_child(lbl)
+		lbl.visible = true
+		var is_full := occ >= cap and cap > 0
+		lbl.text = "🏠 Hầm C%d: %d/%d dân%s" % [int(b.get("level", 1)), occ, cap, " (ĐẦY!)" if is_full else ""]
+		lbl.modulate = Color(1.0, 0.45, 0.30) if is_full else Color(0.45, 0.98, 0.55)

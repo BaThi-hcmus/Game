@@ -22,6 +22,7 @@ signal upgrade_weapon_pressed(unit_type: int)
 signal upgrade_armor_pressed(unit_type: int)
 signal toggle_command_pressed
 signal toggle_auto_repair_pressed
+signal toggle_shelter_alarm_pressed
 signal toggle_rules_pressed
 signal shop_opened
 
@@ -49,6 +50,7 @@ var _boss_bar: ProgressBar
 var _boss_label: Label
 var _edit_btn: Button
 var _auto_repair_btn: Button
+var _alarm_btn: Button
 var _edit_bar: PanelContainer
 var _edit_title: Label
 var _edit_desc: Label
@@ -104,6 +106,13 @@ func _ready() -> void:
 	UITheme.style_button(_auto_repair_btn, Color(0.18, 0.30, 0.34), Color(0.45, 0.78, 0.82), 15, 38.0)
 	_auto_repair_btn.pressed.connect(func(): toggle_auto_repair_pressed.emit())
 	btn_bar.add_child(_auto_repair_btn)
+
+	_alarm_btn = Button.new()
+	_alarm_btn.text = "🔔 Trú ẩn: TẮT [V]"
+	_alarm_btn.tooltip_text = "Rung chuông gọi toàn bộ Tiều phu, Thợ mỏ, Thợ xưởng chạy vào Hầm Trú Ẩn"
+	UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
+	_alarm_btn.pressed.connect(func(): toggle_shelter_alarm_pressed.emit())
+	btn_bar.add_child(_alarm_btn)
 
 	var rules_btn := Button.new()
 	rules_btn.text = "📖 Luật chơi [H]"
@@ -255,6 +264,8 @@ func _ready() -> void:
 	var tab_build_sc := _make_tab_scroll("Thành trì")
 	var tab_build := tab_build_sc.get_child(0) as VBoxContainer
 	_add_btn(tab_build, "Nâng cấp Nhà chính (C2: 40 Ván + 20 Đá khối + 200 Vàng)", "town_hall_lv2", func(): upgrade_town_hall_pressed.emit(), GameCatalog.building_desc("town_hall"))
+	_add_btn(tab_build, "Trại công binh (2×2) — 50 Gỗ, 30 Đá (Trạm nghỉ & +15–45% tốc sửa)", "builder_hut", func(): select_building_pressed.emit("builder_hut"), GameCatalog.building_desc("builder_hut"))
+	_add_btn(tab_build, "Hầm trú ẩn lớn (4×4) — 80 Gỗ, 60 Đá (Chứa 12–40 thợ lánh nạn)", "shelter", func(): select_building_pressed.emit("shelter"), GameCatalog.building_desc("shelter"))
 	_add_btn(tab_build, "Trạm gác — 30 Gỗ, 20 Đá (Đặt được ngoài thành 90m)", "camp_banner", func(): select_building_pressed.emit("guard_post"), GameCatalog.building_desc("guard_post"))
 	_add_btn(tab_build, "Tháp canh — 40 Gỗ, 30 Đá", "watchtower_lv1", func(): select_building_pressed.emit("watchtower"), GameCatalog.building_desc("watchtower"))
 	_add_btn(tab_build, "Tường gỗ — 5 Gỗ (Giữ & kéo chuột đặt hàng loạt)", "wall_wood_post", func(): select_building_pressed.emit("wall_wood"), GameCatalog.building_desc("wall_wood"))
@@ -331,9 +342,9 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 	sv.transparent_bg = true
 	sv.size = Vector2i(76, 76)
 	var cam := Camera3D.new()
-	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory", "town_hall_lv2"]
-	var cam_pos := Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6)
-	var cam_target := Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0)
+	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory", "town_hall_lv2", "builder_hut", "shelter"]
+	var cam_pos := Vector3(0.0, 2.5, 9.8) if model_name == "shelter" else (Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6))
+	var cam_target := Vector3(0, 1.4, 0) if model_name == "shelter" else (Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0))
 	cam.look_at_from_position(cam_pos, cam_target, Vector3.UP)
 	sv.add_child(cam)
 	var light := DirectionalLight3D.new()
@@ -434,6 +445,17 @@ func toggle_shop() -> void:
 func set_auto_repair_ui(enabled: bool) -> void:
 	if _auto_repair_btn != null:
 		_auto_repair_btn.text = "🔧 Tự sửa: %s [G]" % ("BẬT" if enabled else "TẮT")
+
+
+func set_shelter_alarm_ui(active: bool, manual: bool = false) -> void:
+	if _alarm_btn == null:
+		return
+	if active:
+		_alarm_btn.text = "🔔 Trú ẩn: %s [V]" % ("BẬT (Tay)" if manual else "BÁO ĐỘNG!")
+		UITheme.style_button(_alarm_btn, Color(0.55, 0.16, 0.14), Color(1.0, 0.55, 0.42), 15, 38.0)
+	else:
+		_alarm_btn.text = "🔔 Trú ẩn: TẮT [V]"
+		UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
 
 
 func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "") -> void:

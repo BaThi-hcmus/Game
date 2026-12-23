@@ -15,6 +15,7 @@
     "gate_wood": 8.0,
     "gate_stone": 14.0,
     "guard_post": 6.0,
+    "builder_hut": 14.0,
     "watchtower": 15.0,
     "warehouse": 20.0,
     "sawmill": 25.0,
@@ -22,6 +23,7 @@
     "smelter": 25.0,
     "forge": 30.0,
     "armory": 30.0,
+    "shelter": 35.0,
     "town_hall": 60.0
   },
   "worker_cap": {
@@ -30,6 +32,7 @@
     "gate_wood": 3,
     "gate_stone": 3,
     "guard_post": 3,
+    "builder_hut": 3,
     "watchtower": 3,
     "warehouse": 4,
     "sawmill": 4,
@@ -37,13 +40,16 @@
     "smelter": 4,
     "forge": 4,
     "armory": 4,
+    "shelter": 5,
     "town_hall": 6
   },
   "type_weight": {
     "town_hall": 6,
+    "shelter": 5,
     "gate_wood": 5,
     "gate_stone": 5,
     "watchtower": 5,
+    "builder_hut": 4,
     "guard_post": 4,
     "wall_wood": 4,
     "wall_stone": 4,

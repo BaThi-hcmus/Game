@@ -11,6 +11,8 @@ const SIZES := {
 	"smelter": Vector2i(3, 3),
 	"forge": Vector2i(3, 3),
 	"armory": Vector2i(3, 3),
+	"shelter": Vector2i(4, 4),
+	"builder_hut": Vector2i(2, 2),
 	"watchtower": Vector2i(2, 2),
 	"guard_post": Vector2i(2, 2),
 	"wall_wood": Vector2i(1, 1),
