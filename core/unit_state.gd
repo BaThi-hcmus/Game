@@ -8,6 +8,7 @@ var type: int = CombatRules.UnitType.NONE
 var level: int = 1
 var weapon_level: int = 0
 var armor_level: int = 0
+var is_lieutenant: bool = false
 var base_hp: int = 100
 var max_hp: int = 100
 var hp: int = 100
@@ -40,14 +41,27 @@ func restore() -> void:
 	hp = max_hp
 
 
+func _recalc_max_hp() -> int:
+	var m := CombatRules.max_hp(base_hp, level, armor_level)
+	if is_lieutenant:
+		m = int(round(float(m) * 1.5))
+	return m
+
+
 func set_level(new_level: int) -> void:
 	level = new_level
-	max_hp = CombatRules.max_hp(base_hp, level, armor_level)
+	max_hp = _recalc_max_hp()
 	hp = max_hp
 
 
 func set_equipment(new_weapon: int, new_armor: int) -> void:
 	weapon_level = maxi(0, new_weapon)
 	armor_level = maxi(0, new_armor)
-	max_hp = CombatRules.max_hp(base_hp, level, armor_level)
+	max_hp = _recalc_max_hp()
+	hp = max_hp
+
+
+func set_lieutenant(active: bool) -> void:
+	is_lieutenant = active
+	max_hp = _recalc_max_hp()
 	hp = max_hp

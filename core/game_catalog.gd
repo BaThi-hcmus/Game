@@ -1,0 +1,104 @@
+class_name GameCatalog
+extends RefCounted
+
+const BUILDING_NAMES := {
+	"town_hall": "Nhà chính",
+	"warehouse": "Nhà kho",
+	"sawmill": "Xưởng cưa",
+	"stoneworks": "Xưởng đá",
+	"smelter": "Lò luyện",
+	"forge": "Lò rèn",
+	"armory": "Xưởng giáp",
+	"watchtower": "Tháp canh",
+	"guard_post": "Trạm gác",
+	"wall_wood": "Tường gỗ",
+	"wall_stone": "Tường đá",
+	"gate_wood": "Cổng gỗ",
+	"gate_stone": "Cổng đá",
+}
+
+const BUILDING_DESCRIPTIONS := {
+	"town_hall": "Trung tâm thành trì (1500–4000 Máu). Nâng cấp để mở giới hạn cấp công trình, tăng số Phó chỉ huy (1/2/3) và số Thợ xây tối đa (4/8/12).",
+	"warehouse": "Tăng sức chứa tối đa mọi loại tài nguyên thêm +300 mỗi kho (Mặc định 200 → 500 → 800...).",
+	"sawmill": "Nơi Tiều phu cất Gỗ. Tự động có Thợ mộc xẻ 2 Gỗ → 1 Ván gỗ liên tục vào kho.",
+	"stoneworks": "Nơi Thợ mỏ cất Đá & Quặng. Tự động có Thợ đá đẽo 2 Đá → 1 Đá khối liên tục vào kho.",
+	"smelter": "Tự động có Thợ luyện kim nung 2 Quặng sắt + 1 Gỗ → 1 Thỏi sắt liên tục vào kho.",
+	"forge": "Mở khóa Rèn Vũ khí trong Cửa hàng (+10% sát thương mỗi cấp cho từng binh chủng). Cấp vũ khí tối đa bằng cấp Lò rèn.",
+	"armory": "Mở khóa Rèn Giáp trong Cửa hàng (+10% máu tối đa mỗi cấp cho từng binh chủng). Cấp giáp tối đa bằng cấp Xưởng giáp.",
+	"watchtower": "Tự động bắn tên tiêu diệt quái trong tầm (Cấp 1: 12 công/14m • Cấp 2: 18 công/15m • Cấp 3: 26 công/16m).",
+	"guard_post": "Đặt được cả ngoài thành (bán kính 90m). Nơi đóng quân của Đội canh gác: tự phát hiện quái 22m, đánh chặn 30m, hồi 1% máu/giây.",
+	"wall_wood": "Chắn đường quái tập kích (300 Máu). Có thể kéo chuột đặt hàng loạt, nâng cấp trực tiếp lên Tường đá khi Nhà chính đạt Cấp 2.",
+	"wall_stone": "Tường kiên cố chống quái (900 Máu). Khi đổ nát (0 Máu) sẽ mất va chạm cho đến khi Thợ xây sửa lại.",
+	"gate_wood": "Cổng thành (800 Máu) cho quân ta đi qua, chặn quái tập kích. Có thể nâng cấp lên Cổng đá.",
+	"gate_stone": "Cổng đá kiên cố (2000 Máu) bảo vệ lối ra vào thành trì.",
+}
+
+const SHOP_DESCRIPTIONS := {
+	"recruit_infantry": "Máu 100, Công 10 (Cận chiến). Khắc chế Kỵ binh (+50% sát thương). Thích hợp giữ tuyến đầu & trạm gác.",
+	"recruit_archer": "Máu 60, Công 9 (Tầm xa 15m). Khắc chế Bộ binh (+50% sát thương). Đứng sau tường/trạm bắn hỗ trợ.",
+	"recruit_cavalry": "Máu 130, Công 14 (Tốc chạy nhanh 7m/s). Khắc chế Cung thủ (+50% sát thương). Cơ động chi viện cảnh báo xa.",
+	"buy_woodcutter": "Tự tỏa đi đốn cây quanh thành đem Gỗ về Xưởng cưa (tối đa 2 thợ/cây).",
+	"buy_miner": "Tự cân bằng đào cả Đá lẫn Quặng sắt đem về Xưởng đá.",
+	"buy_builder": "Tự động đi sửa công trình hư hại/đổ nát (ưu tiên Nhà chính, Cổng, Tháp). Tự rút khi có quái trong 20m.",
+	"upgrade_unit": "Tăng +20% Máu & +20% Sát thương mỗi cấp cho toàn bộ lính thuộc binh chủng này. Lính từ Cấp 2 có thể bầu làm Phó chỉ huy.",
+	"upgrade_weapon": "Cần Lò rèn cùng cấp. Tăng vĩnh viễn +10% Sát thương mỗi cấp (C1: 10 Thỏi+10 Ván+50 Vàng | C2: 20+20+100 | C3: 40+30+200).",
+	"upgrade_armor": "Cần Xưởng giáp cùng cấp. Tăng vĩnh viễn +10% Máu tối đa mỗi cấp (C1: 10 Thỏi+5 ĐáK+50 Vàng | C2: 20+10+100 | C3: 40+20+200).",
+}
+
+const LIEUTENANT_INFO := "⭐ PHÓ CHỈ HUY (150 Vàng • Yêu cầu lính Cấp ≥ 2 • Tối đa 1/2/3 theo cấp Nhà chính):\n• Bản thân Phó chỉ huy được +50% Máu tối đa & mang cờ chỉ huy.\n• Hào quang 12m: Tăng +10% Sát thương và +10% Tốc độ đánh cho đồng đội cùng Đội.\n• Tự động dẫn đội ra đánh chặn cảnh báo gần trạm (≤ 40m) và giữ vững trận địa không tự rút lui."
+
+const SQUAD_AND_POST_INFO := "🛡️ ĐỘI CANH GÁC & TRẠM GÁC:\n• Lập Đội từ quân tự do rồi gán vào Trạm gác (đặt trong thành hoặc ngoài thành tới 90m) để chặn đường quái từ xa.\n• Lính ở trạm tự phát hiện quái trong 22m, truy kích tối đa 30m rồi quay về đội hình và tự hồi 1% máu/giây.\n• Khi có Cảnh báo quái tấn công [Tab], bạn có thể điều quân hỗ trợ; dẹp xong quái lính tự quay về chỗ cũ."
+
+const REPAIR_INFO := "🔧 SỬA CHỮA TỰ ĐỘNG [G]:\n• Công trình bị quái đánh về 0 Máu sẽ Đổ nát (ngừng hoạt động, tường mất chắn đường) nhưng KHÔNG mất vĩnh viễn.\n• Bật Tự động sửa + thuê Thợ xây: thợ tự ưu tiên sửa Nhà chính → Cổng/Tháp → Tường → Xưởng (tốn 50% vật liệu gốc, trừ dần theo tiến độ)."
+
+const RULES_GUIDE_TEXT := """📖 CẨM NANG LUẬT CHƠI & PHÒNG THỦ THÀNH TRÌ
+
+1. VÒNG LẶP CHINH PHẠT & XÂY THÀNH
+• Điều khiển Tướng [WASD + Space nhảy, Chuột trái đánh, giữ Chuột trái xoay góc nhìn] dẫn quân đi tiêu diệt bãi quái, mở rương và hạ Chúa Quỷ ở phương Bắc.
+• Lệnh đội hình quân tự do đi theo Tướng: [1] Tiến công • [2] Giữ vị trí • [3] Rút lui.
+• Vàng và chiến lợi phẩm nhặt ngoài thành nằm ở dạng Chờ cất (+Vàng): quay về vùng Thành trì (40×40m) để cất an toàn vào kho và hồi phục toàn bộ binh lính.
+
+2. CHUỖI SẢN XUẤT TỰ ĐỘNG TRONG THÀNH
+• Tiều phu chặt Gỗ → Xưởng cưa (Thợ mộc tự xẻ 2 Gỗ → 1 Ván).
+• Thợ mỏ tự chia nhau đào Đá & Quặng sắt → Xưởng đá (Thợ đá tự đẽo 2 Đá → 1 Đá khối).
+• Lò luyện: Thợ luyện kim tự nung 2 Quặng sắt + 1 Gỗ → 1 Thỏi sắt.
+• Nhà kho: Mỗi Nhà kho tăng sức chứa toàn bộ tài nguyên thêm +300.
+
+3. TẬP KÍCH THÀNH TRÌ & LÀN SÓNG QUÁI
+• Khi Nhà chính đạt Cấp ≥ 2 (hoặc bấm gọi thử trong Bảng Chỉ huy [T]), quái vật sẽ mở các đợt tập kích vào thành kể cả khi Tướng đang đi xa!
+• Có Cảnh báo sớm 60 giây kèm hướng tấn công. Độ khó đợt quái tự động cân bằng theo sức mạnh quân đội & công trình của bạn.
+• Thua tập kích KHÔNG bị Game Over: chỉ mất 20% tài nguyên trong kho, Nhà chính còn 25% máu và đợt kế tiếp quái sẽ yếu đi để bạn phục hồi.
+
+4. ĐIỀU BINH, TRẠM GÁC & PHÓ CHỈ HUY [Phím T]
+• Đặt Trạm gác ở các ngả đường ngoài thành (tới 90m) và lập Đội canh gác (3–10 lính) để chặn đánh quái từ xa.
+• Bổ nhiệm Phó chỉ huy (lính Cấp ≥ 2, 150 Vàng): +50% máu bản thân, buff hào quang +10% Công & +10% Tốc đánh cho đội trong 12m, tự động nghênh chiến.
+• Khi màn hình báo động Đỏ [Phím Tab]: chọn nhanh số quân cử đi chi viện (25% / 50% / Tất cả), dẹp xong quái quân tự rút về vị trí cũ!
+
+5. ĐỔ NÁT & THỢ XÂY TỰ ĐỘNG SỬA CHỮA [Phím G]
+• Thuê Thợ xây trong Cửa hàng [B] → Khai thác. Khi bật Tự động sửa [G], Thợ xây tự cầm búa đi sửa các công trình hư hại/đổ nát theo thứ tự ưu tiên phòng thủ."""
+
+
+static func building_name(btype: String) -> String:
+	return BUILDING_NAMES.get(btype, btype)
+
+
+static func building_desc(btype: String) -> String:
+	return BUILDING_DESCRIPTIONS.get(btype, "")
+
+
+static func direction_name(dir: int) -> String:
+	match dir % 4:
+		0: return "Hướng Bắc"
+		1: return "Hướng Đông"
+		2: return "Hướng Nam"
+		3: return "Hướng Tây"
+	return "Hướng Bắc"
+
+
+static func direction_vector(dir: int) -> Vector3:
+	match dir % 4:
+		0: return Vector3(0, 0, -1) # North (-Z)
+		1: return Vector3(1, 0, 0)  # East (+X)
+		2: return Vector3(0, 0, 1)  # South (+Z)
+		3: return Vector3(-1, 0, 0) # West (-X)
+	return Vector3(0, 0, -1)

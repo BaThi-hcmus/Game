@@ -5,17 +5,25 @@ signal buy_sawmill_pressed
 signal buy_woodcutter_pressed
 signal buy_ore_storage_pressed
 signal buy_miner_pressed
+signal buy_builder_pressed
 signal recruit_pressed(unit_type: int)
 signal select_building_pressed(building_type: String)
+signal upgrade_town_hall_pressed
 signal toggle_edit_mode_pressed
 signal edit_rotate_pressed
 signal edit_move_pressed
 signal edit_upgrade_pressed
+signal edit_repair_pressed
+signal edit_quick_repair_pressed
 signal edit_delete_pressed
 signal craft_pressed(recipe: String, count: int)
 signal upgrade_unit_pressed(unit_type: int)
 signal upgrade_weapon_pressed(unit_type: int)
 signal upgrade_armor_pressed(unit_type: int)
+signal toggle_command_pressed
+signal toggle_auto_repair_pressed
+signal toggle_rules_pressed
+signal shop_opened
 
 var banked_gold: int = 100
 var pending_gold: int = 0
@@ -32,134 +40,109 @@ var ingot_stored: int = 0
 var storage_cap: int = 200
 
 var _info_label: Label
+var _hint_panel: PanelContainer
 var _hint_label: Label
+var _shop_backdrop: ColorRect
 var _shop_panel: PanelContainer
 var _boss_box: VBoxContainer
 var _boss_bar: ProgressBar
 var _boss_label: Label
 var _edit_btn: Button
+var _auto_repair_btn: Button
 var _edit_bar: PanelContainer
 var _edit_title: Label
+var _edit_desc: Label
 
 
 func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	# Compact Top-Left Stats Card
+	# 1. Top-Left Stats Card (Opaque High-Contrast Dark Slate)
 	var stats_panel := PanelContainer.new()
-	stats_panel.position = Vector2(16, 16)
+	stats_panel.position = Vector2(16, 14)
 	stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_panel.add_theme_stylebox_override("panel", UITheme.make_hud_style())
 	_info_label = Label.new()
 	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_label.add_theme_font_size_override("font_size", 16)
+	_info_label.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
 	stats_panel.add_child(_info_label)
 	add_child(stats_panel)
 
-	# Shop Toggle Button
+	# 2. Top Action Buttons Row
+	var btn_bar := HBoxContainer.new()
+	btn_bar.position = Vector2(16, 146)
+	btn_bar.add_theme_constant_override("separation", 8)
+	btn_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
 	var shop_btn := Button.new()
 	shop_btn.text = "🛒 Cửa hàng [B]"
-	shop_btn.position = Vector2(16, 145)
+	UITheme.style_button(shop_btn, Color(0.22, 0.34, 0.22), Color(0.55, 0.80, 0.45), 15, 38.0)
 	shop_btn.pressed.connect(toggle_shop)
-	add_child(shop_btn)
+	btn_bar.add_child(shop_btn)
 
 	_edit_btn = Button.new()
 	_edit_btn.text = "🛠️ Chỉnh sửa"
-	_edit_btn.position = Vector2(160, 145)
+	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 15, 38.0)
 	_edit_btn.pressed.connect(func(): toggle_edit_mode_pressed.emit())
-	add_child(_edit_btn)
+	btn_bar.add_child(_edit_btn)
 
+	var cmd_btn := Button.new()
+	cmd_btn.text = "🎖️ Chỉ huy [T]"
+	cmd_btn.tooltip_text = "Lập Đội canh gác, bổ nhiệm Phó chỉ huy và điều quân phòng thủ"
+	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 15, 38.0)
+	cmd_btn.pressed.connect(func():
+		close_shop()
+		toggle_command_pressed.emit()
+	)
+	btn_bar.add_child(cmd_btn)
+
+	_auto_repair_btn = Button.new()
+	_auto_repair_btn.text = "🔧 Tự sửa: BẬT [G]"
+	_auto_repair_btn.tooltip_text = "Bật/tắt chế độ Thợ xây tự động đi sửa các công trình hư hại/đổ nát"
+	UITheme.style_button(_auto_repair_btn, Color(0.18, 0.30, 0.34), Color(0.45, 0.78, 0.82), 15, 38.0)
+	_auto_repair_btn.pressed.connect(func(): toggle_auto_repair_pressed.emit())
+	btn_bar.add_child(_auto_repair_btn)
+
+	var rules_btn := Button.new()
+	rules_btn.text = "📖 Luật chơi [H]"
+	UITheme.style_button(rules_btn, Color(0.30, 0.22, 0.36), Color(0.75, 0.58, 0.88), 15, 38.0)
+	rules_btn.pressed.connect(func():
+		close_shop()
+		toggle_rules_pressed.emit()
+	)
+	btn_bar.add_child(rules_btn)
+	add_child(btn_bar)
+
+	# 3. Hint Toast Pill
+	_hint_panel = PanelContainer.new()
+	_hint_panel.position = Vector2(16, 192)
+	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_panel.add_theme_stylebox_override("panel", UITheme.make_hud_style(Color(0.08, 0.12, 0.18, 0.92), Color(0.78, 0.65, 0.32, 0.85)))
+	_hint_panel.visible = false
 	_hint_label = Label.new()
-	_hint_label.position = Vector2(16, 185)
 	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint_label.add_theme_font_size_override("font_size", 16)
-	add_child(_hint_label)
+	_hint_label.add_theme_font_size_override("font_size", 15)
+	_hint_label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.65))
+	_hint_panel.add_child(_hint_label)
+	add_child(_hint_panel)
 
-	# Tabbed Shop Panel
-	_shop_panel = PanelContainer.new()
-	_shop_panel.position = Vector2(16, 220)
-	_shop_panel.visible = false
-	var tabs := TabContainer.new()
-	tabs.custom_minimum_size = Vector2(380, 320)
-
-	# Tab 1: Quân lính
-	var tab_army := VBoxContainer.new()
-	tab_army.name = "Quân lính"
-	_add_btn(tab_army, "Tuyển Bộ binh (50 Vàng)", "soldier_infantry", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY))
-	_add_btn(tab_army, "Tuyển Cung thủ (70 Vàng)", "soldier_archer", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER))
-	_add_btn(tab_army, "Tuyển Kỵ binh (100 Vàng)", "soldier_cavalry", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY))
-	tabs.add_child(tab_army)
-
-	# Tab 2: Khai thác
-	var tab_eco := VBoxContainer.new()
-	tab_eco.name = "Khai thác"
-	_add_btn(tab_eco, "Thuê Tiều phu (30 Vàng)", "woodcutter", func(): buy_woodcutter_pressed.emit())
-	_add_btn(tab_eco, "Thuê Thợ mỏ (35 Vàng)", "miner", func(): buy_miner_pressed.emit())
-	tabs.add_child(tab_eco)
-
-	# Tab 3: Thành trì
-	var tab_build_scroll := ScrollContainer.new()
-	tab_build_scroll.name = "Thành trì"
-	var tab_build := VBoxContainer.new()
-	tab_build.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_add_btn(tab_build, "Tường gỗ (5 Gỗ)", "wall_wood_post", func(): select_building_pressed.emit("wall_wood"))
-	_add_btn(tab_build, "Tường đá (4 Đá khối)", "wall_stone_post", func(): select_building_pressed.emit("wall_stone"))
-	_add_btn(tab_build, "Cổng gỗ (40 Gỗ)", "gate_wood", func(): select_building_pressed.emit("gate_wood"))
-	_add_btn(tab_build, "Cổng đá (30 Đá khối, 10 Sắt)", "gate_stone", func(): select_building_pressed.emit("gate_stone"))
-	_add_btn(tab_build, "Tháp canh (40 Gỗ, 30 Đá)", "watchtower_lv1", func(): select_building_pressed.emit("watchtower"))
-	_add_btn(tab_build, "Nhà kho (60 Gỗ)", "warehouse", func(): select_building_pressed.emit("warehouse"))
-	_add_btn(tab_build, "Xưởng cưa (60 Gỗ, 20 Đá)", "sawmill", func(): select_building_pressed.emit("sawmill"))
-	_add_btn(tab_build, "Xưởng đá (60 Gỗ, 40 Đá)", "stoneworks", func(): select_building_pressed.emit("stoneworks"))
-	_add_btn(tab_build, "Lò luyện (40 Ván, 40 Đá khối)", "smelter", func(): select_building_pressed.emit("smelter"))
-	_add_btn(tab_build, "Lò rèn (40 Ván, 20 K, 20 T)", "forge", func(): select_building_pressed.emit("forge"))
-	_add_btn(tab_build, "Xưởng giáp (30 Ván, 30 K, 20 T)", "armory", func(): select_building_pressed.emit("armory"))
-	tab_build_scroll.add_child(tab_build)
-	tabs.add_child(tab_build_scroll)
-
-	# Tab 4: Chế biến (Xưởng)
-	var tab_craft := VBoxContainer.new()
-	tab_craft.name = "Chế biến"
-	_add_btn(tab_craft, "Chế 1 Ván (2 Gỗ → 1 Ván)", "item_plank", func(): craft_pressed.emit("plank", 1))
-	_add_btn(tab_craft, "Chế 5 Ván (10 Gỗ → 5 Ván)", "item_plank", func(): craft_pressed.emit("plank", 5))
-	_add_btn(tab_craft, "Chế 1 Đá khối (2 Đá → 1 K)", "item_stone_block", func(): craft_pressed.emit("stone_block", 1))
-	_add_btn(tab_craft, "Chế 5 Đá khối (10 Đá → 5 K)", "item_stone_block", func(): craft_pressed.emit("stone_block", 5))
-	_add_btn(tab_craft, "Luyện 1 Thỏi sắt (2 Quặng+1 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 1))
-	_add_btn(tab_craft, "Luyện 5 Thỏi sắt (10 Quặng+5 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 5))
-	tabs.add_child(tab_craft)
-
-	# Tab 5: Rèn & Quân (Nâng cấp lính, vũ khí, giáp)
-	var tab_upg_scroll := ScrollContainer.new()
-	tab_upg_scroll.name = "Rèn & Quân"
-	var tab_upg := VBoxContainer.new()
-	tab_upg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_add_btn(tab_upg, "Nâng cấp Bộ binh (200/500 Vàng)", "soldier_infantry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.INFANTRY))
-	_add_btn(tab_upg, "Nâng cấp Cung thủ (200/500 Vàng)", "soldier_archer", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.ARCHER))
-	_add_btn(tab_upg, "Nâng cấp Kỵ binh (200/500 Vàng)", "soldier_cavalry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.CAVALRY))
-	_add_btn(tab_upg, "Rèn Vũ khí Bộ binh (+10% công)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.INFANTRY))
-	_add_btn(tab_upg, "Rèn Vũ khí Cung thủ (+10% công)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.ARCHER))
-	_add_btn(tab_upg, "Rèn Vũ khí Kỵ binh (+10% công)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.CAVALRY))
-	_add_btn(tab_upg, "Rèn Giáp Bộ binh (+10% máu)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.INFANTRY))
-	_add_btn(tab_upg, "Rèn Giáp Cung thủ (+10% máu)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.ARCHER))
-	_add_btn(tab_upg, "Rèn Giáp Kỵ binh (+10% máu)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.CAVALRY))
-	tab_upg_scroll.add_child(tab_upg)
-	tabs.add_child(tab_upg_scroll)
-
-	_shop_panel.add_child(tabs)
-	add_child(_shop_panel)
-
-	# Boss Health Bar (top-center)
+	# 4. Boss Health Bar (top-center)
 	_boss_box = VBoxContainer.new()
 	_boss_box.anchor_left = 0.5
 	_boss_box.anchor_right = 0.5
-	_boss_box.offset_left = -200
-	_boss_box.offset_right = 200
-	_boss_box.offset_top = 16
+	_boss_box.offset_left = -210
+	_boss_box.offset_right = 210
+	_boss_box.offset_top = 14
 	_boss_box.visible = false
 	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_label = Label.new()
 	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_label.add_theme_font_size_override("font_size", 16)
 	_boss_label.text = "💀 TRÙM: 1500 / 1500"
 	_boss_bar = ProgressBar.new()
-	_boss_bar.custom_minimum_size = Vector2(400, 24)
+	_boss_bar.custom_minimum_size = Vector2(420, 26)
 	_boss_bar.max_value = 1500
 	_boss_bar.value = 1500
 	_boss_bar.show_percentage = false
@@ -167,47 +150,188 @@ func _ready() -> void:
 	_boss_box.add_child(_boss_bar)
 	add_child(_boss_box)
 
-	# Edit Mode Action Bar (bottom-center)
+	# 5. Edit Mode Action Bar (bottom-center, large & opaque)
 	_edit_bar = PanelContainer.new()
 	_edit_bar.anchor_left = 0.5
 	_edit_bar.anchor_right = 0.5
 	_edit_bar.anchor_top = 1.0
 	_edit_bar.anchor_bottom = 1.0
-	_edit_bar.offset_left = -260
-	_edit_bar.offset_right = 260
-	_edit_bar.offset_top = -90
-	_edit_bar.offset_bottom = -20
+	_edit_bar.offset_left = -430
+	_edit_bar.offset_right = 430
+	_edit_bar.offset_top = -152
+	_edit_bar.offset_bottom = -16
 	_edit_bar.visible = false
+	_edit_bar.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.08, 0.11, 0.17, 0.98), Color(0.85, 0.70, 0.34, 0.98), 20, 14))
 	var ev := VBoxContainer.new()
+	ev.add_theme_constant_override("separation", 8)
 	_edit_title = Label.new()
 	_edit_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_edit_title.add_theme_font_size_override("font_size", 17)
+	_edit_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
 	ev.add_child(_edit_title)
+	_edit_desc = Label.new()
+	_edit_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_edit_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_edit_desc.add_theme_font_size_override("font_size", 14)
+	_edit_desc.add_theme_color_override("font_color", Color(0.85, 0.93, 1.0))
+	ev.add_child(_edit_desc)
 	var eh := HBoxContainer.new()
 	eh.alignment = BoxContainer.ALIGNMENT_CENTER
-	eh.add_theme_constant_override("separation", 8)
-	var br := Button.new(); br.text = "🔄 Xoay [R]"; br.pressed.connect(func(): edit_rotate_pressed.emit())
-	var bm := Button.new(); bm.text = "✋ Di chuyển [M]"; bm.pressed.connect(func(): edit_move_pressed.emit())
-	var bu := Button.new(); bu.text = "⬆️ Nâng cấp [U]"; bu.pressed.connect(func(): edit_upgrade_pressed.emit())
-	var bd := Button.new(); bd.text = "🗑️ Xóa [X]"; bd.pressed.connect(func(): edit_delete_pressed.emit())
-	eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bd)
+	eh.add_theme_constant_override("separation", 10)
+	var br := Button.new(); br.text = "🔄 Xoay [R]"; UITheme.style_button(br); br.pressed.connect(func(): edit_rotate_pressed.emit())
+	var bm := Button.new(); bm.text = "✋ Di chuyển [M]"; UITheme.style_button(bm); bm.pressed.connect(func(): edit_move_pressed.emit())
+	var bu := Button.new(); bu.text = "⬆️ Nâng cấp [U]"; UITheme.style_button(bu, Color(0.20, 0.35, 0.24), Color(0.48, 0.82, 0.52)); bu.pressed.connect(func(): edit_upgrade_pressed.emit())
+	var brep := Button.new(); brep.text = "🔧 Ưu tiên sửa"; UITheme.style_button(brep); brep.pressed.connect(func(): edit_repair_pressed.emit())
+	var bqrep := Button.new(); bqrep.text = "⚡ Sửa gấp (x2)"; UITheme.style_button(bqrep, Color(0.36, 0.28, 0.14), Color(0.90, 0.72, 0.32)); bqrep.pressed.connect(func(): edit_quick_repair_pressed.emit())
+	var bd := Button.new(); bd.text = "🗑️ Xóa [X]"; UITheme.style_button(bd, Color(0.42, 0.16, 0.16), Color(0.88, 0.42, 0.42)); bd.pressed.connect(func(): edit_delete_pressed.emit())
+	eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(brep); eh.add_child(bqrep); eh.add_child(bd)
 	ev.add_child(eh)
 	_edit_bar.add_child(ev)
 	add_child(_edit_bar)
 
+	# 6. Dimmed Backdrop + Large Centered Shop Modal (840 x 560)
+	_shop_backdrop = ColorRect.new()
+	_shop_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_shop_backdrop.color = Color(0.02, 0.03, 0.06, 0.56)
+	_shop_backdrop.visible = false
+	_shop_backdrop.gui_input.connect(func(ev_in: InputEvent):
+		if ev_in is InputEventMouseButton and ev_in.pressed and ev_in.button_index == MOUSE_BUTTON_LEFT:
+			close_shop()
+	)
+	add_child(_shop_backdrop)
+
+	_shop_panel = PanelContainer.new()
+	_shop_panel.anchor_left = 0.5
+	_shop_panel.anchor_right = 0.5
+	_shop_panel.anchor_top = 0.5
+	_shop_panel.anchor_bottom = 0.5
+	_shop_panel.offset_left = -420
+	_shop_panel.offset_right = 420
+	_shop_panel.offset_top = -280
+	_shop_panel.offset_bottom = 280
+	_shop_panel.visible = false
+	_shop_panel.add_theme_stylebox_override("panel", UITheme.make_modal_style())
+
+	var shop_vb := VBoxContainer.new()
+	shop_vb.add_theme_constant_override("separation", 12)
+
+	var shop_header := HBoxContainer.new()
+	var shop_title := Label.new()
+	shop_title.text = "🛒 CỬA HÀNG, XÂY DỰNG & NÂNG CẤP QUÂN ĐỘI [Phím B]"
+	shop_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_title.add_theme_font_size_override("font_size", 19)
+	shop_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	shop_header.add_child(shop_title)
+
+	var shop_close := Button.new()
+	shop_close.text = "✖ Đóng [Esc]"
+	UITheme.style_button(shop_close, Color(0.42, 0.16, 0.18), Color(0.88, 0.42, 0.42), 15, 36.0)
+	shop_close.pressed.connect(close_shop)
+	shop_header.add_child(shop_close)
+	shop_vb.add_child(shop_header)
+
+	var tabs := TabContainer.new()
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tabs.custom_minimum_size = Vector2(790, 465)
+	UITheme.style_tabs(tabs)
+
+	# Tab 1: Quân lính
+	var tab_army_sc := _make_tab_scroll("Quân lính")
+	var tab_army := tab_army_sc.get_child(0) as VBoxContainer
+	_add_btn(tab_army, "Tuyển Bộ binh — 50 Vàng", "soldier_infantry", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["recruit_infantry"])
+	_add_btn(tab_army, "Tuyển Cung thủ — 70 Vàng", "soldier_archer", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["recruit_archer"])
+	_add_btn(tab_army, "Tuyển Kỵ binh — 100 Vàng", "soldier_cavalry", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["recruit_cavalry"])
+	tabs.add_child(tab_army_sc)
+
+	# Tab 2: Khai thác & Thợ
+	var tab_eco_sc := _make_tab_scroll("Khai thác")
+	var tab_eco := tab_eco_sc.get_child(0) as VBoxContainer
+	_add_btn(tab_eco, "Thuê Tiều phu — 30 Vàng", "woodcutter", func(): buy_woodcutter_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_woodcutter"])
+	_add_btn(tab_eco, "Thuê Thợ mỏ — 35 Vàng", "miner", func(): buy_miner_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_miner"])
+	_add_btn(tab_eco, "Thuê Thợ xây — 40 Vàng", "carpenter", func(): buy_builder_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_builder"])
+	tabs.add_child(tab_eco_sc)
+
+	# Tab 3: Thành trì
+	var tab_build_sc := _make_tab_scroll("Thành trì")
+	var tab_build := tab_build_sc.get_child(0) as VBoxContainer
+	_add_btn(tab_build, "Nâng cấp Nhà chính (C2: 40 Ván + 20 Đá khối + 200 Vàng)", "town_hall_lv2", func(): upgrade_town_hall_pressed.emit(), GameCatalog.building_desc("town_hall"))
+	_add_btn(tab_build, "Trạm gác — 30 Gỗ, 20 Đá (Đặt được ngoài thành 90m)", "camp_banner", func(): select_building_pressed.emit("guard_post"), GameCatalog.building_desc("guard_post"))
+	_add_btn(tab_build, "Tháp canh — 40 Gỗ, 30 Đá", "watchtower_lv1", func(): select_building_pressed.emit("watchtower"), GameCatalog.building_desc("watchtower"))
+	_add_btn(tab_build, "Tường gỗ — 5 Gỗ (Giữ & kéo chuột đặt hàng loạt)", "wall_wood_post", func(): select_building_pressed.emit("wall_wood"), GameCatalog.building_desc("wall_wood"))
+	_add_btn(tab_build, "Tường đá — 4 Đá khối (Giữ & kéo chuột đặt hàng loạt)", "wall_stone_post", func(): select_building_pressed.emit("wall_stone"), GameCatalog.building_desc("wall_stone"))
+	_add_btn(tab_build, "Cổng gỗ — 40 Gỗ", "gate_wood", func(): select_building_pressed.emit("gate_wood"), GameCatalog.building_desc("gate_wood"))
+	_add_btn(tab_build, "Cổng đá — 30 Đá khối, 10 Thỏi sắt", "gate_stone", func(): select_building_pressed.emit("gate_stone"), GameCatalog.building_desc("gate_stone"))
+	_add_btn(tab_build, "Nhà kho — 60 Gỗ (+300 sức chứa mọi tài nguyên)", "warehouse", func(): select_building_pressed.emit("warehouse"), GameCatalog.building_desc("warehouse"))
+	_add_btn(tab_build, "Xưởng cưa — 60 Gỗ, 20 Đá (Có Thợ mộc tự xẻ Ván)", "sawmill", func(): select_building_pressed.emit("sawmill"), GameCatalog.building_desc("sawmill"))
+	_add_btn(tab_build, "Xưởng đá — 60 Gỗ, 40 Đá (Có Thợ đá tự đẽo Đá khối)", "stoneworks", func(): select_building_pressed.emit("stoneworks"), GameCatalog.building_desc("stoneworks"))
+	_add_btn(tab_build, "Lò luyện — 40 Ván, 40 Đá khối (Tự nung Thỏi sắt)", "smelter", func(): select_building_pressed.emit("smelter"), GameCatalog.building_desc("smelter"))
+	_add_btn(tab_build, "Lò rèn — 40 Ván, 20 Đá khối, 20 Thỏi sắt", "forge", func(): select_building_pressed.emit("forge"), GameCatalog.building_desc("forge"))
+	_add_btn(tab_build, "Xưởng giáp — 30 Ván, 30 Đá khối, 20 Thỏi sắt", "armory", func(): select_building_pressed.emit("armory"), GameCatalog.building_desc("armory"))
+	tabs.add_child(tab_build_sc)
+
+	# Tab 4: Chế biến (Xưởng)
+	var tab_craft_sc := _make_tab_scroll("Chế biến")
+	var tab_craft := tab_craft_sc.get_child(0) as VBoxContainer
+	_add_btn(tab_craft, "Chế 1 Ván gỗ (2 Gỗ → 1 Ván)", "item_plank", func(): craft_pressed.emit("plank", 1), "Chế biến tăng cường thủ công tại Xưởng cưa (bên cạnh Thợ mộc tự động).")
+	_add_btn(tab_craft, "Chế 5 Ván gỗ (10 Gỗ → 5 Ván)", "item_plank", func(): craft_pressed.emit("plank", 5), "Đặt hàng loạt 5 Ván gỗ để xây dựng & rèn vũ khí nhanh hơn.")
+	_add_btn(tab_craft, "Chế 1 Đá khối (2 Đá → 1 Đá khối)", "item_stone_block", func(): craft_pressed.emit("stone_block", 1), "Chế biến tăng cường tại Xưởng đá (bên cạnh Thợ đá tự động).")
+	_add_btn(tab_craft, "Chế 5 Đá khối (10 Đá → 5 Đá khối)", "item_stone_block", func(): craft_pressed.emit("stone_block", 5), "Đặt hàng loạt 5 Đá khối để xây Tường đá, Lò luyện, Lò rèn.")
+	_add_btn(tab_craft, "Luyện 1 Thỏi sắt (2 Quặng sắt + 1 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 1), "Nung tăng cường tại Lò luyện (bên cạnh Thợ luyện kim tự động).")
+	_add_btn(tab_craft, "Luyện 5 Thỏi sắt (10 Quặng sắt + 5 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 5), "Đặt hàng loạt 5 Thỏi sắt để rèn Vũ khí, Giáp & Cổng đá.")
+	tabs.add_child(tab_craft_sc)
+
+	# Tab 5: Rèn & Quân (Nâng cấp lính, vũ khí, giáp)
+	var tab_upg_sc := _make_tab_scroll("Rèn & Quân")
+	var tab_upg := tab_upg_sc.get_child(0) as VBoxContainer
+	_add_btn(tab_upg, "⬆️ Nâng cấp Bộ binh (Lên C2: 200 Vàng | C3: 500 Vàng)", "soldier_infantry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_unit"])
+	_add_btn(tab_upg, "⬆️ Nâng cấp Cung thủ (Lên C2: 200 Vàng | C3: 500 Vàng)", "soldier_archer", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["upgrade_unit"])
+	_add_btn(tab_upg, "⬆️ Nâng cấp Kỵ binh (Lên C2: 200 Vàng | C3: 500 Vàng)", "soldier_cavalry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_unit"])
+	_add_btn(tab_upg, "⚔️ Rèn Vũ khí Bộ binh (+10% Sát thương / cấp)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_weapon"])
+	_add_btn(tab_upg, "⚔️ Rèn Vũ khí Cung thủ (+10% Sát thương / cấp)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["upgrade_weapon"])
+	_add_btn(tab_upg, "⚔️ Rèn Vũ khí Kỵ binh (+10% Sát thương / cấp)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_weapon"])
+	_add_btn(tab_upg, "🛡️ Rèn Giáp Bộ binh (+10% Máu tối đa / cấp)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_armor"])
+	_add_btn(tab_upg, "🛡️ Rèn Giáp Cung thủ (+10% Máu tối đa / cấp)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["upgrade_armor"])
+	_add_btn(tab_upg, "🛡️ Rèn Giáp Kỵ binh (+10% Máu tối đa / cấp)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_armor"])
+	tabs.add_child(tab_upg_sc)
+
+	shop_vb.add_child(tabs)
+	_shop_panel.add_child(shop_vb)
+	add_child(_shop_panel)
+
 	_refresh()
 
 
-func _add_btn(parent: Control, label_text: String, model_name: String, cb: Callable) -> void:
+func _make_tab_scroll(tab_title: String) -> ScrollContainer:
+	var sc := ScrollContainer.new()
+	sc.name = tab_title
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 10)
+	sc.add_child(vb)
+	return sc
+
+
+func _add_btn(parent: Control, label_text: String, model_name: String, cb: Callable, desc_text: String = "") -> void:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.14, 0.19, 0.27, 0.99), Color(0.32, 0.44, 0.60, 0.9), 12, 10))
+
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+
+	var thumb_frame := PanelContainer.new()
+	thumb_frame.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.08, 0.11, 0.16, 1.0), Color(0.45, 0.56, 0.72, 0.8), 4, 4))
 	var svc := SubViewportContainer.new()
-	svc.custom_minimum_size = Vector2(64, 64)
+	svc.custom_minimum_size = Vector2(76, 76)
 	svc.stretch = true
 	var sv := SubViewport.new()
 	sv.own_world_3d = true
 	sv.transparent_bg = true
-	sv.size = Vector2i(64, 64)
+	sv.size = Vector2i(76, 76)
 	var cam := Camera3D.new()
-	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory"]
+	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory", "town_hall_lv2"]
 	var cam_pos := Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6)
 	var cam_target := Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0)
 	cam.look_at_from_position(cam_pos, cam_target, Vector3.UP)
@@ -223,14 +347,35 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 			inst.rotation_degrees.y = 180.0
 			sv.add_child(inst)
 	svc.add_child(sv)
-	row.add_child(svc)
+	thumb_frame.add_child(svc)
+	row.add_child(thumb_frame)
+
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 6)
 
 	var b := Button.new()
 	b.text = label_text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(b, Color(0.20, 0.32, 0.48, 1.0), Color(0.50, 0.68, 0.90, 0.95), 16, 40.0)
+	if desc_text != "":
+		b.tooltip_text = desc_text
 	b.pressed.connect(cb)
-	row.add_child(b)
-	parent.add_child(row)
+	col.add_child(b)
+
+	if desc_text != "":
+		var dl := Label.new()
+		dl.text = desc_text
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 14)
+		dl.add_theme_color_override("font_color", Color(0.88, 0.93, 0.98))
+		col.add_child(dl)
+
+	row.add_child(col)
+	card.add_child(row)
+	parent.add_child(card)
 
 
 func on_gold_changed(banked: int, pending: int) -> void:
@@ -265,18 +410,42 @@ func on_army_changed(army: Army) -> void:
 	_refresh()
 
 
+func is_shop_open() -> bool:
+	return _shop_panel != null and _shop_panel.visible
+
+
+func close_shop() -> void:
+	if _shop_panel != null:
+		_shop_panel.visible = false
+	if _shop_backdrop != null:
+		_shop_backdrop.visible = false
+
+
 func toggle_shop() -> void:
 	if _shop_panel != null:
-		_shop_panel.visible = not _shop_panel.visible
+		var next_vis := not _shop_panel.visible
+		_shop_panel.visible = next_vis
+		if _shop_backdrop != null:
+			_shop_backdrop.visible = next_vis
+		if next_vis:
+			shop_opened.emit()
 
 
-func set_edit_mode_ui(active: bool, selected_title: String = "") -> void:
+func set_auto_repair_ui(enabled: bool) -> void:
+	if _auto_repair_btn != null:
+		_auto_repair_btn.text = "🔧 Tự sửa: %s [G]" % ("BẬT" if enabled else "TẮT")
+
+
+func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "") -> void:
 	if _edit_btn != null:
 		_edit_btn.text = "🛠️ Đang sửa [Esc]" if active else "🛠️ Chỉnh sửa"
 	if _edit_bar != null:
 		_edit_bar.visible = active and selected_title != ""
-		if _edit_bar.visible and _edit_title != null:
-			_edit_title.text = selected_title
+		if _edit_bar.visible:
+			if _edit_title != null:
+				_edit_title.text = selected_title
+			if _edit_desc != null:
+				_edit_desc.text = selected_desc
 
 
 func set_boss_hp(hp: int, max_hp: int, show_bar: bool) -> void:
@@ -292,6 +461,8 @@ func set_boss_hp(hp: int, max_hp: int, show_bar: bool) -> void:
 func set_hint(text: String) -> void:
 	if _hint_label != null:
 		_hint_label.text = text
+	if _hint_panel != null:
+		_hint_panel.visible = text.strip_edges() != ""
 
 
 func _refresh() -> void:

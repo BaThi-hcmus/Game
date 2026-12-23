@@ -1,0 +1,470 @@
+class_name CommandCenter
+extends RefCounted
+
+signal changed
+
+enum AssignState { FOLLOW, MOVING_TO_POST, GUARD, ENGAGE, RESPOND }
+
+var squads: Dictionary = {}            # squad_id -> Squad
+var posts: Dictionary = {}             # post_id -> {"id": int, "pos": Vector3, "rot": int, "building_id": int}
+var lieutenants: Array[int] = []       # unit_ids
+var unit_tasks: Dictionary = {}        # unit_id -> {"squad_id": int, "state": int, "home_state": int, "post_id": int, "alert_id": int, "alert_pos": Vector3, "slot_idx": int}
+
+var _next_squad_id: int = 1
+var _next_post_id: int = 1
+var cfg: Dictionary = {}
+
+
+func _init(custom_cfg: Dictionary = {}) -> void:
+	if not custom_cfg.is_empty():
+		cfg = custom_cfg.duplicate(true)
+	elif FileAccess.file_exists("res://config/command.json"):
+		var parsed: Variant = JSON.parse_string(FileAccess.open("res://config/command.json", FileAccess.READ).get_as_text())
+		if parsed is Dictionary:
+			cfg = parsed
+
+
+func detect_radius() -> float:
+	return float(cfg.get("detect_radius", 22.0))
+
+
+func leash_radius() -> float:
+	return float(cfg.get("leash_radius", 30.0))
+
+
+func regen_per_sec() -> float:
+	return float(cfg.get("regen_per_sec", 0.01))
+
+
+func max_lieutenants(hall_level: int) -> int:
+	var lt_cfg: Dictionary = cfg.get("lieutenant", {})
+	var by_h: Dictionary = lt_cfg.get("max_by_hall", {"1": 1, "2": 2, "3": 3})
+	return int(by_h.get(str(clampi(hall_level, 1, 3)), 1))
+
+
+func ensure_unit_task(uid: int) -> Dictionary:
+	if not unit_tasks.has(uid):
+		unit_tasks[uid] = {
+			"squad_id": -1,
+			"state": AssignState.FOLLOW,
+			"home_state": AssignState.FOLLOW,
+			"post_id": -1,
+			"alert_id": -1,
+			"alert_pos": Vector3.ZERO,
+			"slot_idx": 0,
+		}
+	return unit_tasks[uid]
+
+
+func is_free_follower(uid: int) -> bool:
+	var t := ensure_unit_task(uid)
+	return int(t["squad_id"]) < 0 and int(t["state"]) == AssignState.FOLLOW
+
+
+func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: int = -1) -> int:
+	var max_p := int(cfg.get("max_posts", 6))
+	if fixed_id < 0 and posts.size() >= max_p:
+		return -1
+	var max_r := float(cfg.get("post_range_from_hall", 90.0))
+	if Vector2(pos.x, pos.z).length() > max_r + 0.5:
+		return -1
+	var pid := fixed_id if fixed_id > 0 else _next_post_id
+	_next_post_id = maxi(_next_post_id, pid + 1)
+	posts[pid] = {
+		"id": pid,
+		"pos": pos,
+		"rot": rot,
+		"building_id": building_id,
+	}
+	changed.emit()
+	return pid
+
+
+func remove_post(post_id: int) -> void:
+	if not posts.has(post_id):
+		return
+	posts.erase(post_id)
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq.post_id == post_id:
+			sq.post_id = -1
+			for uid in sq.member_ids:
+				var ut := ensure_unit_task(uid)
+				ut["post_id"] = -1
+				ut["home_state"] = AssignState.FOLLOW
+				if int(ut["state"]) != AssignState.ENGAGE and int(ut["state"]) != AssignState.RESPOND:
+					ut["state"] = AssignState.FOLLOW
+	changed.emit()
+
+
+func remove_post_by_building(building_id: int) -> void:
+	var target_pid := -1
+	for pid in posts.keys():
+		if int(posts[pid].get("building_id", -1)) == building_id:
+			target_pid = int(pid)
+			break
+	if target_pid > 0:
+		remove_post(target_pid)
+
+
+func post_slot_pos(post_id: int, slot_idx: int, unit_type: int = CombatRules.UnitType.INFANTRY) -> Vector3:
+	if not posts.has(post_id):
+		return Vector3.ZERO
+	var p: Dictionary = posts[post_id]
+	var center: Vector3 = p["pos"]
+	var outward := Vector3(center.x, 0.0, center.z)
+	if outward.length_squared() < 0.01:
+		outward = Vector3(0, 0, -1)
+	else:
+		outward = outward.normalized()
+	var right := outward.cross(Vector3.UP).normalized()
+	var lateral := float((slot_idx % 4) - 1.5) * 1.6
+	if unit_type == CombatRules.UnitType.ARCHER:
+		# Archers stand behind the post (>= 3m behind front line)
+		return center - outward * 2.2 + right * lateral
+	var row_offset := 2.2 if slot_idx < 4 else 0.8
+	return center + outward * row_offset + right * lateral
+
+
+func create_squad(unit_ids: Array, p_name: String = "", p_post_id: int = -1) -> Squad:
+	var max_sq := int(cfg.get("max_squads", 6))
+	var max_sz := int(cfg.get("max_squad_size", 10))
+	if squads.size() >= max_sq or unit_ids.is_empty():
+		return null
+	var sid := _next_squad_id
+	_next_squad_id += 1
+	var sq_name := p_name if p_name != "" else ("Đội %d" % sid)
+	var sq := Squad.new(sid, sq_name)
+	for raw_id in unit_ids:
+		if sq.size() >= max_sz:
+			break
+		var uid := int(raw_id)
+		# Remove from previous squad if reassigned (Edge case #2)
+		var prev_t := ensure_unit_task(uid)
+		var prev_sid := int(prev_t["squad_id"])
+		if prev_sid > 0 and squads.has(prev_sid):
+			var old_sq: Squad = squads[prev_sid]
+			old_sq.remove_member(uid)
+		sq.add_member(uid)
+		if uid in lieutenants and sq.leader_id < 0:
+			sq.leader_id = uid
+	squads[sid] = sq
+	if p_post_id > 0 and posts.has(p_post_id):
+		assign_squad_to_post(sid, p_post_id)
+	else:
+		_refresh_squad_slots(sq)
+		changed.emit()
+	return sq
+
+
+func assign_squad_to_post(squad_id: int, post_id: int) -> bool:
+	if not squads.has(squad_id) or not posts.has(post_id):
+		return false
+	var sq: Squad = squads[squad_id]
+	sq.post_id = post_id
+	var idx := 0
+	for uid in sq.member_ids:
+		var t := ensure_unit_task(uid)
+		t["squad_id"] = squad_id
+		t["post_id"] = post_id
+		t["slot_idx"] = idx
+		t["home_state"] = AssignState.GUARD
+		if int(t["state"]) != AssignState.RESPOND:
+			t["state"] = AssignState.MOVING_TO_POST
+		idx += 1
+	changed.emit()
+	return true
+
+
+func _refresh_squad_slots(sq: Squad) -> void:
+	var idx := 0
+	for uid in sq.member_ids:
+		var t := ensure_unit_task(uid)
+		t["squad_id"] = sq.id
+		t["post_id"] = sq.post_id
+		t["slot_idx"] = idx
+		idx += 1
+
+
+func disband_squad(squad_id: int) -> void:
+	if not squads.has(squad_id):
+		return
+	var sq: Squad = squads[squad_id]
+	for uid in sq.member_ids:
+		var t := ensure_unit_task(uid)
+		t["squad_id"] = -1
+		t["post_id"] = -1
+		t["alert_id"] = -1
+		t["home_state"] = AssignState.FOLLOW
+		t["state"] = AssignState.FOLLOW
+	squads.erase(squad_id)
+	changed.emit()
+
+
+func appoint_lieutenant(unit: UnitState, hall_level: int, economy: Economy, squad_id: int = -1) -> Dictionary:
+	if unit == null or unit.is_down():
+		return {"ok": false, "reason": "Không thể bổ nhiệm lính đang gục!"}
+	if unit.id in lieutenants:
+		return {"ok": false, "reason": "Binh sĩ này đã là Phó chỉ huy!"}
+	var lt_cfg: Dictionary = cfg.get("lieutenant", {})
+	var min_lvl := int(lt_cfg.get("min_level", 2))
+	if unit.level < min_lvl:
+		return {"ok": false, "reason": "Cần nâng cấp lính lên Cấp ≥ %d trước khi bầu Phó chỉ huy!" % min_lvl}
+	var max_lt := max_lieutenants(hall_level)
+	if lieutenants.size() >= max_lt:
+		return {"ok": false, "reason": "Nhà chính Cấp %d chỉ tối đa %d Phó chỉ huy!" % [hall_level, max_lt]}
+	var cost := int(lt_cfg.get("cost", 150))
+	if economy == null or not economy.spend(cost):
+		return {"ok": false, "reason": "Cần %d Vàng để bổ nhiệm Phó chỉ huy!" % cost}
+
+	lieutenants.append(unit.id)
+	unit.set_lieutenant(true)
+	var target_sid := squad_id if squad_id > 0 else int(ensure_unit_task(unit.id)["squad_id"])
+	if target_sid > 0 and squads.has(target_sid):
+		var sq: Squad = squads[target_sid]
+		sq.leader_id = unit.id
+	changed.emit()
+	return {"ok": true, "reason": "Đã bổ nhiệm Phó chỉ huy (+50% Máu, Hào quang +10% Công & Tốc đánh)!"}
+
+
+func dismiss_lieutenant(unit: UnitState) -> void:
+	if unit == null:
+		return
+	lieutenants.erase(unit.id)
+	unit.set_lieutenant(false)
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq.leader_id == unit.id:
+			sq.leader_id = -1
+	changed.emit()
+
+
+func aura_multipliers_for(
+	unit_id: int,
+	unit_pos: Vector3,
+	unit_positions: Dictionary,
+	unit_states: Dictionary
+) -> Dictionary:
+	var t: Dictionary = unit_tasks.get(unit_id, {})
+	var sid := int(t.get("squad_id", -1))
+	if sid <= 0 or not squads.has(sid):
+		return {"dmg_mul": 1.0, "speed_mul": 1.0}
+	var sq: Squad = squads[sid]
+	if sq.leader_id <= 0 or not (sq.leader_id in lieutenants):
+		return {"dmg_mul": 1.0, "speed_mul": 1.0}
+	var leader_st: UnitState = unit_states.get(sq.leader_id)
+	if leader_st == null or leader_st.is_down():
+		return {"dmg_mul": 1.0, "speed_mul": 1.0}
+	var leader_pos: Vector3 = unit_positions.get(sq.leader_id, Vector3(9999, 0, 9999))
+	var lt_cfg: Dictionary = cfg.get("lieutenant", {})
+	var aura_r := float(lt_cfg.get("aura_radius", 12.0))
+	if unit_pos.distance_to(leader_pos) <= aura_r + 0.001:
+		return {
+			"dmg_mul": float(lt_cfg.get("dmg_mul", 1.1)),
+			"speed_mul": float(lt_cfg.get("speed_mul", 1.1)),
+		}
+	return {"dmg_mul": 1.0, "speed_mul": 1.0}
+
+
+func pick_responders(
+	want_count: int,
+	min_reserve: int,
+	alert_pos: Vector3,
+	units: Array,
+	unit_positions: Dictionary,
+	critical_squad_ids: Array = [],
+	include_lieutenants: bool = false
+) -> Array[int]:
+	var out: Array[int] = []
+	if want_count <= 0:
+		return out
+
+	var eligible: Array[Dictionary] = []
+	var total_alive := 0
+	for u_var in units:
+		var u: UnitState = u_var
+		if u == null or u.is_down():
+			continue
+		total_alive += 1
+		var t := ensure_unit_task(u.id)
+		var sid := int(t["squad_id"])
+		if sid in critical_squad_ids:
+			continue
+		if (u.id in lieutenants) and not include_lieutenants:
+			continue
+		var upos: Vector3 = unit_positions.get(u.id, Vector3.ZERO)
+		eligible.append({
+			"id": u.id,
+			"type": u.type,
+			"dist": upos.distance_to(alert_pos),
+		})
+
+	var max_can_send := maxi(0, total_alive - maxi(0, min_reserve))
+	var target_n := mini(want_count, mini(max_can_send, eligible.size()))
+	if target_n <= 0:
+		return out
+
+	eligible.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist"]) < float(b["dist"])
+	)
+
+	var melee_pool: Array[int] = []
+	var ranged_pool: Array[int] = []
+	for item in eligible:
+		if int(item["type"]) == CombatRules.UnitType.ARCHER:
+			ranged_pool.append(int(item["id"]))
+		else:
+			melee_pool.append(int(item["id"]))
+
+	# Balance ~1:1 melee and ranged among nearest units
+	var mi := 0
+	var ri := 0
+	while out.size() < target_n and (mi < melee_pool.size() or ri < ranged_pool.size()):
+		if mi < melee_pool.size() and out.size() < target_n:
+			out.append(melee_pool[mi])
+			mi += 1
+		if ri < ranged_pool.size() and out.size() < target_n:
+			out.append(ranged_pool[ri])
+			ri += 1
+
+	return out
+
+
+func dispatch_to_alert(alert_id: int, alert_pos: Vector3, unit_ids: Array) -> int:
+	var sent := 0
+	for raw_id in unit_ids:
+		var uid := int(raw_id)
+		var t := ensure_unit_task(uid)
+		if int(t["state"]) != AssignState.RESPOND:
+			var cur_st := int(t["state"])
+			if cur_st == AssignState.MOVING_TO_POST or cur_st == AssignState.GUARD or cur_st == AssignState.ENGAGE:
+				t["home_state"] = AssignState.GUARD if int(t["post_id"]) > 0 else AssignState.FOLLOW
+			else:
+				t["home_state"] = AssignState.FOLLOW
+		t["state"] = AssignState.RESPOND
+		t["alert_id"] = alert_id
+		t["alert_pos"] = alert_pos
+		sent += 1
+	if sent > 0:
+		changed.emit()
+	return sent
+
+
+func on_alert_resolved(alert_id: int) -> void:
+	var any_changed := false
+	for uid in unit_tasks.keys():
+		var t: Dictionary = unit_tasks[uid]
+		if int(t["state"]) == AssignState.RESPOND and int(t["alert_id"]) == alert_id:
+			t["alert_id"] = -1
+			if int(t["home_state"]) == AssignState.GUARD and int(t["post_id"]) > 0 and posts.has(int(t["post_id"])):
+				t["state"] = AssignState.MOVING_TO_POST
+			else:
+				t["state"] = AssignState.FOLLOW
+			any_changed = true
+	if any_changed:
+		changed.emit()
+
+
+func check_lieutenant_auto_intercept(
+	alert: Dictionary,
+	unit_positions: Dictionary,
+	unit_states: Dictionary
+) -> int:
+	var apos: Vector3 = alert.get("pos", Vector3.ZERO)
+	var epow := float(alert.get("enemy_power", 0.0))
+	var aid := int(alert.get("id", -1))
+	if aid < 0:
+		return 0
+	var total_sent := 0
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq.leader_id <= 0 or sq.post_id <= 0 or not posts.has(sq.post_id):
+			continue
+		var leader_st: UnitState = unit_states.get(sq.leader_id)
+		if leader_st == null or leader_st.is_down():
+			continue
+		var ppos: Vector3 = posts[sq.post_id]["pos"]
+		if ppos.distance_to(apos) > 40.0:
+			continue
+		var sq_pow := 0.0
+		var active_members: Array[int] = []
+		for uid in sq.member_ids:
+			var ust: UnitState = unit_states.get(uid)
+			var ut := ensure_unit_task(uid)
+			if ust != null and not ust.is_down() and int(ut["state"]) != AssignState.RESPOND:
+				sq_pow += Power.unit_power(ust.type, ust.level, ust.weapon_level, ust.armor_level, uid == sq.leader_id)
+				active_members.append(uid)
+		if not active_members.is_empty() and epow <= sq_pow * 1.20:
+			total_sent += dispatch_to_alert(aid, apos, active_members)
+	return total_sent
+
+
+func to_save_dict() -> Dictionary:
+	var sq_list: Array = []
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		sq_list.append(sq.to_dict())
+	var post_list: Array = []
+	for pid in posts.keys():
+		var p: Dictionary = posts[pid]
+		var pos: Vector3 = p["pos"]
+		post_list.append({
+			"id": int(p["id"]),
+			"pos": [pos.x, pos.y, pos.z],
+			"rot": int(p["rot"]),
+			"building_id": int(p.get("building_id", -1)),
+		})
+	return {
+		"lieutenants": lieutenants.duplicate(),
+		"squads": sq_list,
+		"posts": post_list,
+	}
+
+
+func load_save_dict(d: Dictionary, army: Army) -> void:
+	squads.clear()
+	posts.clear()
+	lieutenants.clear()
+	unit_tasks.clear()
+	_next_squad_id = 1
+	_next_post_id = 1
+
+	for pv in d.get("posts", []):
+		var pd: Dictionary = pv
+		var parr: Array = pd.get("pos", [0, 0, 0])
+		var ppos := Vector3(float(parr[0]), float(parr[1]), float(parr[2]))
+		var pid := int(pd.get("id", 1))
+		register_post(ppos, int(pd.get("rot", 0)), int(pd.get("building_id", -1)), pid)
+
+	var u_by_id: Dictionary = {}
+	if army != null:
+		for u in army.get_units():
+			u_by_id[u.id] = u
+			u.set_lieutenant(false)
+
+	for ltv in d.get("lieutenants", []):
+		var lid := int(ltv)
+		if u_by_id.has(lid):
+			lieutenants.append(lid)
+			var lu: UnitState = u_by_id[lid]
+			lu.set_lieutenant(true)
+
+	for sqv in d.get("squads", []):
+		var sq := Squad.from_dict(sqv)
+		# Keep only existing unit IDs
+		var valid_members: Array[int] = []
+		for uid in sq.member_ids:
+			if u_by_id.has(uid):
+				valid_members.append(uid)
+		sq.member_ids = valid_members
+		if not (sq.leader_id in valid_members):
+			sq.leader_id = -1
+		if not sq.member_ids.is_empty():
+			squads[sq.id] = sq
+			_next_squad_id = maxi(_next_squad_id, sq.id + 1)
+			if sq.post_id > 0 and posts.has(sq.post_id):
+				assign_squad_to_post(sq.id, sq.post_id)
+			else:
+				sq.post_id = -1
+				_refresh_squad_slots(sq)
+	changed.emit()

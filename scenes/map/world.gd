@@ -11,9 +11,14 @@ var stockpile: Stockpile = Stockpile.new()
 var construction: Construction = Construction.new()
 var equipment: Equipment = Equipment.new()
 var harvest: Harvest = Harvest.new()
+var raid_director: RaidDirector = RaidDirector.new(20261223)
+var repair_system: RepairSystem = RepairSystem.new()
+var alert_system: AlertSystem = AlertSystem.new()
+var command_center: CommandCenter = CommandCenter.new()
 var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
+var tactical_hud: TacticalHUD = null
 var was_in_camp: bool = true
 
 @onready var general: General = get_node_or_null("General")
@@ -25,8 +30,18 @@ var _chests: Dictionary = {}
 var _resource_nodes: Array[Dictionary] = []
 var _woodcutters: Array[Dictionary] = []
 var _miners: Array[Dictionary] = []
+var _builders: Array[Dictionary] = []
+var _raiders: Array[Enemy] = []
 var _watchtowers: Array[Dictionary] = []
 var _gates: Array[Dictionary] = []
+var _outpost_post_nodes: Dictionary = {}
+var _rubble_nodes: Dictionary = {}
+var _wall_colliders: Dictionary = {}
+var _raid_killed_count: int = 0
+var _raid_start_alive: int = 8
+var _raid_start_bldg_hp: int = 1500
+var _raid_bldg_damage_taken: int = 0
+var _tactical_tick_timer: float = 0.0
 var _has_sawmill: bool = false
 var _has_ore_storage: bool = false
 var _sawmill_pos: Vector3 = Vector3.ZERO
@@ -44,6 +59,8 @@ var _workshop_workers: Dictionary = {}
 var _edit_mode: bool = false
 var _selected_bid: int = -1
 var _moving_bid: int = -1
+var _selected_outpost_pid: int = -1
+var _moving_outpost_pid: int = -1
 var _drag_wall_start: Vector2i = Vector2i(-1, -1)
 var _prev_edit_keys: Dictionary = {}
 var _tgen: TerrainGen = null
@@ -67,6 +84,13 @@ func _ready() -> void:
 	expedition.returned.connect(_on_returned_to_camp)
 	expedition.defeated.connect(_on_defeated)
 	expedition.victory.connect(_on_victory)
+	raid_director.raid_warning.connect(_on_raid_warning)
+	raid_director.raid_started.connect(_on_raid_started)
+	raid_director.raid_group_due.connect(_on_raid_group_due)
+	raid_director.raid_ended.connect(_on_raid_ended)
+	repair_system.building_repaired.connect(_on_building_repaired)
+	alert_system.alert_created.connect(_on_alert_created)
+	alert_system.alert_resolved.connect(_on_alert_resolved)
 
 	if hud != null:
 		economy.gold_changed.connect(hud.on_gold_changed)
@@ -76,17 +100,39 @@ func _ready() -> void:
 		hud.buy_woodcutter_pressed.connect(_on_buy_woodcutter)
 		hud.buy_ore_storage_pressed.connect(_on_buy_ore_storage)
 		hud.buy_miner_pressed.connect(_on_buy_miner)
+		hud.buy_builder_pressed.connect(_on_buy_builder)
 		hud.recruit_pressed.connect(_on_recruit_pressed)
 		hud.select_building_pressed.connect(_on_select_building)
+		hud.upgrade_town_hall_pressed.connect(_on_upgrade_town_hall)
 		hud.toggle_edit_mode_pressed.connect(_on_toggle_edit_mode)
 		hud.edit_rotate_pressed.connect(_on_edit_rotate)
 		hud.edit_move_pressed.connect(_on_edit_move)
 		hud.edit_upgrade_pressed.connect(_on_edit_upgrade)
+		hud.edit_repair_pressed.connect(_on_edit_repair_priority)
+		hud.edit_quick_repair_pressed.connect(_on_edit_quick_repair)
 		hud.edit_delete_pressed.connect(_on_edit_delete)
 		hud.craft_pressed.connect(_on_craft_pressed)
 		hud.upgrade_unit_pressed.connect(_on_upgrade_unit_pressed)
 		hud.upgrade_weapon_pressed.connect(_on_upgrade_weapon_pressed)
 		hud.upgrade_armor_pressed.connect(_on_upgrade_armor_pressed)
+		tactical_hud = TacticalHUD.new()
+		hud.add_child(tactical_hud)
+		hud.shop_opened.connect(func(): tactical_hud.close_all_modals())
+		tactical_hud.modal_opened.connect(func(): hud.close_shop())
+		hud.toggle_command_pressed.connect(func(): tactical_hud.toggle_command_panel())
+		hud.toggle_auto_repair_pressed.connect(_on_toggle_auto_repair)
+		hud.toggle_rules_pressed.connect(func(): tactical_hud.toggle_rules_panel())
+		tactical_hud.create_squad_requested.connect(_on_create_squad_requested)
+		tactical_hud.place_guard_post_requested.connect(func(): _on_select_building("guard_post"))
+		tactical_hud.delete_guard_post_requested.connect(_on_delete_guard_post_by_pid)
+		tactical_hud.appoint_lieutenant_requested.connect(_on_appoint_lieutenant_requested)
+		tactical_hud.assign_squad_post_requested.connect(_on_assign_squad_post_requested)
+		tactical_hud.disband_squad_requested.connect(_on_disband_squad_requested)
+		tactical_hud.dispatch_support_requested.connect(_on_dispatch_support_requested)
+		tactical_hud.lead_general_to_alert_requested.connect(_on_lead_general_to_alert)
+		tactical_hud.trigger_test_raid_requested.connect(_on_trigger_test_raid)
+		tactical_hud.skip_raid_warning_requested.connect(_on_skip_raid_warning)
+		tactical_hud.repair_all_requested.connect(_on_repair_all_requested)
 
 	_init_terrain()
 	if general != null:
@@ -296,7 +342,7 @@ func _physics_process(delta: float) -> void:
 			else:
 				_confirm_place_building()
 		elif _edit_mode:
-			if _moving_bid > 0:
+			if _moving_bid > 0 or _moving_outpost_pid > 0:
 				_confirm_move_building()
 			else:
 				_select_building_at_cursor()
@@ -305,24 +351,26 @@ func _physics_process(delta: float) -> void:
 			CombatFX.play_anim(general, "attack", true)
 			var hit_id := general.try_attack(general.facing, _gather_enemy_dicts())
 			if hit_id >= 0:
-				for camp in _camps:
-					for e in camp.enemies:
-						if e.unit_state.id == hit_id:
-							e.take_damage(General.BASE_DAMAGE)
-							_play_hit_fx(e, general.global_position)
-							CombatFX.spawn_damage_number(self, e.global_position, General.BASE_DAMAGE, Color(1.0, 0.85, 0.2))
-							CombatFX.spawn_hit_sparks(self, e.global_position, Color(1.0, 0.85, 0.3))
-							CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
-							if e.unit_state.is_down():
-								e.visible = false
-							break
+				var hit_e := _find_enemy_by_id(hit_id)
+				if hit_e != null:
+					hit_e.take_damage(General.BASE_DAMAGE)
+					_play_hit_fx(hit_e, general.global_position)
+					CombatFX.spawn_damage_number(self, hit_e.global_position, General.BASE_DAMAGE, Color(1.0, 0.85, 0.2))
+					CombatFX.spawn_hit_sparks(self, hit_e.global_position, Color(1.0, 0.85, 0.3))
+					CombatFX.update_overhead_hp(hit_e, hit_e.unit_state.hp, hit_e.unit_state.max_hp)
+					if hit_e.unit_state.is_down():
+						hit_e.visible = false
 	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _drag_wall_start.x >= 0 and _placing_type.begins_with("wall_"):
 		_confirm_drag_walls(_drag_wall_start, _hovered_grid_cell())
 		_drag_wall_start = Vector2i(-1, -1)
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _just_pressed_key(KEY_ESCAPE):
-		if _placing_type != "":
+		if hud != null and hud.is_shop_open():
+			hud.close_shop()
+		elif tactical_hud != null and tactical_hud.is_any_modal_open():
+			tactical_hud.close_all_modals()
+		elif _placing_type != "":
 			_cancel_place_building()
-		elif _moving_bid > 0:
+		elif _moving_bid > 0 or _moving_outpost_pid > 0:
 			_cancel_move_building()
 		elif _edit_mode:
 			_on_toggle_edit_mode()
@@ -330,12 +378,32 @@ func _physics_process(delta: float) -> void:
 		if _placing_type != "":
 			_placing_rot = 90 if _placing_rot == 0 else 0
 			if _ghost_node != null: _ghost_node.rotation_degrees.y = float(_placing_rot)
-		elif _edit_mode and _selected_bid > 0:
+		elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
 			_on_edit_rotate()
-	elif _edit_mode and _selected_bid > 0:
+	elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
 		if _just_pressed_key(KEY_M): _on_edit_move()
 		elif _just_pressed_key(KEY_U): _on_edit_upgrade()
 		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
+
+	# Tactical & Defense hotkeys
+	if _just_pressed_key(KEY_T) and tactical_hud != null:
+		tactical_hud.toggle_command_panel()
+	elif _just_pressed_key(KEY_G):
+		_on_toggle_auto_repair()
+	elif _just_pressed_key(KEY_H) and tactical_hud != null:
+		tactical_hud.toggle_rules_panel()
+	elif _just_pressed_key(KEY_TAB) and tactical_hud != null:
+		tactical_hud.toggle_dispatch_dialog()
+	elif (_just_pressed_key(KEY_ENTER) or _just_pressed_key(KEY_KP_ENTER)) and tactical_hud != null:
+		tactical_hud.confirm_if_dispatch_open()
+	elif _just_pressed_key(KEY_F1):
+		_quick_hotkey_dispatch(0.25)
+	elif _just_pressed_key(KEY_F2):
+		_quick_hotkey_dispatch(0.50)
+	elif _just_pressed_key(KEY_F3):
+		_quick_hotkey_dispatch(0.75)
+	elif _just_pressed_key(KEY_F4):
+		_quick_hotkey_dispatch(1.00)
 
 	_update_building_ghost()
 
@@ -362,17 +430,47 @@ func _physics_process(delta: float) -> void:
 		hud.set_boss_hp(boss_hp, boss_max, show_boss)
 
 	var idx_by_type := {0: 0, 1: 0, 2: 0, 3: 0}
+	var unit_pos_map: Dictionary = {}
+	var unit_state_map: Dictionary = {}
 	for s in _soldier_nodes:
-		var t := s.unit_state.type
-		var idx: int = idx_by_type.get(t, 0)
-		idx_by_type[t] = idx + 1
-		var slot := ArmyController.formation_slot(t, idx, general.global_position, general.move_heading)
-		s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
+		unit_pos_map[s.unit_state.id] = s.global_position
+		unit_state_map[s.unit_state.id] = s.unit_state
+
+	var det_r := command_center.detect_radius()
+	var lsh_r := command_center.leash_radius()
+	var reg_r := command_center.regen_per_sec()
+
+	for s in _soldier_nodes:
+		var uid := s.unit_state.id
+		var aura := command_center.aura_multipliers_for(uid, s.global_position, unit_pos_map, unit_state_map)
+		s.aura_dmg_mul = float(aura["dmg_mul"])
+		s.aura_speed_mul = float(aura["speed_mul"])
+		var task := command_center.ensure_unit_task(uid)
+		var ast := int(task["state"])
+		var pid := int(task["post_id"])
+		if ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
+			var t := s.unit_state.type
+			var idx: int = idx_by_type.get(t, 0)
+			idx_by_type[t] = idx + 1
+			var slot := ArmyController.formation_slot(t, idx, general.global_position, general.move_heading)
+			s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
+		else:
+			var pcenter := CAMP_CENTER
+			var pslot := CAMP_CENTER
+			if pid > 0 and command_center.posts.has(pid):
+				pcenter = command_center.posts[pid]["pos"]
+				pslot = command_center.post_slot_pos(pid, int(task["slot_idx"]), s.unit_state.type)
+			else:
+				pslot = general.global_position
+			s.step_tactical(delta, task, pcenter, pslot, det_r, lsh_r, reg_r, enemy_dicts)
 
 	check_camp_entry(general.global_position)
 	construction.update(delta, stockpile)
 	_step_woodcutters(delta)
 	_step_miners(delta)
+	_step_builders(delta, enemy_dicts)
+	_step_raiders(delta, player_dicts)
+	_step_tactical_systems(delta, unit_pos_map, unit_state_map)
 	_step_watchtowers(delta)
 	_step_workshops(delta)
 	_step_gates()
@@ -390,7 +488,22 @@ func _physics_process(delta: float) -> void:
 			if e.visible:
 				var emov := Vector2(e.velocity.x, e.velocity.z).length_squared() > 0.1
 				CombatFX.play_anim(e, "walk-loop" if emov else "idle-loop")
+	for re in _raiders:
+		if is_instance_valid(re) and re.visible:
+			var rmov := Vector2(re.velocity.x, re.velocity.z).length_squared() > 0.1
+			CombatFX.play_anim(re, "walk-loop" if rmov else "idle-loop")
 	_step_resource_respawns(delta)
+
+
+func _find_enemy_by_id(eid: int) -> Enemy:
+	for re in _raiders:
+		if is_instance_valid(re) and re.unit_state.id == eid:
+			return re
+	for camp in _camps:
+		for e in camp.enemies:
+			if e.unit_state.id == eid:
+				return e
+	return null
 
 
 func _gather_enemy_dicts() -> Array:
@@ -404,6 +517,20 @@ func _gather_enemy_dicts() -> Array:
 				"hp": e.unit_state.hp,
 				"type": e.unit_state.type,
 				"returning": e.state == Enemy.State.RETURN,
+				"is_raider": false,
+				"power": Power.enemy_power(e.kind_name),
+			})
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down():
+			arr.append({
+				"id": re.unit_state.id,
+				"position": re.global_position,
+				"radius": re.body_radius,
+				"hp": re.unit_state.hp,
+				"type": re.unit_state.type,
+				"returning": false,
+				"is_raider": true,
+				"power": Power.enemy_power(re.kind_name),
 			})
 	return arr
 
@@ -430,29 +557,28 @@ func _gather_player_dicts() -> Array:
 
 
 func _on_soldier_attacked(target_id: int, amount: int) -> void:
-	for camp in _camps:
-		for e in camp.enemies:
-			if e.unit_state.id == target_id:
-				var attacker_pos := general.global_position if general != null else e.global_position
-				for s in _soldier_nodes:
-					if s.current_target_id == target_id:
-						attacker_pos = s.global_position
-						CombatFX.play_anim(s, "attack", true)
-						if s.unit_state.type == CombatRules.UnitType.ARCHER:
-							_spawn_arrow(s.global_position, e.global_position)
-							sfx.play("bow")
-						else:
-							_play_swing_fx(s)
-							sfx.play("sword")
-						break
-				e.take_damage(amount)
-				_play_hit_fx(e, attacker_pos)
-				CombatFX.spawn_damage_number(self, e.global_position, amount, Color(1.0, 0.85, 0.2))
-				CombatFX.spawn_hit_sparks(self, e.global_position, Color(1.0, 0.85, 0.3))
-				CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
-				if e.unit_state.is_down():
-					e.visible = false
-				return
+	var e := _find_enemy_by_id(target_id)
+	if e == null:
+		return
+	var attacker_pos := general.global_position if general != null else e.global_position
+	for s in _soldier_nodes:
+		if s.current_target_id == target_id:
+			attacker_pos = s.global_position
+			CombatFX.play_anim(s, "attack", true)
+			if s.unit_state.type == CombatRules.UnitType.ARCHER:
+				_spawn_arrow(s.global_position, e.global_position)
+				sfx.play("bow")
+			else:
+				_play_swing_fx(s)
+				sfx.play("sword")
+			break
+	e.take_damage(amount)
+	_play_hit_fx(e, attacker_pos)
+	CombatFX.spawn_damage_number(self, e.global_position, amount, Color(1.0, 0.85, 0.2))
+	CombatFX.spawn_hit_sparks(self, e.global_position, Color(1.0, 0.85, 0.3))
+	CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
+	if e.unit_state.is_down():
+		e.visible = false
 
 
 func _on_enemy_attacked(target_id: int, amount: int) -> void:
@@ -470,6 +596,13 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 					sfx.play("bow")
 					break
 
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down() and re.unit_state.type == CombatRules.UnitType.ARCHER and re.state == Enemy.State.ATTACK:
+			if re.global_position.distance_to(target_pos) <= re.attack_range + 2.0:
+				_spawn_arrow(re.global_position, target_pos)
+				sfx.play("bow")
+				break
+
 	if target_id == 0 and general != null:
 		general.unit_state.take_damage(amount)
 		_play_hit_fx(general, general.global_position - general.facing)
@@ -478,7 +611,14 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 		if hud != null:
 			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
 		if general.unit_state.is_down():
-			expedition.general_down()
+			if raid_director.state == RaidDirector.State.ACTIVE:
+				general.global_position = Vector3(0, _ground_y(0, 4.0) + 0.2, 4.0)
+				general.unit_state.hp = maxi(1, int(general.unit_state.max_hp * 0.5))
+				if hud != null:
+					hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+					hud.set_hint("Tướng trọng thương được đưa về Nhà chính – Đợt tập kích vẫn tiếp diễn!")
+			else:
+				expedition.general_down()
 		return
 	for s in _soldier_nodes:
 		if s.unit_state.id == target_id:
@@ -523,6 +663,18 @@ func _on_battle_ended() -> void:
 		general.unit_state.restore()
 		if hud != null:
 			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+	# Revive downed guard-post soldiers at their post!
+	army.restore_all()
+	for s in _soldier_nodes:
+		if not s.visible:
+			var t := command_center.ensure_unit_task(s.unit_state.id)
+			var pid := int(t["post_id"])
+			if pid > 0 and command_center.posts.has(pid):
+				s.global_position = command_center.posts[pid]["pos"] + Vector3(0, 0.2, 0)
+			else:
+				s.global_position = general.global_position + Vector3(randf_range(-2.0, 2.0), 0.2, randf_range(-2.0, 2.0))
+			s.visible = true
+		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 	for camp in _camps:
 		camp.on_battle_ended()
 
@@ -901,13 +1053,19 @@ func _on_select_building(b_type: String) -> void:
 	_cancel_place_building()
 	_placing_type = b_type
 	if hud != null:
-		hud.toggle_shop()
-		hud.set_hint("Di chuột chọn vị trí, Chuột trái đặt, Chuột phải hủy")
-	var model_name := b_type
+		hud.close_shop()
+		var hint_extra := " (Đặt được cả ngoài thành tới 90m!)" if b_type == "guard_post" else ""
+		hud.set_hint("Đang đặt %s%s: Chuột trái đặt, R xoay, Chuột phải hủy" % [GameCatalog.building_name(b_type), hint_extra])
 	if b_type == "wall_wood":
 		_ghost_node = _place_wall_wood_4(Vector3.ZERO)
 		return
-	elif b_type == "watchtower": model_name = "watchtower_lv1"
+	elif b_type == "wall_stone":
+		_ghost_node = _place_wall_stone_4(Vector3.ZERO)
+		return
+	elif b_type == "guard_post":
+		_ghost_node = _place_guard_post_visual(Vector3.ZERO)
+		return
+	var model_name := "watchtower_lv1" if b_type == "watchtower" else b_type
 	_ghost_node = _place_glb("res://assets/models/%s.glb" % model_name, Vector3.ZERO)
 
 
@@ -918,17 +1076,27 @@ func _cancel_place_building() -> void:
 		_ghost_node = null
 
 
-func _hovered_grid_cell() -> Vector2i:
+func _hovered_world_pos() -> Vector3:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
-		return Vector2i(0, 0)
+		return Vector3.ZERO
 	var mpos := get_viewport().get_mouse_position()
 	var from := cam.project_ray_origin(mpos)
 	var dir := cam.project_ray_normal(mpos)
 	if absf(dir.y) < 0.001:
-		return Vector2i(0, 0)
-	var t := -from.y / dir.y
-	var hit := from + dir * t
+		return Vector3.ZERO
+	var plane_y := 0.0
+	var hit := Vector3.ZERO
+	for _i in range(3):
+		var t := (plane_y - from.y) / dir.y
+		hit = from + dir * t
+		plane_y = _ground_y(hit.x, hit.z)
+	hit.y = plane_y
+	return hit
+
+
+func _hovered_grid_cell() -> Vector2i:
+	var hit := _hovered_world_pos()
 	return Vector2i(clampi(int(round((hit.x + 19.0) / 2.0)), 0, 19), clampi(int(round((hit.z + 19.0) / 2.0)), 0, 19))
 
 
@@ -936,27 +1104,84 @@ func _placement_world_pos(b_type: String, cell: Vector2i, rot: int) -> Vector3:
 	var p := BaseGrid.cell_to_world(cell)
 	if b_type.begins_with("gate_"):
 		p += Vector3(1.0, 0.0, 0.0) if rot == 0 else Vector3(0.0, 0.0, 1.0)
+	p.y = _ground_y(p.x, p.z)
 	return p
 
 
 func _update_building_ghost() -> void:
 	if _ghost_node == null:
 		return
+	if _moving_outpost_pid > 0:
+		var hw_out := _hovered_world_pos()
+		_ghost_node.global_position = Vector3(roundf(hw_out.x), _ground_y(hw_out.x, hw_out.z), roundf(hw_out.z))
+		return
 	var btype := _placing_type
 	if btype == "" and _moving_bid > 0 and construction.buildings.has(_moving_bid):
 		btype = construction.buildings[_moving_bid]["type"]
 	if btype == "":
 		return
+	if btype == "guard_post" and _placing_type == "guard_post":
+		var hw := _hovered_world_pos()
+		if not CityZone.contains(hw):
+			_ghost_node.global_position = Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
+			return
 	var cell := _hovered_grid_cell()
 	_ghost_node.global_position = _placement_world_pos(btype, cell, _placing_rot)
+
+
+func _place_guard_post_visual(pos: Vector3) -> Node3D:
+	if ResourceLoader.exists("res://assets/models/guard_post.glb"):
+		return _place_glb("res://assets/models/guard_post.glb", pos)
+	var holder := Node3D.new()
+	holder.position = pos
+	add_child(holder)
+	var deck := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(3.2, 0.2, 3.2)
+	deck.mesh = bm
+	deck.position.y = 0.1
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(0.46, 0.34, 0.22)
+	deck.material_override = dmat
+	holder.add_child(deck)
+	var banner := _attach_glb(holder, "res://assets/models/camp_banner.glb")
+	if banner != null:
+		banner.position = Vector3(0, 0.2, 0)
+	var rack := _attach_glb(holder, "res://assets/models/weapon_rack.glb")
+	if rack != null:
+		rack.position = Vector3(0.9, 0.2, -0.7)
+	var torch := _attach_glb(holder, "res://assets/models/torch_post.glb")
+	if torch != null:
+		torch.position = Vector3(-1.1, 0.2, 1.0)
+	return holder
+
+
+func _attach_raider_wall_collider(id: int, holder: Node3D, btype: String) -> void:
+	if holder == null or not btype.begins_with("wall_"):
+		return
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 16
+	sb.collision_mask = 0
+	var col := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.0, 2.8, 0.9)
+	col.shape = box
+	col.position.y = 1.4
+	sb.add_child(col)
+	holder.add_child(sb)
+	_wall_colliders[id] = col
 
 
 func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl: int = 1) -> Node3D:
 	var n: Node3D = null
 	if btype == "wall_wood":
 		n = _place_wall_wood_4(wpos)
+		_attach_raider_wall_collider(id, n, btype)
 	elif btype == "wall_stone":
 		n = _place_wall_stone_4(wpos)
+		_attach_raider_wall_collider(id, n, btype)
+	elif btype == "guard_post":
+		n = _place_guard_post_visual(wpos)
 	else:
 		var mname := btype
 		if btype == "watchtower": mname = "watchtower_lv%d" % clampi(lvl, 1, 3)
@@ -971,6 +1196,7 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 		var wn := _place_glb("res://assets/models/%s.glb" % w_model, wpos + Vector3(0, 0, 2.2))
 		if wn != null:
 			_workshop_workers[id] = {"node": wn, "type": btype, "recipe": recipe, "timer": 0.0}
+	_sync_building_damage_visual(id)
 	return n
 
 
@@ -1016,6 +1242,37 @@ func _recalc_warehouse_count() -> void:
 
 
 func _confirm_place_building() -> void:
+	# Allow placing Guard Posts OUTSIDE CityZone up to 90m away!
+	if _placing_type == "guard_post":
+		var hw := _hovered_world_pos()
+		if not CityZone.contains(hw):
+			if Vector2(hw.x, hw.z).length() > 90.0:
+				if hud != null: hud.set_hint("Trạm gác chỉ được đặt trong bán kính 90m quanh Nhà chính!")
+				return
+			if _tgen != null and _tgen.surface_at(hw.x, hw.z) == TerrainGen.Surface.WATER:
+				if hud != null: hud.set_hint("Không thể đặt Trạm gác trên mặt sông!")
+				return
+			var gp_cost: Dictionary = Construction.COSTS["guard_post"][1]
+			if not stockpile.spend(gp_cost):
+				if hud != null: hud.set_hint("Cần 30 Gỗ và 20 Đá để dựng Trạm gác!")
+				return
+			var gp_pos := Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
+			var pid := command_center.register_post(gp_pos, _placing_rot, -1)
+			if pid > 0:
+				var gp_vis := _place_guard_post_visual(gp_pos)
+				gp_vis.rotation_degrees.y = float(_placing_rot)
+				_outpost_post_nodes[pid] = gp_vis
+				sfx.play("gold")
+				_sync_hud_resources()
+				if hud != null: hud.set_hint("🚩 Đã dựng Trạm gác tiền tiêu #%d! Bấm [T] để cử Đội ra canh gác." % pid)
+				_cancel_place_building()
+				_auto_save()
+			elif hud != null:
+				stockpile.add_stored("wood", 30, true)
+				stockpile.add_stored("stone", 20, true)
+				hud.set_hint("Đã đạt giới hạn tối đa 6 Trạm gác!")
+			return
+
 	var cell := _hovered_grid_cell()
 	var id := construction.start(_placing_type, cell, _placing_rot, stockpile, economy)
 	if id > 0:
@@ -1028,10 +1285,15 @@ func _confirm_place_building() -> void:
 		_spawn_building_visual(id, _placing_type, wpos, _placing_rot, 1)
 		if _placing_type == "watchtower":
 			_watchtowers.append({"id": id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": 1})
+		elif _placing_type == "guard_post":
+			var pid := command_center.register_post(wpos, _placing_rot, id)
+			if hud != null and pid > 0:
+				hud.set_hint("🚩 Đã đặt Trạm gác #%d! Mở Chỉ huy [T] để cử quân canh gác." % pid)
 		_recalc_warehouse_count()
 		sfx.play("gold")
 		_sync_hud_resources()
-		if hud != null: hud.set_hint("Đã đặt công trình!")
+		if _placing_type != "guard_post" and hud != null:
+			hud.set_hint("Đã đặt %s!" % GameCatalog.building_name(_placing_type))
 		_cancel_place_building()
 		_auto_save()
 	elif hud != null:
@@ -1206,10 +1468,11 @@ func _on_toggle_edit_mode() -> void:
 		_cancel_place_building()
 	_edit_mode = not _edit_mode
 	_selected_bid = -1
+	_selected_outpost_pid = -1
 	_cancel_move_building()
 	if hud != null:
-		hud.set_edit_mode_ui(_edit_mode, "")
-		hud.set_hint("🛠️ Click công trình để Xoay/Di chuyển/Nâng cấp/Xóa" if _edit_mode else "")
+		hud.set_edit_mode_ui(_edit_mode, "", "")
+		hud.set_hint("🛠️ Click công trình hoặc Trạm gác để Xoay/Di chuyển/Nâng cấp/Xóa" if _edit_mode else "")
 
 
 func _just_pressed_key(k: int) -> bool:
@@ -1220,34 +1483,88 @@ func _just_pressed_key(k: int) -> bool:
 
 
 func _select_building_at_cursor() -> void:
-	var cell := _hovered_grid_cell()
-	var picked := -1
-	if construction.grid._cells.has(cell):
-		picked = int(construction.grid._cells[cell]["id"])
-	else:
-		var world_hit := BaseGrid.cell_to_world(cell)
-		var best_d := 3.5
-		for bid in _building_nodes.keys():
-			var bn: Node3D = _building_nodes[bid]
-			if is_instance_valid(bn):
-				var d := bn.global_position.distance_to(world_hit)
-				if d < best_d:
-					best_d = d
-					picked = int(bid)
-	if picked <= 0 or not construction.buildings.has(picked):
+	var raw_hit := _hovered_world_pos()
+	var picked_bid := -1
+	var best_b_dist := 4.0
+
+	# 1. Check outpost Guard Posts (placed outside CityZone)
+	var picked_outpost_pid := -1
+	var best_outpost_dist := 4.2
+	for pid in _outpost_post_nodes.keys():
+		var gn: Node3D = _outpost_post_nodes[pid]
+		if is_instance_valid(gn) and command_center.posts.has(pid):
+			var d_xz := Vector2(gn.global_position.x - raw_hit.x, gn.global_position.z - raw_hit.z).length()
+			if d_xz < best_outpost_dist:
+				best_outpost_dist = d_xz
+				picked_outpost_pid = int(pid)
+
+	# 2. Check CityZone grid & _building_nodes ONLY when clicking near/inside CityZone
+	if CityZone.contains(raw_hit, 22.5):
+		var cell := _hovered_grid_cell()
+		if construction.grid._cells.has(cell):
+			picked_bid = int(construction.grid._cells[cell]["id"])
+			best_b_dist = 0.0
+		else:
+			for bid in _building_nodes.keys():
+				var bn: Node3D = _building_nodes[bid]
+				if is_instance_valid(bn):
+					var d := Vector2(bn.global_position.x - raw_hit.x, bn.global_position.z - raw_hit.z).length()
+					if d < best_b_dist:
+						best_b_dist = d
+						picked_bid = int(bid)
+
+	if picked_outpost_pid > 0 and (picked_bid <= 0 or best_outpost_dist < best_b_dist):
 		_selected_bid = -1
-		if hud != null: hud.set_edit_mode_ui(true, "")
+		_selected_outpost_pid = picked_outpost_pid
+		var gn_sel: Node3D = _outpost_post_nodes[_selected_outpost_pid]
+		if is_instance_valid(gn_sel):
+			_play_hit_fx(gn_sel, gn_sel.global_position)
+		_refresh_selected_edit_bar()
 		return
-	_selected_bid = picked
+
+	_selected_outpost_pid = -1
+	if picked_bid <= 0 or not construction.buildings.has(picked_bid):
+		_selected_bid = -1
+		if hud != null: hud.set_edit_mode_ui(true, "", "")
+		return
+	_selected_bid = picked_bid
 	if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
 		_play_hit_fx(_building_nodes[_selected_bid], _building_nodes[_selected_bid].global_position)
+	_refresh_selected_edit_bar()
+
+
+func _refresh_selected_edit_bar() -> void:
+	if hud == null:
+		return
+	if not _edit_mode:
+		hud.set_edit_mode_ui(false, "", "")
+		return
+	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
+		var title_gp := "Trạm gác tiền tiêu #%d • ❤️ 700/700 [Bình thường]" % _selected_outpost_pid
+		hud.set_edit_mode_ui(true, title_gp, GameCatalog.building_desc("guard_post"))
+		return
+	if _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
+		hud.set_edit_mode_ui(_edit_mode, "", "")
+		return
 	var b: Dictionary = construction.buildings[_selected_bid]
-	var title := "%s (Cấp %d)" % [b.get("type", ""), int(b.get("level", 1))]
-	if hud != null:
-		hud.set_edit_mode_ui(true, title)
+	var bt: String = str(b.get("type", ""))
+	var hp := int(b.get("hp", 500))
+	var mhp := int(b.get("max_hp", 500))
+	var st_txt := "ĐỔ NÁT" if bool(b.get("ruined", false)) else ("Hư hại" if hp < mhp else "Bình thường")
+	var title := "%s (Cấp %d) • ❤️ %d/%d [%s]" % [GameCatalog.building_name(bt), int(b.get("level", 1)), hp, mhp, st_txt]
+	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt))
 
 
 func _on_edit_rotate() -> void:
+	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
+		var pinfo: Dictionary = command_center.posts[_selected_outpost_pid]
+		var new_rot := (int(pinfo.get("rot", 0)) + 90) % 360
+		pinfo["rot"] = new_rot
+		if _outpost_post_nodes.has(_selected_outpost_pid) and is_instance_valid(_outpost_post_nodes[_selected_outpost_pid]):
+			_outpost_post_nodes[_selected_outpost_pid].rotation_degrees.y = float(new_rot)
+		sfx.play("hold")
+		_auto_save()
+		return
 	if _selected_bid <= 1: return
 	if construction.rotate_building(_selected_bid):
 		var b: Dictionary = construction.buildings[_selected_bid]
@@ -1262,6 +1579,13 @@ func _on_edit_rotate() -> void:
 
 
 func _on_edit_move() -> void:
+	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
+		_moving_outpost_pid = _selected_outpost_pid
+		_placing_rot = int(command_center.posts[_moving_outpost_pid].get("rot", 0))
+		if _outpost_post_nodes.has(_moving_outpost_pid) and is_instance_valid(_outpost_post_nodes[_moving_outpost_pid]):
+			_ghost_node = _outpost_post_nodes[_moving_outpost_pid]
+		if hud != null: hud.set_hint("Di chuột chọn vị trí mới cho Trạm gác, Chuột trái đặt, Chuột phải hủy")
+		return
 	if _selected_bid <= 1 or not construction.buildings.has(_selected_bid):
 		if hud != null: hud.set_hint("Không thể di chuyển Nhà chính!")
 		return
@@ -1274,6 +1598,14 @@ func _on_edit_move() -> void:
 
 
 func _cancel_move_building() -> void:
+	if _moving_outpost_pid > 0 and command_center.posts.has(_moving_outpost_pid):
+		var pinfo: Dictionary = command_center.posts[_moving_outpost_pid]
+		if _outpost_post_nodes.has(_moving_outpost_pid) and is_instance_valid(_outpost_post_nodes[_moving_outpost_pid]):
+			_outpost_post_nodes[_moving_outpost_pid].position = pinfo["pos"]
+			_outpost_post_nodes[_moving_outpost_pid].rotation_degrees.y = float(pinfo.get("rot", 0))
+		_moving_outpost_pid = -1
+		_ghost_node = null
+		return
 	if _moving_bid > 0 and construction.buildings.has(_moving_bid):
 		var b: Dictionary = construction.buildings[_moving_bid]
 		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
@@ -1285,6 +1617,27 @@ func _cancel_move_building() -> void:
 
 
 func _confirm_move_building() -> void:
+	if _moving_outpost_pid > 0 and command_center.posts.has(_moving_outpost_pid):
+		var hw := _hovered_world_pos()
+		if Vector2(hw.x, hw.z).length() > 90.0:
+			if hud != null: hud.set_hint("Trạm gác chỉ được đặt trong bán kính 90m quanh Nhà chính!")
+			return
+		if _tgen != null and _tgen.surface_at(hw.x, hw.z) == TerrainGen.Surface.WATER:
+			if hud != null: hud.set_hint("Không thể đặt Trạm gác trên mặt sông!")
+			return
+		var new_p := Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
+		command_center.posts[_moving_outpost_pid]["pos"] = new_p
+		command_center.posts[_moving_outpost_pid]["rot"] = _placing_rot
+		if _outpost_post_nodes.has(_moving_outpost_pid) and is_instance_valid(_outpost_post_nodes[_moving_outpost_pid]):
+			_outpost_post_nodes[_moving_outpost_pid].position = new_p
+			_outpost_post_nodes[_moving_outpost_pid].rotation_degrees.y = float(_placing_rot)
+		_moving_outpost_pid = -1
+		_ghost_node = null
+		sfx.play("gold")
+		if hud != null: hud.set_hint("🚩 Đã di chuyển Trạm gác! Đội canh gác sẽ tự tiến sang vị trí mới.")
+		_auto_save()
+		return
+
 	var cell := _hovered_grid_cell()
 	var b: Dictionary = construction.buildings.get(_moving_bid, {})
 	if construction.move_building(_moving_bid, cell, _placing_rot):
@@ -1294,6 +1647,11 @@ func _confirm_move_building() -> void:
 			_building_nodes[_moving_bid].rotation_degrees.y = float(_placing_rot)
 		if b["type"] == "sawmill": _sawmill_pos = wpos
 		elif b["type"] == "stoneworks": _ore_storage_pos = wpos
+		elif b["type"] == "guard_post":
+			for pid in command_center.posts.keys():
+				if int(command_center.posts[pid].get("building_id", -1)) == _moving_bid:
+					command_center.posts[pid]["pos"] = wpos
+					command_center.posts[pid]["rot"] = _placing_rot
 		for wt in _watchtowers:
 			if wt.get("id", -1) == _moving_bid: wt["pos"] = wpos
 		if _workshop_workers.has(_moving_bid):
@@ -1308,13 +1666,20 @@ func _confirm_move_building() -> void:
 		hud.set_hint("Vị trí mới không hợp lệ!")
 
 
+func _on_upgrade_town_hall() -> void:
+	var prev_sel := _selected_bid
+	_selected_bid = 1
+	_on_edit_upgrade()
+	_selected_bid = prev_sel
+
+
 func _on_edit_upgrade() -> void:
 	if _selected_bid <= 0: return
 	if construction.upgrade(_selected_bid, stockpile, economy):
 		var b: Dictionary = construction.buildings[_selected_bid]
 		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
 			_building_nodes[_selected_bid].queue_free()
-		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
+		var wpos := CAMP_CENTER if _selected_bid == 1 else _placement_world_pos(b["type"], b["cell"], b["rot"])
 		_spawn_building_visual(_selected_bid, b["type"], wpos, b["rot"], b["level"])
 		for wt in _watchtowers:
 			if int(wt.get("id", -1)) == _selected_bid:
@@ -1322,21 +1687,101 @@ func _on_edit_upgrade() -> void:
 		sfx.play("advance")
 		_sync_hud_resources()
 		if hud != null:
-			hud.set_edit_mode_ui(true, "%s (Cấp %d)" % [b["type"], int(b["level"])])
-			hud.set_hint("Đã nâng cấp thành công!")
+			if _edit_mode:
+				_refresh_selected_edit_bar()
+			hud.set_hint("⬆️ Đã nâng cấp %s lên Cấp %d!" % [GameCatalog.building_name(str(b["type"])), int(b["level"])])
 		_auto_save()
 	elif hud != null:
-		hud.set_hint("Chưa đủ tài nguyên hoặc cần Nhà chính cấp cao hơn!")
+		var b_fail: Dictionary = construction.buildings.get(_selected_bid, {})
+		var nxt_lvl := int(b_fail.get("level", 1)) + 1
+		var c_req: Dictionary = Construction.COSTS.get(str(b_fail.get("type", "")), {}).get(nxt_lvl, {})
+		if c_req.is_empty() and not str(b_fail.get("type", "")).ends_with("_wood"):
+			hud.set_hint("Công trình này đã đạt cấp tối đa!")
+		elif _selected_bid != 1 and nxt_lvl > construction.town_hall_level() and not str(b_fail.get("type", "")).ends_with("_wood"):
+			hud.set_hint("Cần nâng cấp Nhà chính lên Cấp %d trước!" % nxt_lvl)
+		else:
+			hud.set_hint("Chưa đủ tài nguyên hoặc cần Nhà chính cấp cao hơn để nâng cấp!")
+
+
+func _on_edit_repair_priority() -> void:
+	if _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
+		return
+	var b: Dictionary = construction.buildings[_selected_bid]
+	if int(b["hp"]) >= int(b["max_hp"]):
+		if hud != null: hud.set_hint("Công trình này đang nguyên vẹn!")
+		return
+	repair_system.queue_repair(_selected_bid)
+	sfx.play("hold")
+	if hud != null:
+		hud.set_hint("🔧 Đã đưa %s lên đầu hàng đợi cho Thợ xây sửa chữa!" % GameCatalog.building_name(str(b["type"])))
+
+
+func _on_edit_quick_repair() -> void:
+	if _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
+		return
+	var b: Dictionary = construction.buildings[_selected_bid]
+	if str(b["type"]) == "town_hall":
+		if hud != null: hud.set_hint("Nhà chính chỉ có thể sửa bằng Thợ xây (không sửa gấp)!")
+		return
+	if repair_system.quick_repair(_selected_bid, construction, stockpile):
+		sfx.play("advance")
+		_sync_hud_resources()
+		_refresh_selected_edit_bar()
+		if hud != null: hud.set_hint("⚡ Đã sửa gấp %s trở lại 100%% máu!" % GameCatalog.building_name(str(b["type"])))
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Công trình đã đầy máu hoặc không đủ gấp đôi vật liệu để sửa gấp!")
+
+
+func _on_delete_guard_post_by_pid(pid: int) -> void:
+	if not command_center.posts.has(pid):
+		return
+	var b_id := int(command_center.posts[pid].get("building_id", -1))
+	if b_id > 1 and construction.buildings.has(b_id):
+		_selected_outpost_pid = -1
+		_selected_bid = b_id
+		_on_edit_delete()
+		return
+	_selected_bid = -1
+	_selected_outpost_pid = pid
+	_on_edit_delete()
 
 
 func _on_edit_delete() -> void:
+	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
+		var pid := _selected_outpost_pid
+		if _outpost_post_nodes.has(pid) and is_instance_valid(_outpost_post_nodes[pid]):
+			_outpost_post_nodes[pid].queue_free()
+		_outpost_post_nodes.erase(pid)
+		command_center.remove_post(pid)
+		var gp_cost: Dictionary = Construction.COSTS["guard_post"][1]
+		for k in gp_cost.keys():
+			var refund := int(floor(float(gp_cost[k]) * 0.5))
+			if refund > 0:
+				stockpile.add_stored(str(k), refund, true)
+		_selected_outpost_pid = -1
+		_moving_outpost_pid = -1
+		sfx.play("retreat")
+		_sync_hud_resources()
+		if hud != null:
+			hud.set_edit_mode_ui(_edit_mode, "", "")
+			hud.set_hint("🗑️ Đã xóa Trạm gác #%d (hoàn 50%%: +15 Gỗ, +10 Đá)! Quân canh tự quay về theo Tướng." % pid)
+		_auto_save()
+		return
+
 	if _selected_bid <= 1:
 		if hud != null: hud.set_hint("Không thể xóa Nhà chính!")
 		return
+	var was_ruined := bool(construction.buildings.get(_selected_bid, {}).get("ruined", false))
 	if construction.demolish(_selected_bid, stockpile, economy):
 		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
 			_building_nodes[_selected_bid].queue_free()
 		_building_nodes.erase(_selected_bid)
+		_wall_colliders.erase(_selected_bid)
+		if _rubble_nodes.has(_selected_bid) and is_instance_valid(_rubble_nodes[_selected_bid]):
+			_rubble_nodes[_selected_bid].queue_free()
+		_rubble_nodes.erase(_selected_bid)
+		command_center.remove_post_by_building(_selected_bid)
 		if _workshop_workers.has(_selected_bid):
 			var wwn: Node3D = _workshop_workers[_selected_bid].get("node")
 			if is_instance_valid(wwn): wwn.queue_free()
@@ -1349,8 +1794,8 @@ func _on_edit_delete() -> void:
 		sfx.play("retreat")
 		_sync_hud_resources()
 		if hud != null:
-			hud.set_edit_mode_ui(true, "")
-			hud.set_hint("Đã xóa công trình (hoàn 50% tài nguyên)!")
+			hud.set_edit_mode_ui(true, "", "")
+			hud.set_hint("Đã xóa công trình (hoàn %d%% tài nguyên)!" % (25 if was_ruined else 50))
 		_auto_save()
 
 
@@ -1359,6 +1804,9 @@ func _step_watchtowers(delta: float) -> void:
 		return
 	var enemy_dicts := _gather_enemy_dicts()
 	for wt in _watchtowers:
+		var bid := int(wt.get("id", -1))
+		if bid > 0 and construction.buildings.has(bid) and bool(construction.buildings[bid].get("ruined", false)):
+			continue
 		wt["cooldown"] = maxf(0.0, float(wt["cooldown"]) - delta)
 		if float(wt["cooldown"]) > 0.0:
 			continue
@@ -1367,15 +1815,8 @@ func _step_watchtowers(delta: float) -> void:
 		var tid := Tower.pick_target(wpos, float(st["range"]), enemy_dicts)
 		if tid < 0:
 			continue
-		var best_e: Enemy = null
-		for camp in _camps:
-			for e in camp.enemies:
-				if e.unit_state.id == tid and not e.unit_state.is_down():
-					best_e = e
-					break
-			if best_e != null:
-				break
-		if best_e != null:
+		var best_e := _find_enemy_by_id(tid)
+		if best_e != null and not best_e.unit_state.is_down():
 			var dmg_val := int(st["damage"])
 			wt["cooldown"] = float(st["cooldown"])
 			_spawn_arrow(wpos + Vector3(0, 2.5, 0), best_e.global_position)
@@ -1702,8 +2143,9 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				if bt == "town_hall":
 					var th_lvl := clampi(int(b.get("level", 1)), 1, 3)
 					construction.buildings[1]["level"] = th_lvl
-					construction.buildings[1]["max_hp"] = int(Construction.MAX_HP["town_hall"].get(th_lvl, 1500))
-					construction.buildings[1]["hp"] = int(construction.buildings[1]["max_hp"])
+					var th_mhp := int(Construction.MAX_HP["town_hall"].get(th_lvl, 1500))
+					construction.buildings[1]["max_hp"] = th_mhp
+					construction.buildings[1]["hp"] = clampi(int(b.get("hp", th_mhp)), 1, th_mhp)
 					construction.buildings[1]["paid"] = b.get("paid", {})
 					if th_lvl > 1:
 						if _building_nodes.has(1) and is_instance_valid(_building_nodes[1]):
@@ -1722,16 +2164,29 @@ func _on_authenticated(username: String, save_path: String) -> void:
 							saved_paid = default_paid
 						var blvl := int(b.get("level", 1))
 						var bmhp := int(Construction.MAX_HP.get(bt, {}).get(blvl, 500))
+						var bhp := clampi(int(b.get("hp", bmhp)), 0, bmhp)
+						var bruined := bool(b.get("ruined", false)) or bhp <= 0
 						construction.grid.place(new_id, bt, cell, rot)
-						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": blvl, "hp": bmhp, "max_hp": bmhp, "ruined": false, "build_left": 0.0, "paid": saved_paid}
+						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": blvl, "hp": bhp, "max_hp": bmhp, "ruined": bruined, "build_left": 0.0, "paid": saved_paid}
+						if bruined:
+							construction.set_ruined_passable(new_id, true)
 						var wpos := _placement_world_pos(bt, cell, rot)
 						if bt == "sawmill": _sawmill_pos = wpos
 						elif bt == "stoneworks": _ore_storage_pos = wpos
 						_spawn_building_visual(new_id, bt, wpos, rot, blvl)
 						if bt == "watchtower": _watchtowers.append({"id": new_id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": blvl})
+						elif bt == "guard_post":
+							# Ensure city guard_post is registered in command_center if not already in command save
+							var has_linked := false
+							for spv in st.get("command", {}).get("posts", []):
+								if int(spv.get("building_id", -1)) == new_id:
+									has_linked = true
+									break
+							if not has_linked:
+								command_center.register_post(wpos, rot, new_id)
 			_recalc_warehouse_count()
 
-			# Restore workers
+			# Restore workers (woodcutter, miner, builder)
 			var wk: Dictionary = st.get("workers", {})
 			for i in range(int(wk.get("woodcutter", 0))):
 				var wsp := _get_dropoff_pos("sawmill") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
@@ -1743,6 +2198,24 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				msp.y = _ground_y(msp.x, msp.z)
 				var m := _place_glb("res://assets/models/miner.glb", msp)
 				_miners.append(_make_worker_dict(m, "stone"))
+			for i in range(int(wk.get("builder", 0))):
+				_spawn_builder_worker()
+
+			# Restore auto_repair, command_center (posts, squads, lieutenants), and raid_director
+			repair_system.auto_repair = bool(st.get("auto_repair", true))
+			if hud != null:
+				hud.set_auto_repair_ui(repair_system.auto_repair)
+			if st.has("command") and st["command"] is Dictionary:
+				command_center.load_save_dict(st["command"], army)
+				for pid in command_center.posts.keys():
+					var pinfo: Dictionary = command_center.posts[pid]
+					if int(pinfo.get("building_id", -1)) < 0 and not _outpost_post_nodes.has(pid):
+						var gv := _place_guard_post_visual(pinfo["pos"])
+						gv.rotation_degrees.y = float(pinfo.get("rot", 0))
+						_outpost_post_nodes[pid] = gv
+				_refresh_lieutenant_badges()
+			if st.has("raid_director") and st["raid_director"] is Dictionary:
+				raid_director.load_save_dict(st["raid_director"])
 
 			if hud != null:
 				_sync_hud_resources()
@@ -1752,7 +2225,7 @@ func _on_authenticated(username: String, save_path: String) -> void:
 		stockpile.changed.connect(_auto_save)
 		economy.gold_changed.connect(func(_b, _p): _auto_save())
 	if hud != null:
-		hud.set_hint("👤 Tài khoản: %s" % _current_user)
+		hud.set_hint("👤 Tài khoản: %s • Bấm [H] xem Luật chơi, [T] mở Bảng Chỉ huy" % _current_user)
 
 
 func _auto_save() -> void:
@@ -1774,12 +2247,629 @@ func _auto_save() -> void:
 		var b: Dictionary = construction.buildings[id]
 		blist.append({
 			"id": id, "type": b["type"], "cell": [b["cell"].x, b["cell"].y],
-			"rot": b["rot"], "level": b["level"], "ruined": b["ruined"],
-			"build_left": b["build_left"], "paid": b.get("paid", {}), "queue": 0, "progress": 0.0
+			"rot": b["rot"], "level": b["level"], "hp": int(b.get("hp", 500)), "max_hp": int(b.get("max_hp", 500)),
+			"ruined": b["ruined"], "build_left": b["build_left"], "paid": b.get("paid", {}), "queue": 0, "progress": 0.0
 		})
 	st["buildings"] = blist
-	st["workers"] = {"woodcutter": _woodcutters.size(), "miner": _miners.size()}
+	st["workers"] = {"woodcutter": _woodcutters.size(), "miner": _miners.size(), "builder": _builders.size()}
+	st["auto_repair"] = repair_system.auto_repair
+	st["command"] = command_center.to_save_dict()
+	st["raid_director"] = raid_director.to_save_dict()
 	SaveData.write(st, _save_path)
+
+
+# ==============================================================================
+# M25–M30: Builders, Auto-Repair, Tactical Squads, Lieutenants & Raids
+# ==============================================================================
+
+func _on_buy_builder() -> void:
+	var max_b := repair_system.max_builders_for_hall(construction.town_hall_level())
+	if _builders.size() >= max_b:
+		if hud != null:
+			hud.set_hint("Nhà chính Cấp %d tối đa %d Thợ xây (nâng Nhà chính để thuê thêm)!" % [construction.town_hall_level(), max_b])
+		return
+	var cost := repair_system.builder_cost()
+	if economy.spend(cost):
+		_spawn_builder_worker()
+		sfx.play("gold")
+		if hud != null:
+			hud.set_hint("👷 Đã thuê 1 Thợ xây (%d/%d)! Sẽ tự đi sửa công trình hư hại." % [_builders.size(), max_b])
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Cần %d Vàng để thuê Thợ xây!" % cost)
+
+
+func _spawn_builder_worker() -> void:
+	var sp := CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(2.0, 4.0))
+	sp.y = _ground_y(sp.x, sp.z)
+	var model_path := "res://assets/models/builder.glb" if ResourceLoader.exists("res://assets/models/builder.glb") else "res://assets/models/carpenter.glb"
+	var bn := _place_glb(model_path, sp)
+	if bn != null and not ResourceLoader.exists("res://assets/models/builder.glb"):
+		# Distinct golden builder hard-hat so player easily spots Builders on map
+		var hat := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.24
+		sm.height = 0.24
+		sm.is_hemisphere = true
+		hat.mesh = sm
+		hat.position = Vector3(0, 1.48, 0)
+		var hmat := StandardMaterial3D.new()
+		hmat.albedo_color = Color(1.0, 0.82, 0.12)
+		hat.material_override = hmat
+		bn.add_child(hat)
+	_builders.append({"node": bn, "target_bid": -1, "path": [], "path_i": 0})
+
+
+func _on_toggle_auto_repair() -> void:
+	repair_system.auto_repair = not repair_system.auto_repair
+	if hud != null:
+		hud.set_auto_repair_ui(repair_system.auto_repair)
+		hud.set_hint("🔧 Chế độ Tự động sửa chữa: %s" % ("BẬT" if repair_system.auto_repair else "TẮT"))
+	_auto_save()
+
+
+func _on_repair_all_requested() -> void:
+	var cnt := repair_system.queue_all_damaged(construction.buildings)
+	if hud != null:
+		if cnt > 0:
+			hud.set_hint("🔧 Đã đưa %d công trình hư hại vào hàng đợi sửa chữa!" % cnt)
+		else:
+			hud.set_hint("Toàn bộ công trình trong thành đang nguyên vẹn 100%%!")
+
+
+func _building_world_pos(bid: int) -> Vector3:
+	if bid == 1:
+		return CAMP_CENTER
+	if not construction.buildings.has(bid):
+		return CAMP_CENTER
+	var b: Dictionary = construction.buildings[bid]
+	return _placement_world_pos(str(b["type"]), b["cell"], int(b["rot"]))
+
+
+func _sync_building_damage_visual(bid: int) -> void:
+	if not construction.buildings.has(bid):
+		return
+	var b: Dictionary = construction.buildings[bid]
+	var ruined := bool(b.get("ruined", false))
+	var hp := int(b.get("hp", 500))
+	var mhp := maxi(1, int(b.get("max_hp", 500)))
+	if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+		var bn: Node3D = _building_nodes[bid]
+		bn.visible = not ruined
+		if not ruined:
+			CombatFX.update_overhead_hp(bn, hp, mhp)
+	if _wall_colliders.has(bid) and is_instance_valid(_wall_colliders[bid]):
+		var wc: CollisionShape3D = _wall_colliders[bid]
+		wc.disabled = ruined
+
+	if ruined:
+		if not _rubble_nodes.has(bid) or not is_instance_valid(_rubble_nodes[bid]):
+			var wpos := _building_world_pos(bid)
+			var rub := _place_glb("res://assets/models/rubble.glb", wpos)
+			if rub == null:
+				rub = _place_glb("res://assets/models/construction_site.glb", wpos)
+			if rub != null:
+				_rubble_nodes[bid] = rub
+		else:
+			_rubble_nodes[bid].visible = true
+	else:
+		if _rubble_nodes.has(bid) and is_instance_valid(_rubble_nodes[bid]):
+			_rubble_nodes[bid].visible = false
+
+
+func _on_building_repaired(bid: int) -> void:
+	_recalc_warehouse_count()
+	_sync_building_damage_visual(bid)
+	sfx.play("hold")
+	if _edit_mode and _selected_bid == bid:
+		_refresh_selected_edit_bar()
+
+
+func _step_builders(delta: float, enemy_dicts: Array) -> void:
+	if _builders.is_empty():
+		return
+	var bpos_map: Dictionary = {}
+	for bid in construction.buildings.keys():
+		bpos_map[bid] = _building_world_pos(int(bid))
+	var worker_positions: Array = []
+	for bw in _builders:
+		var n: Node3D = bw["node"]
+		worker_positions.append(n.global_position if n != null else CAMP_CENTER)
+
+	var raid_act := raid_director.state == RaidDirector.State.ACTIVE
+	var assign := repair_system.assign_builders(construction.buildings, bpos_map, worker_positions, enemy_dicts, raid_act)
+	var on_site_counts: Dictionary = {}
+
+	for bi in range(_builders.size()):
+		var bw: Dictionary = _builders[bi]
+		var n: Node3D = bw["node"]
+		if n == null:
+			continue
+		var target_bid := int(assign.get(bi, -1))
+		if target_bid != int(bw.get("target_bid", -1)):
+			bw["target_bid"] = target_bid
+			bw["path"] = []
+			bw["path_i"] = 0
+		if target_bid <= 0 or not construction.buildings.has(target_bid):
+			var home_p := CAMP_CENTER + Vector3(float((bi % 4) - 1.5) * 1.4, 0, 3.2)
+			var hd := Vector2(home_p.x - n.global_position.x, home_p.z - n.global_position.z).length()
+			if hd > 1.8:
+				_follow_worker_waypoints(bw, home_p, 4.6, delta)
+				CombatFX.play_anim(n, "walk")
+			else:
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "idle")
+			continue
+
+		var site_p: Vector3 = bpos_map[target_bid]
+		var d_site := Vector2(site_p.x - n.global_position.x, site_p.z - n.global_position.z).length()
+		if d_site <= 2.6:
+			n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+			CombatFX.play_anim(n, "work")
+			on_site_counts[target_bid] = int(on_site_counts.get(target_bid, 0)) + 1
+		else:
+			_follow_worker_waypoints(bw, site_p, 4.8, delta)
+			CombatFX.play_anim(n, "walk")
+
+	for bid in on_site_counts.keys():
+		if construction.buildings.has(bid):
+			var b: Dictionary = construction.buildings[bid]
+			repair_system.step_building_repair(b, int(on_site_counts[bid]), delta, stockpile, construction)
+			_sync_building_damage_visual(int(bid))
+			_sync_hud_resources()
+
+
+func _refresh_lieutenant_badges() -> void:
+	for s in _soldier_nodes:
+		var is_lt := s.unit_state.id in command_center.lieutenants
+		var existing := s.get_node_or_null("LtBanner") as Node3D
+		if is_lt and existing == null:
+			var badge := Node3D.new()
+			badge.name = "LtBanner"
+			if ResourceLoader.exists("res://assets/models/lieutenant_banner.glb"):
+				_attach_glb(badge, "res://assets/models/lieutenant_banner.glb")
+			else:
+				var star := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.22
+				sm.height = 0.44
+				star.mesh = sm
+				star.position = Vector3(0, 1.95, 0)
+				var mat := StandardMaterial3D.new()
+				mat.albedo_color = Color(1.0, 0.85, 0.15)
+				mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				star.material_override = mat
+				badge.add_child(star)
+			s.add_child(badge)
+		elif not is_lt and existing != null:
+			existing.queue_free()
+
+
+func _on_create_squad_requested(want_count: int, preferred_post_id: int) -> void:
+	var free_ids: Array[int] = []
+	for s in _soldier_nodes:
+		if not s.unit_state.is_down() and command_center.is_free_follower(s.unit_state.id):
+			free_ids.append(s.unit_state.id)
+			if free_ids.size() >= want_count:
+				break
+	if free_ids.is_empty():
+		if hud != null:
+			hud.set_hint("Không còn quân tự do! Hãy tuyển thêm lính trong Cửa hàng [B] hoặc giải tán đội cũ.")
+		return
+
+	var target_pid := preferred_post_id
+	if target_pid <= 0 or not command_center.posts.has(target_pid):
+		if not command_center.posts.is_empty():
+			target_pid = int(command_center.posts.keys()[0])
+	var sq := command_center.create_squad(free_ids, "", target_pid)
+	if sq == null:
+		if hud != null: hud.set_hint("Đã đạt tối đa 6 Đội canh gác!")
+		return
+	sfx.play("advance")
+	if hud != null:
+		if sq.post_id > 0:
+			hud.set_hint("🛡️ Đã lập %s (%d lính) tiến ra canh giữ Trạm #%d!" % [sq.name, sq.size(), sq.post_id])
+		else:
+			hud.set_hint("🛡️ Đã lập %s (%d lính)! Hãy đặt Trạm gác để cử đội ra đóng chốt." % [sq.name, sq.size()])
+	_auto_save()
+
+
+func _on_assign_squad_post_requested(squad_id: int, post_id: int) -> void:
+	if command_center.assign_squad_to_post(squad_id, post_id):
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("🚩 Đội #%d đang di chuyển sang đóng quân tại Trạm #%d!" % [squad_id, post_id])
+		_auto_save()
+
+
+func _on_disband_squad_requested(squad_id: int) -> void:
+	command_center.disband_squad(squad_id)
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("Đã giải tán Đội #%d – Binh lính quay về đi theo Tướng." % squad_id)
+	_auto_save()
+
+
+func _on_appoint_lieutenant_requested(squad_id: int) -> void:
+	var candidate: UnitState = null
+	# Prefer a member of the requested squad first, else any eligible soldier
+	if squad_id > 0 and command_center.squads.has(squad_id):
+		var sq: Squad = command_center.squads[squad_id]
+		for u in army.get_units():
+			if (u.id in sq.member_ids) and not u.is_down() and not (u.id in command_center.lieutenants) and u.level >= 2:
+				candidate = u
+				break
+	if candidate == null:
+		for u in army.get_units():
+			if not u.is_down() and not (u.id in command_center.lieutenants) and u.level >= 2:
+				candidate = u
+				break
+	if candidate == null and not army.get_units().is_empty():
+		candidate = army.get_units()[0]
+
+	var res := command_center.appoint_lieutenant(candidate, construction.town_hall_level(), economy, squad_id)
+	if bool(res["ok"]):
+		_refresh_lieutenant_badges()
+		for s in _soldier_nodes:
+			if candidate != null and s.unit_state.id == candidate.id:
+				CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+		sfx.play("advance")
+		_sync_hud_resources()
+		_auto_save()
+	if hud != null:
+		hud.set_hint(str(res["reason"]))
+
+
+func _on_dispatch_support_requested(alert_id: int, count: int, reserve: int, include_lt: bool) -> void:
+	if not alert_system.alerts.has(alert_id):
+		return
+	var a: Dictionary = alert_system.alerts[alert_id]
+	var apos: Vector3 = a["pos"]
+	var upos_map: Dictionary = {}
+	for s in _soldier_nodes:
+		upos_map[s.unit_state.id] = s.global_position
+	var picked := command_center.pick_responders(count, reserve, apos, army.get_units(), upos_map, [], include_lt)
+	var sent := command_center.dispatch_to_alert(alert_id, apos, picked)
+	if sent > 0:
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("⚔️ Đã điều động %d binh sĩ gần nhất chạy ra chi viện %s!" % [sent, GameCatalog.direction_name(int(a["direction"]))])
+	elif hud != null:
+		hud.set_hint("Không có binh sĩ rảnh ngoài số quân giữ thành tối thiểu!")
+
+
+func _quick_hotkey_dispatch(fraction: float) -> void:
+	var pa := alert_system.primary_alert()
+	if pa.is_empty():
+		return
+	var alive := 0
+	for u in army.get_units():
+		if not u.is_down():
+			alive += 1
+	var want := maxi(1, int(round(float(alive) * fraction)))
+	_on_dispatch_support_requested(int(pa["id"]), want, 2, fraction >= 0.99)
+
+
+func _on_lead_general_to_alert(apos: Vector3) -> void:
+	if hud != null:
+		hud.set_hint("🧭 Điểm báo động tại (%.0f, %.0f) – %s!" % [apos.x, apos.z, GameCatalog.direction_name(AlertSystem.direction_from_pos(apos))])
+
+
+func _on_alert_created(alert: Dictionary) -> void:
+	sfx.play("retreat")
+	var upos_map: Dictionary = {}
+	var ustate_map: Dictionary = {}
+	var total_alive := 0
+	for s in _soldier_nodes:
+		upos_map[s.unit_state.id] = s.global_position
+		ustate_map[s.unit_state.id] = s.unit_state
+		if not s.unit_state.is_down():
+			total_alive += 1
+	# Squads with a Lieutenant near the alert auto-intercept!
+	var auto_sent := command_center.check_lieutenant_auto_intercept(alert, upos_map, ustate_map)
+	if auto_sent > 0 and hud != null:
+		hud.set_hint("⭐ Phó chỉ huy đã tự động dẫn %d quân ra nghênh chiến %s!" % [auto_sent, GameCatalog.direction_name(int(alert["direction"]))])
+	if tactical_hud != null:
+		tactical_hud.show_alert_prompt(alert, total_alive, auto_sent == 0)
+
+
+func _on_alert_resolved(alert_id: int) -> void:
+	command_center.on_alert_resolved(alert_id)
+	if tactical_hud != null:
+		var nxt := alert_system.primary_alert()
+		var alive := 0
+		for u in army.get_units():
+			if not u.is_down(): alive += 1
+		tactical_hud.show_alert_prompt(nxt, alive, false)
+
+
+func _on_trigger_test_raid() -> void:
+	var p := Power.total_player_power(army, construction.buildings, command_center.lieutenants)
+	if raid_director.state == RaidDirector.State.ACTIVE:
+		if hud != null: hud.set_hint("Đang có đợt tập kích diễn ra!")
+		return
+	raid_director.state = RaidDirector.State.IDLE
+	raid_director.trigger_warning(p, 15.0)
+
+
+func _on_skip_raid_warning() -> void:
+	if raid_director.state == RaidDirector.State.WARNING:
+		var p := Power.total_player_power(army, construction.buildings, command_center.lieutenants)
+		raid_director.start_active(p)
+
+
+func _on_raid_warning(wave: int, cd: float, dirs: Array) -> void:
+	sfx.play("retreat")
+	var dnames: Array[String] = []
+	for d in dirs:
+		dnames.append(GameCatalog.direction_name(int(d)))
+	if hud != null:
+		hud.set_hint("⚠️ CẢNH BÁO TẬP KÍCH ĐỢT #%d từ %s sau %.0fs! Hãy bố trí Trạm gác & Đội canh [T]!" % [wave, ", ".join(dnames), cd])
+
+
+func _on_raid_started(wave: int, _groups: Array) -> void:
+	_raid_killed_count = 0
+	_raid_bldg_damage_taken = 0
+	_raid_start_alive = 0
+	for u in army.get_units():
+		if not u.is_down():
+			_raid_start_alive += 1
+	_raid_start_bldg_hp = 0
+	for bid in construction.buildings.keys():
+		_raid_start_bldg_hp += int(construction.buildings[bid].get("hp", 500))
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("🔥 QUÁI BẮT ĐẦU TẬP KÍCH THÀNH TRÌ – ĐỢT #%d!" % wave)
+
+
+func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
+	var dist := float(raid_director.cfg.get("spawn_distance", 80.0))
+	var dv := GameCatalog.direction_vector(dir_idx)
+	var base := dv * dist
+	if _tgen == null:
+		return base
+	for lateral in [0.0, 12.0, -12.0, 24.0, -24.0]:
+		var perp := Vector3(-dv.z, 0.0, dv.x)
+		var cand: Vector3 = base + perp * float(lateral)
+		if _tgen.surface_at(cand.x, cand.z) != TerrainGen.Surface.WATER:
+			cand.y = _ground_y(cand.x, cand.z)
+			return cand
+	base.y = _ground_y(base.x, base.z)
+	return base
+
+
+func _on_raid_group_due(group: Dictionary) -> void:
+	var dir_idx := int(group.get("direction", 0))
+	var spawn_center := _find_dry_raid_spawn(dir_idx)
+	var counts: Dictionary = group.get("counts", {})
+	var spawned_n := 0
+	var epow := 0.0
+	for kind in ["BRUTE", "MELEE", "RANGED"]:
+		var cnt := int(counts.get(kind, 0))
+		for i in range(cnt):
+			var offset := Vector3(cos(float(spawned_n) * 1.1) * 2.5, 0, sin(float(spawned_n) * 1.1) * 2.5)
+			_spawn_raider_enemy(kind, spawn_center + offset, int(group.get("index", 0)))
+			spawned_n += 1
+			epow += Power.enemy_power(kind)
+	if spawned_n > 0:
+		alert_system.report_threat(spawn_center, spawned_n, epow, _ally_power_near(spawn_center), false)
+
+
+func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
+	pos.y = _ground_y(pos.x, pos.z)
+	var e := Enemy.new()
+	e.is_raider = true
+	e.raid_group_id = group_id
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.75 if kind == "BRUTE" else 0.4
+	cap.height = 2.0 if kind == "BRUTE" else 1.4
+	col.shape = cap
+	col.position = Vector3(0, cap.height * 0.5, 0)
+	e.add_child(col)
+	e.collision_layer = 8
+	e.collision_mask = 1 | 16 # Blocked by intact player walls on layer 16!
+	e.setup(_next_enemy_id, kind, pos)
+	e.state = Enemy.State.CHASE
+	_next_enemy_id += 1
+
+	var model_path := "res://assets/models/enemy_melee.glb"
+	if kind == "RANGED":
+		model_path = "res://assets/models/enemy_ranged.glb"
+	elif kind == "BRUTE":
+		model_path = "res://assets/models/enemy_brute.glb" if ResourceLoader.exists("res://assets/models/enemy_brute.glb") else "res://assets/models/enemy_melee.glb"
+	var m := _attach_glb(e, model_path)
+	if kind == "BRUTE" and m != null and not ResourceLoader.exists("res://assets/models/enemy_brute.glb"):
+		m.scale = Vector3(1.55, 1.55, 1.55)
+	e.attacked.connect(_on_enemy_attacked)
+	e.building_attacked.connect(_on_raider_attacked_building)
+	e.downed.connect(_on_raider_downed)
+	add_child(e)
+	_raiders.append(e)
+
+
+func _on_raider_downed(_eid: int, gold: int, _is_boss: bool) -> void:
+	_raid_killed_count += 1
+	economy.add_pending(gold)
+
+
+func _on_raider_attacked_building(bid: int, amount: int) -> void:
+	if not construction.buildings.has(bid):
+		return
+	_raid_bldg_damage_taken += amount
+	var wpos := _building_world_pos(bid)
+	var just_ruined := construction.take_damage(bid, amount)
+	_sync_building_damage_visual(bid)
+	CombatFX.spawn_damage_number(self, wpos + Vector3(0, 1.6, 0), amount, Color(1.0, 0.45, 0.15))
+	CombatFX.spawn_hit_sparks(self, wpos + Vector3(0, 1.0, 0), Color(1.0, 0.5, 0.2))
+	if just_ruined:
+		_recalc_warehouse_count()
+		sfx.play("retreat")
+		var bname := GameCatalog.building_name(str(construction.buildings[bid].get("type", "")))
+		if hud != null and bid != 1:
+			hud.set_hint("🏚️ %s đã bị phá ĐỔ NÁT! Thợ xây sẽ tự sửa sau khi an toàn." % bname)
+	alert_system.report_threat(wpos, 2, 18.0, _ally_power_near(wpos), bid == 1)
+	if _edit_mode and _selected_bid == bid:
+		_refresh_selected_edit_bar()
+
+
+func _ally_power_near(pos: Vector3) -> float:
+	var p := 0.0
+	if general != null and not general.unit_state.is_down() and general.global_position.distance_to(pos) <= 28.0:
+		p += Power.GENERAL_POWER
+	for s in _soldier_nodes:
+		if not s.unit_state.is_down() and s.global_position.distance_to(pos) <= 28.0:
+			p += Power.unit_power(s.unit_state.type, s.unit_state.level, s.unit_state.weapon_level, s.unit_state.armor_level, s.unit_state.is_lieutenant)
+	for wt in _watchtowers:
+		var bid := int(wt.get("id", -1))
+		if bid > 0 and construction.buildings.has(bid) and not bool(construction.buildings[bid].get("ruined", false)):
+			if Vector3(wt["pos"]).distance_to(pos) <= 22.0:
+				p += float(Power.TOWER_POWER.get(int(wt.get("level", 1)), 12.0))
+	return p
+
+
+func _step_raiders(delta: float, player_dicts: Array) -> void:
+	if _raiders.is_empty() and raid_director.state != RaidDirector.State.ACTIVE:
+		return
+
+	var target_bldgs: Array = []
+	for bid in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[bid]
+		if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
+			continue
+		var bt := str(b["type"])
+		var prio := 2.0
+		var rad := 1.8
+		if bt == "town_hall":
+			prio = 4.0; rad = 3.2
+		elif bt == "watchtower" or bt == "guard_post":
+			prio = 5.0; rad = 2.0
+		elif bt.begins_with("gate_") or bt.begins_with("wall_"):
+			prio = 3.5; rad = 1.3
+		target_bldgs.append({
+			"id": int(bid),
+			"pos": _building_world_pos(int(bid)),
+			"radius": rad,
+			"hp": int(b["hp"]),
+			"ruined": false,
+			"priority": prio,
+		})
+
+	var alive_raiders := 0
+	for i in range(_raiders.size() - 1, -1, -1):
+		var re := _raiders[i]
+		if not is_instance_valid(re) or re.unit_state.is_down():
+			if is_instance_valid(re):
+				re.queue_free()
+			_raiders.remove_at(i)
+			continue
+		alive_raiders += 1
+		re.step_raid(delta, player_dicts, target_bldgs)
+
+	if raid_director.state == RaidDirector.State.ACTIVE:
+		# Check lose condition: Town Hall destroyed (0 HP) or > 240s timeout
+		var th: Dictionary = construction.buildings.get(1, {})
+		if bool(th.get("ruined", false)) or int(th.get("hp", 1500)) <= 0:
+			_conclude_active_raid(false)
+			return
+		var all_spawned := true
+		for g in raid_director.planned_groups:
+			if not bool(g["spawned"]):
+				all_spawned = false
+				break
+		if all_spawned and alive_raiders == 0:
+			_conclude_active_raid(true)
+		elif raid_director.active_elapsed > 240.0:
+			_conclude_active_raid(alive_raiders <= 2)
+
+
+func _conclude_active_raid(won: bool) -> void:
+	for re in _raiders:
+		if is_instance_valid(re):
+			re.queue_free()
+	_raiders.clear()
+	var end_alive := 0
+	for u in army.get_units():
+		if not u.is_down():
+			end_alive += 1
+	var alive_frac := float(end_alive) / float(maxi(1, _raid_start_alive))
+	var dmg_frac := clampf(float(_raid_bldg_damage_taken) / float(maxi(1, _raid_start_bldg_hp)), 0.0, 1.0)
+	var reward := raid_director.finish_raid(won, _raid_killed_count, alive_frac, dmg_frac, economy, stockpile, construction)
+	_sync_building_damage_visual(1)
+	_sync_hud_resources()
+	if won:
+		sfx.play("gold")
+		if hud != null:
+			hud.set_hint("🏆 ĐÃ ĐẨY LÙI ĐỢT TẬP KÍCH! Thưởng +%d Vàng & +15 vật liệu!" % reward)
+	else:
+		sfx.play("retreat")
+		if hud != null:
+			hud.set_hint("💔 Thất thủ đợt tập kích! Mất 20%% kho, Nhà chính còn 25%% máu (đợt sau quái sẽ yếu đi).")
+	_auto_save()
+
+
+func _on_raid_ended(_won: bool, _reward: int) -> void:
+	pass
+
+
+func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_map: Dictionary) -> void:
+	var p_pow := Power.total_player_power(army, construction.buildings, command_center.lieutenants)
+	raid_director.step(delta, p_pow, construction.town_hall_level())
+
+	if tactical_hud != null:
+		tactical_hud.update_edge_indicator(get_viewport().get_camera_3d())
+
+	_tactical_tick_timer += delta
+	if _tactical_tick_timer < 0.25:
+		return
+	var step_dt := _tactical_tick_timer
+	_tactical_tick_timer = 0.0
+
+	var active_raider_dicts: Array = []
+	var raider_pts: Array = []
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down():
+			var rp := re.global_position
+			raider_pts.append(rp)
+			active_raider_dicts.append({
+				"id": re.unit_state.id,
+				"position": rp,
+				"hp": re.unit_state.hp,
+				"power": Power.enemy_power(re.kind_name),
+			})
+			# Check if raider enters detect_radius of any guard post!
+			for pid in command_center.posts.keys():
+				var ppos: Vector3 = command_center.posts[pid]["pos"]
+				if rp.distance_to(ppos) <= command_center.detect_radius():
+					alert_system.report_threat(rp, maxi(1, _raiders.size()), Power.enemy_power(re.kind_name) * 2.0, _ally_power_near(ppos), false)
+
+	alert_system.step(step_dt, active_raider_dicts, _ally_power_near)
+
+	if tactical_hud != null:
+		var post_pts: Array = []
+		for pid in command_center.posts.keys():
+			post_pts.append(command_center.posts[pid]["pos"])
+		var sq_pts: Array = []
+		for uid in unit_pos_map.keys():
+			sq_pts.append(unit_pos_map[uid])
+		var al_pts: Array = []
+		for aid in alert_system.alerts.keys():
+			al_pts.append(alert_system.alerts[aid]["pos"])
+
+		var pa := alert_system.primary_alert()
+		tactical_hud.show_alert_prompt(pa, sq_pts.size(), false)
+		tactical_hud.update_minimap(general.global_position if general != null else Vector3.ZERO, post_pts, sq_pts, raider_pts, al_pts)
+		tactical_hud.refresh_tactical_state(
+			raid_director,
+			raider_pts.size(),
+			repair_system,
+			_builders.size(),
+			repair_system.max_builders_for_hall(construction.town_hall_level()),
+			construction.buildings,
+			command_center,
+			army,
+			construction.town_hall_level()
+		)
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:

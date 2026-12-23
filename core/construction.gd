@@ -11,6 +11,7 @@ const BUILD_TIMES := {
 	"forge": 30.0,
 	"armory": 30.0,
 	"watchtower": 20.0,
+	"guard_post": 0.0,
 	"wall_wood": 0.0,
 	"wall_stone": 0.0,
 	"gate_wood": 0.0,
@@ -25,6 +26,7 @@ const COSTS := {
 	"forge": {1: {"plank": 40, "stone_block": 20, "iron_ingot": 20}, 2: {"plank": 60, "stone_block": 40, "iron_ingot": 40}, 3: {"plank": 80, "stone_block": 60, "iron_ingot": 80}},
 	"armory": {1: {"plank": 30, "stone_block": 30, "iron_ingot": 20}, 2: {"plank": 50, "stone_block": 50, "iron_ingot": 40}, 3: {"plank": 70, "stone_block": 70, "iron_ingot": 80}},
 	"watchtower": {1: {"wood": 40, "stone": 30}, 2: {"plank": 30, "stone_block": 30}, 3: {"stone_block": 40, "iron_ingot": 30}},
+	"guard_post": {1: {"wood": 30, "stone": 20}},
 	"wall_wood": {1: {"wood": 5}},
 	"wall_stone": {1: {"stone_block": 4}},
 	"gate_wood": {1: {"wood": 40}},
@@ -41,6 +43,7 @@ const MAX_HP := {
 	"forge": {1: 600, 2: 800, 3: 1000},
 	"armory": {1: 600, 2: 800, 3: 1000},
 	"watchtower": {1: 500, 2: 800, 3: 1200},
+	"guard_post": {1: 700},
 	"wall_wood": {1: 300},
 	"wall_stone": {1: 900},
 	"gate_wood": {1: 800},
@@ -179,8 +182,9 @@ func demolish(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 	if id == 1 or not buildings.has(id):
 		return false
 	var b: Dictionary = buildings[id]
+	var mult := 0.25 if bool(b.get("ruined", false)) else 0.5
 	for k in b["paid"].keys():
-		var refund := int(floor(float(b["paid"][k]) * 0.5))
+		var refund := int(floor(float(b["paid"][k]) * mult))
 		if k == "gold":
 			economy.banked += refund
 		else:
@@ -188,6 +192,35 @@ func demolish(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 	grid.remove(id)
 	buildings.erase(id)
 	return true
+
+
+func set_ruined_passable(id: int, is_ruined: bool) -> void:
+	if not grid._buildings.has(id):
+		return
+	var btype: String = str(grid._buildings[id]["type"])
+	var passable := true if is_ruined else btype.begins_with("gate_")
+	for c in grid._buildings[id]["cells"]:
+		if grid._cells.has(c):
+			grid._cells[c]["passable"] = passable
+
+
+func take_damage(id: int, amount: int) -> bool:
+	if not buildings.has(id) or amount <= 0:
+		return false
+	var b: Dictionary = buildings[id]
+	if bool(b.get("ruined", false)):
+		return false
+	b["hp"] = maxi(0, int(b["hp"]) - amount)
+	# Reset active repair progress if hit again while repairing
+	if b.has("repair_progress"):
+		b.erase("repair_progress")
+		b.erase("repair_start_hp")
+		b.erase("repair_paid")
+	if int(b["hp"]) <= 0:
+		b["ruined"] = true
+		set_ruined_passable(id, true)
+		return true
+	return false
 
 
 func repair(id: int, stockpile: Stockpile, economy: Economy) -> bool:
@@ -202,6 +235,7 @@ func repair(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 		return false
 	b["ruined"] = false
 	b["hp"] = b["max_hp"]
+	set_ruined_passable(id, false)
 	return true
 
 

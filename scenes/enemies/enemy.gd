@@ -4,10 +4,12 @@ extends CharacterBody3D
 enum State { GUARD, CHASE, ATTACK, RETURN }
 
 signal attacked(target_id: int, amount: int)
+signal building_attacked(building_id: int, amount: int)
 signal hit_received(enemy_id: int)
 signal downed(enemy_id: int, gold_drop: int, is_boss: bool)
 
 var unit_state: UnitState
+var kind_name: String = "MELEE"
 var state: int = State.GUARD
 var home_pos: Vector3 = Vector3.ZERO
 var base_damage: int = 8
@@ -18,6 +20,8 @@ var body_radius: float = 0.4
 var gold_drop: int = 10
 var is_boss: bool = false
 var is_perched: bool = false
+var is_raider: bool = false
+var raid_group_id: int = -1
 var gate_pos: Vector3 = Vector3.ZERO
 var has_gate: bool = false
 
@@ -29,6 +33,7 @@ var _avoid_timer: float = 0.0
 
 
 func setup(p_id: int, kind: String, p_home: Vector3) -> void:
+	kind_name = kind
 	home_pos = p_home
 	position = p_home
 	match kind:
@@ -49,6 +54,15 @@ func setup(p_id: int, kind: String, p_home: Vector3) -> void:
 			move_speed = 3.5
 			body_radius = 0.4
 			gold_drop = 15
+			is_boss = false
+		"BRUTE":
+			unit_state = UnitState.new(p_id, CombatRules.UnitType.INFANTRY, 1, 320)
+			base_damage = 18
+			cooldown = 1.5
+			attack_range = 2.1
+			move_speed = 3.2
+			body_radius = 0.75
+			gold_drop = 35
 			is_boss = false
 		"BOSS":
 			unit_state = UnitState.new(p_id, CombatRules.UnitType.CAVALRY, 1, 1500)
@@ -264,3 +278,73 @@ func _pick_nearest_player_unit(player_units: Array) -> Dictionary:
 			best_dist = d
 			best = u
 	return best
+
+
+func step_raid(delta: float, player_units: Array, target_buildings: Array) -> void:
+	if unit_state == null or unit_state.is_down():
+		velocity = Vector3.ZERO
+		return
+	if cooldown_remaining > 0.0:
+		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
+	if _avoid_timer > 0.0:
+		_avoid_timer = maxf(0.0, _avoid_timer - delta)
+
+	var cur_pos := global_position if is_inside_tree() else position
+
+	# 1. Check nearby player units/defenders within 11m (or attack_range)
+	var near_u := _pick_nearest_player_unit(player_units)
+	var engage_r := maxf(11.0, attack_range + 1.0)
+	if not near_u.is_empty() and cur_pos.distance_to(near_u.get("position", Vector3.ZERO)) <= engage_r:
+		var tpos: Vector3 = near_u.get("position", Vector3.ZERO)
+		var tradius: float = float(near_u.get("radius", 0.4))
+		var ttype: int = int(near_u.get("type", CombatRules.UnitType.NONE))
+		var tid: int = int(near_u.get("id", -1))
+		if CombatRules.in_range(cur_pos, tpos, tradius, attack_range):
+			state = State.ATTACK
+			velocity = Vector3.ZERO
+			if cooldown_remaining <= 0.0:
+				cooldown_remaining = cooldown
+				var dmg := CombatRules.damage(base_damage, 1, unit_state.type, ttype)
+				attacked.emit(tid, dmg)
+		else:
+			state = State.CHASE
+			var diff := Vector3(tpos.x - cur_pos.x, 0.0, tpos.z - cur_pos.z)
+			_apply_ground_move(diff.normalized(), delta)
+		return
+
+	# 2. Otherwise march toward & attack highest-value nearby stronghold building
+	var best_b: Dictionary = {}
+	var best_score := INF
+	for b in target_buildings:
+		if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
+			continue
+		var bpos: Vector3 = b.get("pos", Vector3.ZERO)
+		var prio := float(b.get("priority", 1.0))
+		var d := cur_pos.distance_to(bpos)
+		var score := d - prio * 1.8
+		if score < best_score:
+			best_score = score
+			best_b = b
+
+	if best_b.is_empty():
+		var to_center := Vector3(-cur_pos.x, 0.0, -cur_pos.z)
+		if to_center.length() > 2.0:
+			state = State.CHASE
+			_apply_ground_move(to_center.normalized(), delta)
+		else:
+			velocity = Vector3.ZERO
+		return
+
+	var b_pos: Vector3 = best_b.get("pos", Vector3.ZERO)
+	var b_rad: float = float(best_b.get("radius", 1.8))
+	var b_id: int = int(best_b.get("id", -1))
+	if CombatRules.in_range(cur_pos, b_pos, b_rad, attack_range):
+		state = State.ATTACK
+		velocity = Vector3.ZERO
+		if cooldown_remaining <= 0.0:
+			cooldown_remaining = cooldown
+			building_attacked.emit(b_id, base_damage)
+	else:
+		state = State.CHASE
+		var bdiff := Vector3(b_pos.x - cur_pos.x, 0.0, b_pos.z - cur_pos.z)
+		_apply_ground_move(bdiff.normalized(), delta)

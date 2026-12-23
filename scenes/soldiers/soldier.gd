@@ -16,6 +16,10 @@ var move_speed: float = 5.5
 
 var cooldown_remaining: float = 0.0
 var current_target_id: int = -1
+var aura_dmg_mul: float = 1.0
+var aura_speed_mul: float = 1.0
+var _disengage_timer: float = 0.0
+var _regen_accum: float = 0.0
 var _stuck_timer: float = 0.0
 var _stuck_anchor: Vector3 = Vector3.ZERO
 var _avoid_sign: float = 1.0
@@ -97,8 +101,9 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 		velocity = Vector3.ZERO
 		_stuck_timer = 0.0
 		if cooldown_remaining <= 0.0:
-			cooldown_remaining = cooldown
-			var dmg := CombatRules.damage(base_damage, unit_state.level, unit_state.type, etype, unit_state.weapon_level)
+			cooldown_remaining = cooldown / maxf(0.5, aura_speed_mul)
+			var base_dmg := CombatRules.damage(base_damage, unit_state.level, unit_state.type, etype, unit_state.weapon_level)
+			var dmg := int(round(float(base_dmg) * aura_dmg_mul))
 			attacked.emit(target_id, dmg)
 	else:
 		if command == CombatRules.Command.ADVANCE:
@@ -107,12 +112,119 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 			_move_towards(slot_pos, delta, general_pos)
 
 
-func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
-	var diff := Vector3(dest.x - global_position.x, 0.0, dest.z - global_position.z)
+func step_tactical(
+	delta: float,
+	task: Dictionary,
+	post_center: Vector3,
+	slot_pos: Vector3,
+	detect_r: float,
+	leash_r: float,
+	regen_rate: float,
+	enemies: Array
+) -> void:
+	if unit_state == null or unit_state.is_down():
+		velocity = Vector3.ZERO
+		return
+	if cooldown_remaining > 0.0:
+		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
+
+	var st := int(task.get("state", CommandCenter.AssignState.GUARD))
+	var cur_pos := global_position if is_inside_tree() else position
+
+	if st == CommandCenter.AssignState.RESPOND:
+		var apos: Vector3 = task.get("alert_pos", slot_pos)
+		var resp_enemy := _pick_tactical_enemy(cur_pos, apos, maxf(24.0, attack_range + 6.0), enemies)
+		if not resp_enemy.is_empty():
+			_engage_enemy_dict(resp_enemy, delta, apos)
+		else:
+			current_target_id = -1
+			_move_towards(apos, delta, apos, false)
+		return
+
+	# Check leash when ENGAGE at a guard post
+	if st == CommandCenter.AssignState.ENGAGE and cur_pos.distance_to(post_center) > leash_r:
+		current_target_id = -1
+		task["state"] = CommandCenter.AssignState.MOVING_TO_POST
+		_move_towards(slot_pos, delta, slot_pos, false)
+		return
+
+	var near_enemy := _pick_tactical_enemy(cur_pos, post_center, detect_r if st != CommandCenter.AssignState.ENGAGE else leash_r, enemies)
+	if not near_enemy.is_empty():
+		task["state"] = CommandCenter.AssignState.ENGAGE
+		_disengage_timer = 0.0
+		_engage_enemy_dict(near_enemy, delta, slot_pos)
+		return
+
+	if st == CommandCenter.AssignState.ENGAGE:
+		_disengage_timer += delta
+		if _disengage_timer >= 5.0:
+			_disengage_timer = 0.0
+			current_target_id = -1
+			task["state"] = CommandCenter.AssignState.MOVING_TO_POST
+		else:
+			_move_towards(slot_pos, delta, slot_pos, false)
+		return
+
+	current_target_id = -1
+	var dist_slot := Vector2(slot_pos.x - cur_pos.x, slot_pos.z - cur_pos.z).length()
+	if dist_slot <= 1.2:
+		velocity = Vector3.ZERO
+		task["state"] = CommandCenter.AssignState.GUARD
+		if unit_state.hp < unit_state.max_hp and regen_rate > 0.0:
+			_regen_accum += float(unit_state.max_hp) * regen_rate * delta
+			if _regen_accum >= 1.0:
+				var heal := int(floor(_regen_accum))
+				_regen_accum -= float(heal)
+				unit_state.hp = mini(unit_state.max_hp, unit_state.hp + heal)
+	else:
+		task["state"] = CommandCenter.AssignState.MOVING_TO_POST
+		_move_towards(slot_pos, delta, slot_pos, false)
+
+
+func _pick_tactical_enemy(my_pos: Vector3, anchor_pos: Vector3, radius: float, enemies: Array) -> Dictionary:
+	var best: Dictionary = {}
+	var best_score := INF
+	for e in enemies:
+		if int(e.get("hp", 0)) <= 0 or bool(e.get("returning", false)):
+			continue
+		var epos: Vector3 = e.get("position", Vector3.ZERO)
+		var d_anchor := anchor_pos.distance_to(epos)
+		var d_me := my_pos.distance_to(epos)
+		if d_anchor <= radius or d_me <= maxf(10.0, attack_range):
+			# Prioritize raiders attacking buildings
+			var score := d_me - (4.0 if bool(e.get("is_raider", false)) else 0.0)
+			if score < best_score:
+				best_score = score
+				best = e
+	return best
+
+
+func _engage_enemy_dict(target_enemy: Dictionary, delta: float, fallback_anchor: Vector3) -> void:
+	var tid: int = int(target_enemy.get("id", -1))
+	var epos: Vector3 = target_enemy.get("position", Vector3.ZERO)
+	var eradius: float = float(target_enemy.get("radius", 0.4))
+	var etype: int = int(target_enemy.get("type", CombatRules.UnitType.NONE))
+	current_target_id = tid
+	var cur_pos := global_position if is_inside_tree() else position
+	if CombatRules.in_range(cur_pos, epos, eradius, attack_range):
+		velocity = Vector3.ZERO
+		_stuck_timer = 0.0
+		if cooldown_remaining <= 0.0:
+			cooldown_remaining = cooldown / maxf(0.5, aura_speed_mul)
+			var base_dmg := CombatRules.damage(base_damage, unit_state.level, unit_state.type, etype, unit_state.weapon_level)
+			var dmg := int(round(float(base_dmg) * aura_dmg_mul))
+			attacked.emit(tid, dmg)
+	else:
+		_move_towards(epos, delta, fallback_anchor, false)
+
+
+func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_teleport_general: bool = true) -> void:
+	var cur_pos := global_position if is_inside_tree() else position
+	var diff := Vector3(dest.x - cur_pos.x, 0.0, dest.z - cur_pos.z)
 	if diff.length() <= 0.15:
 		velocity = Vector3.ZERO
 		_stuck_timer = 0.0
-		_stuck_anchor = global_position if is_inside_tree() else position
+		_stuck_anchor = cur_pos
 		return
 
 	var dir := diff.normalized()
@@ -123,21 +235,28 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
 	var hvel := steer * move_speed
 	velocity.x = hvel.x
 	velocity.z = hvel.z
-	if not is_on_floor():
-		velocity.y -= 20.0 * delta
-	elif jump_step or (is_on_wall() and steer == dir):
-		velocity.y = 9.0
-	var flat_vel := Vector3(hvel.x, 0.0, hvel.z)
-	if is_inside_tree() and flat_vel.length_squared() > 0.0001:
-		look_at(global_position + flat_vel.normalized(), Vector3.UP)
-	move_and_slide()
+	if is_inside_tree():
+		if not is_on_floor():
+			velocity.y -= 20.0 * delta
+		elif jump_step or (is_on_wall() and steer == dir):
+			velocity.y = 9.0
+		var flat_vel := Vector3(hvel.x, 0.0, hvel.z)
+		if flat_vel.length_squared() > 0.0001:
+			look_at(global_position + flat_vel.normalized(), Vector3.UP)
+		move_and_slide()
+	else:
+		position += Vector3(velocity.x, 0.0, velocity.z) * delta
 
+	var after_pos := global_position if is_inside_tree() else position
 	_stuck_timer += delta
 	if _stuck_timer >= STUCK_WINDOW:
-		if global_position.distance_to(_stuck_anchor) < STUCK_MIN_DIST and global_position.distance_to(general_pos) > 10.0:
+		if is_inside_tree() and allow_teleport_general and after_pos.distance_to(_stuck_anchor) < STUCK_MIN_DIST and after_pos.distance_to(general_pos) > 10.0:
 			global_position = general_pos + Vector3(1.0, 0.5, 1.0)
+		elif is_inside_tree() and not allow_teleport_general and after_pos.distance_to(_stuck_anchor) < STUCK_MIN_DIST and after_pos.distance_to(dest) > 4.0:
+			var step_nudge := (dest - after_pos).normalized() * minf(6.0, after_pos.distance_to(dest) * 0.5)
+			global_position += Vector3(step_nudge.x, 1.0, step_nudge.z)
 		_stuck_timer = 0.0
-		_stuck_anchor = global_position if is_inside_tree() else position
+		_stuck_anchor = after_pos
 
 
 func _is_jumpable_step(dir: Vector3) -> bool:

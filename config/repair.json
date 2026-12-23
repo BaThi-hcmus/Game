@@ -1,0 +1,58 @@
+{
+  "builder_cost": 40,
+  "builders_by_hall": {
+    "1": 4,
+    "2": 8,
+    "3": 12
+  },
+  "rate_exponent": 0.85,
+  "level_factor_step": 0.5,
+  "danger_radius": 20.0,
+  "safe_radius_auto": 40.0,
+  "base_time": {
+    "wall_wood": 4.0,
+    "wall_stone": 8.0,
+    "gate_wood": 8.0,
+    "gate_stone": 14.0,
+    "guard_post": 6.0,
+    "watchtower": 15.0,
+    "warehouse": 20.0,
+    "sawmill": 25.0,
+    "stoneworks": 25.0,
+    "smelter": 25.0,
+    "forge": 30.0,
+    "armory": 30.0,
+    "town_hall": 60.0
+  },
+  "worker_cap": {
+    "wall_wood": 2,
+    "wall_stone": 2,
+    "gate_wood": 3,
+    "gate_stone": 3,
+    "guard_post": 3,
+    "watchtower": 3,
+    "warehouse": 4,
+    "sawmill": 4,
+    "stoneworks": 4,
+    "smelter": 4,
+    "forge": 4,
+    "armory": 4,
+    "town_hall": 6
+  },
+  "type_weight": {
+    "town_hall": 6,
+    "gate_wood": 5,
+    "gate_stone": 5,
+    "watchtower": 5,
+    "guard_post": 4,
+    "wall_wood": 4,
+    "wall_stone": 4,
+    "warehouse": 3,
+    "sawmill": 3,
+    "stoneworks": 3,
+    "smelter": 3,
+    "forge": 3,
+    "armory": 3
+  },
+  "quick_repair_cost_mul": 2.0
+}

@@ -12,6 +12,7 @@ const SIZES := {
 	"forge": Vector2i(3, 3),
 	"armory": Vector2i(3, 3),
 	"watchtower": Vector2i(2, 2),
+	"guard_post": Vector2i(2, 2),
 	"wall_wood": Vector2i(1, 1),
 	"wall_stone": Vector2i(1, 1),
 	"gate_wood": Vector2i(2, 1),

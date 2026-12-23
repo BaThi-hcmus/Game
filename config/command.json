@@ -1,0 +1,29 @@
+{
+  "max_squads": 6,
+  "max_squad_size": 10,
+  "max_posts": 6,
+  "post_range_from_hall": 90,
+  "detect_radius": 22.0,
+  "leash_radius": 30.0,
+  "disengage_sec": 5.0,
+  "regen_per_sec": 0.01,
+  "lieutenant": {
+    "cost": 150,
+    "min_level": 2,
+    "aura_radius": 12.0,
+    "dmg_mul": 1.1,
+    "speed_mul": 1.1,
+    "hp_mul": 1.5,
+    "max_by_hall": {
+      "1": 1,
+      "2": 2,
+      "3": 3
+    }
+  },
+  "alert": {
+    "merge_dist": 30.0,
+    "expire_sec": 8.0,
+    "clear_radius": 25.0,
+    "max_active": 5
+  }
+}
