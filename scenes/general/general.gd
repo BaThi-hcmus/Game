@@ -67,9 +67,14 @@ func _update_camera(delta: float) -> void:
 	cam.look_at(global_position + Vector3(0, 1.2, 0), Vector3.UP)
 
 
-func step_move(input: Vector2, _delta: float) -> void:
+func step_move(input: Vector2, delta: float) -> void:
 	var vel := move_vector(input)
-	velocity = vel
+	velocity.x = vel.x
+	velocity.z = vel.z
+	if not is_on_floor():
+		velocity.y -= 20.0 * delta
+	elif Input.is_key_pressed(KEY_SPACE):
+		velocity.y = 8.5
 	move_and_slide()
 	if vel.length_squared() > 0.0001:
 		move_heading = vel.normalized()

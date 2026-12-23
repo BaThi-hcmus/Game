@@ -40,6 +40,13 @@ func height_at(x: float, z: float) -> float:
 			var ch := _noise.get_noise_2d(float(cc[0]), float(cc[1])) * 6.0 * smoothstep(0.0, 24.0, CityZone.distance_to_edge(Vector3(float(cc[0]), 0, float(cc[1]))))
 			return ch
 
+	# Winding river
+	var rz := -30.0 + 12.0 * sin(x * 0.03)
+	var dr := absf(z - rz)
+	if dist_city > 4.0 and dr < 5.0:
+		var t := smoothstep(5.0, 1.5, dr)
+		h = lerpf(h, -1.6, t)
+
 	# Lakes
 	for lake in _cfg.get("lakes", []):
 		var lc: Array = lake["center"]
@@ -81,7 +88,21 @@ func surface_at(x: float, z: float) -> int:
 		var d := Vector2(x - float(lc[0]), z - float(lc[1])).length()
 		if d <= r + 2.0 and d >= r - 0.5:
 			return Surface.SAND
+	if _is_on_path(x, z):
+		return Surface.DIRT
 	return Surface.GRASS
+
+
+func _is_on_path(x: float, z: float) -> bool:
+	var p := Vector2(x, z)
+	for path_arr in _cfg.get("paths", []):
+		for i in range(path_arr.size() - 1):
+			var a := Vector2(float(path_arr[i][0]), float(path_arr[i][1]))
+			var b := Vector2(float(path_arr[i + 1][0]), float(path_arr[i + 1][1]))
+			var closest := Geometry2D.get_closest_point_to_segment(p, a, b)
+			if p.distance_to(closest) <= 1.8:
+				return true
+	return false
 
 
 func speed_factor_at(x: float, z: float) -> float:

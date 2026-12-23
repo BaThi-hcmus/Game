@@ -95,9 +95,15 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 			state = State.GUARD
 			velocity = Vector3.ZERO
 		else:
-			velocity = diff.normalized() * move_speed
+			var hvel := diff.normalized() * move_speed
+			velocity.x = hvel.x
+			velocity.z = hvel.z
+			if not is_on_floor():
+				velocity.y -= 20.0 * delta
+			elif is_on_wall():
+				velocity.y = 8.5
 			if is_inside_tree():
-				look_at(global_position + velocity.normalized(), Vector3.UP)
+				look_at(global_position + hvel.normalized(), Vector3.UP)
 			move_and_slide()
 		return
 
@@ -137,9 +143,15 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 		if next_pos.distance_to(camp_center) < camp_radius:
 			velocity = Vector3.ZERO
 		else:
-			velocity = diff.normalized() * move_speed
+			var hvel := diff.normalized() * move_speed
+			velocity.x = hvel.x
+			velocity.z = hvel.z
+			if not is_on_floor():
+				velocity.y -= 20.0 * delta
+			elif is_on_wall():
+				velocity.y = 8.5
 			if is_inside_tree():
-				look_at(global_position + velocity.normalized(), Vector3.UP)
+				look_at(global_position + hvel.normalized(), Vector3.UP)
 			move_and_slide()
 
 

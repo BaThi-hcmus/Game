@@ -113,9 +113,15 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
 		_stuck_anchor = global_position
 		return
 
-	velocity = diff.normalized() * move_speed
+	var hvel := diff.normalized() * move_speed
+	velocity.x = hvel.x
+	velocity.z = hvel.z
+	if not is_on_floor():
+		velocity.y -= 20.0 * delta
+	elif is_on_wall():
+		velocity.y = 8.5
 	if is_inside_tree():
-		look_at(global_position + velocity.normalized(), Vector3.UP)
+		look_at(global_position + hvel.normalized(), Vector3.UP)
 	move_and_slide()
 
 	_stuck_timer += delta

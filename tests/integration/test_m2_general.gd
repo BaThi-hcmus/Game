@@ -15,6 +15,16 @@ func test_ac02_2_wall_blocks_movement() -> void:
 	var root := Node3D.new()
 	add_child_autofree(root)
 
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var floor_shape := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(50.0, 1.0, 50.0)
+	floor_shape.shape = fbox
+	floor_body.add_child(floor_shape)
+	floor_body.position = Vector3(0, -0.5, 0)
+	root.add_child(floor_body)
+
 	var wall := StaticBody3D.new()
 	wall.collision_layer = 1
 	var wall_shape := CollisionShape3D.new()

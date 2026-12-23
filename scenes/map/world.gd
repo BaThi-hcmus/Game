@@ -32,6 +32,7 @@ var _ore_storage_pos: Vector3 = Vector3.ZERO
 var _placing_type: String = ""
 var _placing_rot: int = 0
 var _ghost_node: Node3D = null
+var _tgen: TerrainGen = null
 var _next_enemy_id: int = 100
 
 
@@ -78,14 +79,17 @@ func _spawn_environment_models() -> void:
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
 	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -120.0))
 	_spawn_rich_world_props()
-	var ground_mesh := get_node_or_null("Ground/MeshInstance3D")
-	if ground_mesh != null:
-		ground_mesh.visible = false
-	for gx in range(-6, 7):
-		for gz in range(-10, 4):
-			var tile := _place_glb("res://assets/models/ground_tile.glb", Vector3(gx * 16.0, 0.0, gz * 16.0))
-			if tile != null:
-				tile.scale = Vector3(2.0, 1.0, 2.0)
+	var ground_node := get_node_or_null("Ground")
+	if ground_node != null:
+		ground_node.queue_free()
+	var wcfg := {}
+	if FileAccess.file_exists("res://config/world.json"):
+		wcfg = JSON.parse_string(FileAccess.open("res://config/world.json", FileAccess.READ).get_as_text())
+	var tgen := TerrainGen.new(wcfg, int(wcfg.get("seed", 20261223)))
+	_tgen = tgen
+	var tview := TerrainView.new()
+	add_child(tview)
+	tview.build(tgen)
 
 
 func _spawn_initial_army() -> void:
@@ -147,6 +151,7 @@ func _create_camp(center: Vector3, melee_count: int, ranged_count: int, has_boss
 
 
 func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
+	pos.y = _ground_y(pos.x, pos.z)
 	var e := Enemy.new()
 	var col := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
@@ -169,17 +174,24 @@ func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
 	camp.add_enemy(e)
 
 
+func _ground_y(x: float, z: float) -> float:
+	if _tgen == null:
+		return 0.0
+	return roundf(_tgen.height_at(x, z))
+
+
 func _spawn_chests() -> void:
-	_chests["chest_1"] = {"pos": Vector3(-18, 0, -30), "node": _place_glb("res://assets/models/treasure_chest.glb", Vector3(-18, 0, -30))}
-	_chests["chest_2"] = {"pos": Vector3(24, 0, -60), "node": _place_glb("res://assets/models/treasure_chest.glb", Vector3(24, 0, -60))}
+	var p1 := Vector3(-30, _ground_y(-30, -40), -40)
+	var p2 := Vector3(65, _ground_y(65, -60), -60)
+	_chests["chest_1"] = {"pos": p1, "node": _place_glb("res://assets/models/treasure_chest.glb", p1)}
+	_chests["chest_2"] = {"pos": p2, "node": _place_glb("res://assets/models/treasure_chest.glb", p2)}
 
 
 func _spawn_resource_nodes() -> void:
-	var tgen := TerrainGen.new({}, 20261223)
-	var layout := ResourceLayout.generate(20261223, tgen, {})
+	var layout := ResourceLayout.generate(20261223, _tgen, {})
 	for item in layout:
 		var pos: Vector3 = item["pos"]
-		pos.y = 0.0
+		pos.y = _ground_y(pos.x, pos.z)
 		var model_path := "res://assets/models/resource_tree.glb"
 		if item["type"] == "stone":
 			model_path = "res://assets/models/resource_rock.glb"
@@ -459,7 +471,7 @@ func _step_woodcutters(delta: float) -> void:
 			var diff := target_pos - n.global_position
 			diff.y = 0
 			if diff.length() <= 1.5:
-				n.position.y = 0.0
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				var tree_node: Node3D = target_rn.get("node")
 				if tree_node != null and target_rn["remaining"] > 0:
 					tree_node.rotation.z = sin(Time.get_ticks_msec() * 0.035) * 0.08
@@ -476,12 +488,12 @@ func _step_woodcutters(delta: float) -> void:
 			else:
 				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
 				n.global_position += diff.normalized() * 4.5 * delta
-				n.position.y = absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 		elif wc["state"] == "TO_MILL":
 			var diff := _sawmill_pos - n.global_position
 			diff.y = 0
 			if diff.length() <= 1.5:
-				n.position.y = 0.0
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				stockpile.add_stored("wood", wc["carry"])
 				wc["carry"] = 0
 				wc["state"] = "TO_TREE"
@@ -491,7 +503,7 @@ func _step_woodcutters(delta: float) -> void:
 			else:
 				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
 				n.global_position += diff.normalized() * 4.5 * delta
-				n.position.y = absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 
 
 func _on_buy_ore_storage() -> void:
@@ -532,7 +544,7 @@ func _step_miners(delta: float) -> void:
 			var diff := target_pos - n.global_position
 			diff.y = 0
 			if diff.length() <= 1.5:
-				n.position.y = 0.0
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				m["timer"] += delta
 				if m["timer"] >= 2.5:
 					m["timer"] = 0.0
@@ -545,12 +557,12 @@ func _step_miners(delta: float) -> void:
 			else:
 				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
 				n.global_position += diff.normalized() * 4.5 * delta
-				n.position.y = absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 		elif m["state"] == "TO_STORAGE":
 			var diff := _ore_storage_pos - n.global_position
 			diff.y = 0
 			if diff.length() <= 1.5:
-				n.position.y = 0.0
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				stockpile.add_stored(m["res"], m["carry"])
 				m["carry"] = 0
 				m["state"] = "TO_ORE"
@@ -561,7 +573,7 @@ func _step_miners(delta: float) -> void:
 			else:
 				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
 				n.global_position += diff.normalized() * 4.5 * delta
-				n.position.y = absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 
 
 func _deplete_resource_node(rn: Dictionary) -> void:
@@ -730,18 +742,30 @@ func _spawn_rich_world_props() -> void:
 	env.environment = e
 	add_child(env)
 
-	# Bridge outside stronghold
-	_place_glb("res://assets/models/bridge_wood.glb", Vector3(-55, 0, -30))
+	# River & Road props
+	var br := _place_glb("res://assets/models/bridge_stone.glb", Vector3(0, -0.3, -30))
+	if br != null:
+		br.rotation_degrees.y = 90.0
+	_place_glb("res://assets/models/waterfall.glb", Vector3(-130, 0, -22))
+	for rx in range(-110, 111, 22):
+		var rz := -30.0 + 12.0 * sin(float(rx) * 0.03)
+		_place_glb("res://assets/models/river_rock.glb", Vector3(float(rx), -0.4, rz + 4.5))
+	for lz in [-24, -38, -56, -72, -92]:
+		_place_glb("res://assets/models/lantern_post.glb", Vector3(2.5, 0, float(lz)))
+		_place_glb("res://assets/models/pebbles.glb", Vector3(-1.5, 0, float(lz)))
 
-	# Environment scatter
+	# Environment scatter (skip river & lakes)
+	var tgen := TerrainGen.new({}, 20261223)
 	for i in range(25):
 		var p := Vector3(randf_range(-100, 100), 0, randf_range(-110, 35))
-		if CityZone.distance_to_edge(p) < 8.0: continue
+		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
+		p.y = roundf(tgen.height_at(p.x, p.z))
 		_place_glb("res://assets/models/tree_pine.glb", p)
 		_place_glb("res://assets/models/deco_grass.glb", p + Vector3(1.5, 0, 1.0))
 	for i in range(12):
 		var p := Vector3(randf_range(-80, 80), 0, randf_range(-100, 20))
-		if CityZone.distance_to_edge(p) < 8.0: continue
+		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
+		p.y = roundf(tgen.height_at(p.x, p.z))
 		_place_glb("res://assets/models/deco_flowers.glb", p)
 		_place_glb("res://assets/models/deco_bush.glb", p + Vector3(2, 0, 0))
 	for i in range(8):
@@ -759,14 +783,15 @@ func _spawn_rich_world_props() -> void:
 
 	# Enemy camp & boss lair props
 	for cp in [Vector3(0, 0, -48), Vector3(-50, 0, -75), Vector3(50, 0, -85)]:
-		_place_glb("res://assets/models/enemy_tent.glb", cp + Vector3(4, 0, -3))
-		_place_glb("res://assets/models/skull_pole.glb", cp + Vector3(-4, 0, 2))
-		_place_glb("res://assets/models/bone_pile.glb", cp + Vector3(2, 0, 3))
-		_place_glb("res://assets/models/spike_fence.glb", cp + Vector3(0, 0, 5))
-	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, 0, -120))
-	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, 0, -120))
-	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, 0, -115))
-	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, 0, -115))
+		var cy := _ground_y(cp.x, cp.z)
+		_place_glb("res://assets/models/enemy_tent.glb", Vector3(cp.x + 4, _ground_y(cp.x + 4, cp.z - 3), cp.z - 3))
+		_place_glb("res://assets/models/skull_pole.glb", Vector3(cp.x - 4, _ground_y(cp.x - 4, cp.z + 2), cp.z + 2))
+		_place_glb("res://assets/models/bone_pile.glb", Vector3(cp.x + 2, _ground_y(cp.x + 2, cp.z + 3), cp.z + 3))
+		_place_glb("res://assets/models/spike_fence.glb", Vector3(cp.x, cy, cp.z + 5))
+	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, _ground_y(-6, -120), -120))
+	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -120), -120))
+	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -115), -115))
+	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -115), -115))
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:
