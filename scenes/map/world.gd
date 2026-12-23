@@ -28,6 +28,8 @@ var _has_sawmill: bool = false
 var _has_ore_storage: bool = false
 var _sawmill_pos: Vector3 = Vector3(10, 0, 0)
 var _ore_storage_pos: Vector3 = Vector3(-10, 0, 0)
+var _placing_type: String = ""
+var _ghost_node: Node3D = null
 var _next_enemy_id: int = 100
 
 
@@ -48,6 +50,8 @@ func _ready() -> void:
 		hud.buy_woodcutter_pressed.connect(_on_buy_woodcutter)
 		hud.buy_ore_storage_pressed.connect(_on_buy_ore_storage)
 		hud.buy_miner_pressed.connect(_on_buy_miner)
+		hud.recruit_pressed.connect(_on_recruit_pressed)
+		hud.select_building_pressed.connect(_on_select_building)
 
 	_spawn_environment_models()
 	_spawn_initial_army()
@@ -204,8 +208,15 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_action_just_pressed("interact"):
 		_try_open_nearby_chest()
 	elif Input.is_action_just_pressed("attack"):
-		sfx.play("sword")
-		general.try_attack(general.facing, _gather_enemy_dicts())
+		if _placing_type != "":
+			_confirm_place_building()
+		else:
+			sfx.play("sword")
+			general.try_attack(general.facing, _gather_enemy_dicts())
+	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _placing_type != "":
+		_cancel_place_building()
+
+	_update_building_ghost()
 
 	var enemy_dicts := _gather_enemy_dicts()
 	var enemy_near := false
@@ -409,13 +420,10 @@ func _on_buy_sawmill() -> void:
 	if _has_sawmill:
 		if hud != null: hud.set_hint("Đã có Nhà máy gỗ!")
 		return
-	if economy.spend(60):
-		_has_sawmill = true
-		_place_glb("res://assets/models/sawmill.glb", _sawmill_pos)
-		sfx.play("gold")
-		if hud != null: hud.set_hint("Đã xây Nhà máy gỗ!")
-	elif hud != null:
-		hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+	if economy.banked < 60:
+		if hud != null: hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+		return
+	_on_select_building("sawmill")
 
 
 func _on_buy_woodcutter() -> void:
@@ -450,9 +458,14 @@ func _step_woodcutters(delta: float) -> void:
 			diff.y = 0
 			if diff.length() <= 1.5:
 				n.position.y = 0.0
+				var tree_node: Node3D = target_rn.get("node")
+				if tree_node != null and target_rn["remaining"] > 0:
+					tree_node.rotation.z = sin(Time.get_ticks_msec() * 0.035) * 0.08
 				wc["timer"] += delta
 				if wc["timer"] >= 2.0:
 					wc["timer"] = 0.0
+					if tree_node != null:
+						tree_node.rotation.z = 0.0
 					wc["carry"] = mini(5, target_rn["remaining"])
 					target_rn["remaining"] -= wc["carry"]
 					if target_rn["remaining"] <= 0:
@@ -483,13 +496,10 @@ func _on_buy_ore_storage() -> void:
 	if _has_ore_storage:
 		if hud != null: hud.set_hint("Đã có Kho quặng & đá!")
 		return
-	if economy.spend(60):
-		_has_ore_storage = true
-		_place_glb("res://assets/models/ore_storage.glb", _ore_storage_pos)
-		sfx.play("gold")
-		if hud != null: hud.set_hint("Đã xây Kho quặng & đá!")
-	elif hud != null:
-		hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+	if economy.banked < 60:
+		if hud != null: hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+		return
+	_on_select_building("ore_storage")
 
 
 func _on_buy_miner() -> void:
@@ -580,6 +590,94 @@ func _step_resource_respawns(delta: float) -> void:
 					node.rotation = Vector3.ZERO
 					node.scale = Vector3.ONE
 					node.visible = true
+
+
+func _on_recruit_pressed(unit_type: int) -> void:
+	if Barracks.recruit(unit_type, economy, army):
+		var units := army.get_units()
+		_create_soldier(units[units.size() - 1])
+		sfx.play("gold")
+		if hud != null: hud.set_hint("Đã tuyển thêm 1 lính!")
+	elif hud != null:
+		hud.set_hint("Không đủ vàng hoặc đã đủ 30 lính!")
+
+
+func _on_select_building(b_type: String) -> void:
+	_cancel_place_building()
+	_placing_type = b_type
+	if hud != null:
+		hud.toggle_shop()
+		hud.set_hint("Di chuột chọn vị trí, Chuột trái đặt, Chuột phải hủy")
+	var model_name := b_type
+	if b_type == "wall_wood": model_name = "wall_wood_post"
+	elif b_type == "watchtower": model_name = "watchtower_lv1"
+	_ghost_node = _place_glb("res://assets/models/%s.glb" % model_name, Vector3.ZERO)
+
+
+func _cancel_place_building() -> void:
+	_placing_type = ""
+	if _ghost_node != null:
+		_ghost_node.queue_free()
+		_ghost_node = null
+
+
+func _hovered_grid_cell() -> Vector2i:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return Vector2i(0, 0)
+	var mpos := get_viewport().get_mouse_position()
+	var from := cam.project_ray_origin(mpos)
+	var dir := cam.project_ray_normal(mpos)
+	if absf(dir.y) < 0.001:
+		return Vector2i(0, 0)
+	var t := -from.y / dir.y
+	var hit := from + dir * t
+	return Vector2i(clampi(int(round((hit.x + 19.0) / 2.0)), 0, 19), clampi(int(round((hit.z + 19.0) / 2.0)), 0, 19))
+
+
+func _update_building_ghost() -> void:
+	if _ghost_node == null or _placing_type == "":
+		return
+	var cell := _hovered_grid_cell()
+	_ghost_node.global_position = BaseGrid.cell_to_world(cell)
+
+
+func _confirm_place_building() -> void:
+	var cell := _hovered_grid_cell()
+	var wpos := BaseGrid.cell_to_world(cell)
+	if _placing_type == "sawmill":
+		if economy.spend(60):
+			_has_sawmill = true
+			_sawmill_pos = wpos
+			_place_glb("res://assets/models/sawmill.glb", wpos)
+			sfx.play("gold")
+			if hud != null: hud.set_hint("Đã đặt Nhà máy gỗ!")
+			_cancel_place_building()
+		return
+	if _placing_type == "ore_storage":
+		if economy.spend(60):
+			_has_ore_storage = true
+			_ore_storage_pos = wpos
+			_place_glb("res://assets/models/ore_storage.glb", wpos)
+			sfx.play("gold")
+			if hud != null: hud.set_hint("Đã đặt Kho quặng & đá!")
+			_cancel_place_building()
+		return
+	var id := construction.start(_placing_type, cell, 0, stockpile, economy)
+	if id > 0:
+		var model_name := _placing_type
+		if _placing_type == "wall_wood": model_name = "wall_wood_post"
+		elif _placing_type == "watchtower": model_name = "watchtower_lv1"
+		_place_glb("res://assets/models/%s.glb" % model_name, BaseGrid.cell_to_world(cell))
+		sfx.play("gold")
+		if hud != null:
+			hud.wood_stored = stockpile.stored("wood")
+			hud.stone_stored = stockpile.stored("stone")
+			hud._refresh()
+			hud.set_hint("Đã đặt công trình!")
+		_cancel_place_building()
+	elif hud != null:
+		hud.set_hint("Không thể đặt ở đây hoặc thiếu tài nguyên!")
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:

@@ -1,63 +1,98 @@
 class_name HUD
 extends Control
 
+signal buy_sawmill_pressed
+signal buy_woodcutter_pressed
+signal buy_ore_storage_pressed
+signal buy_miner_pressed
+signal recruit_pressed(unit_type: int)
+signal select_building_pressed(building_type: String)
+
 var banked_gold: int = 100
 var pending_gold: int = 0
 var general_hp: int = 300
 var general_max_hp: int = 300
 var command_text: String = "Thủ"
-var army_summary: String = ""
+var army_summary: String = "⚔️ 5/5   🏹 3/3   🐴 0/0"
 var wood_stored: int = 0
 var stone_stored: int = 0
 var iron_stored: int = 0
 
-signal buy_sawmill_pressed
-signal buy_woodcutter_pressed
-signal buy_ore_storage_pressed
-signal buy_miner_pressed
-
-var _shop_panel: PanelContainer
-
 var _info_label: Label
 var _hint_label: Label
+var _shop_panel: PanelContainer
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Compact Top-Left Stats Card
+	var stats_panel := PanelContainer.new()
+	stats_panel.position = Vector2(16, 16)
+	stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_label = Label.new()
 	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_info_label.position = Vector2(20, 20)
-	_info_label.add_theme_font_size_override("font_size", 20)
-	add_child(_info_label)
+	_info_label.add_theme_font_size_override("font_size", 16)
+	stats_panel.add_child(_info_label)
+	add_child(stats_panel)
+
+	# Shop Toggle Button
+	var shop_btn := Button.new()
+	shop_btn.text = "🛒 Cửa hàng [B]"
+	shop_btn.position = Vector2(16, 145)
+	shop_btn.pressed.connect(toggle_shop)
+	add_child(shop_btn)
 
 	_hint_label = Label.new()
-	_hint_label.position = Vector2(20, 120)
-	_hint_label.add_theme_font_size_override("font_size", 18)
+	_hint_label.position = Vector2(16, 185)
+	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_label.add_theme_font_size_override("font_size", 16)
 	add_child(_hint_label)
 
+	# Tabbed Shop Panel
 	_shop_panel = PanelContainer.new()
-	_shop_panel.position = Vector2(20, 160)
+	_shop_panel.position = Vector2(16, 220)
 	_shop_panel.visible = false
-	var vbox := VBoxContainer.new()
-	var btn_mill := Button.new()
-	btn_mill.text = "Mua Nhà máy gỗ (60 Vàng)"
-	btn_mill.pressed.connect(func(): buy_sawmill_pressed.emit())
-	var btn_wc := Button.new()
-	btn_wc.text = "Mua Tiều phu (30 Vàng)"
-	btn_wc.pressed.connect(func(): buy_woodcutter_pressed.emit())
-	var btn_ore := Button.new()
-	btn_ore.text = "Mua Kho quặng & đá (60 Vàng)"
-	btn_ore.pressed.connect(func(): buy_ore_storage_pressed.emit())
-	var btn_miner := Button.new()
-	btn_miner.text = "Mua Thợ mỏ (35 Vàng)"
-	btn_miner.pressed.connect(func(): buy_miner_pressed.emit())
-	vbox.add_child(btn_mill)
-	vbox.add_child(btn_wc)
-	vbox.add_child(btn_ore)
-	vbox.add_child(btn_miner)
-	_shop_panel.add_child(vbox)
+	var tabs := TabContainer.new()
+	tabs.custom_minimum_size = Vector2(320, 240)
+
+	# Tab 1: Quân lính
+	var tab_army := VBoxContainer.new()
+	tab_army.name = "Quân lính"
+	_add_btn(tab_army, "⚔️ Tuyển Bộ binh (50 Vàng)", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY))
+	_add_btn(tab_army, "🏹 Tuyển Cung thủ (70 Vàng)", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER))
+	_add_btn(tab_army, "🐴 Tuyển Kỵ binh (100 Vàng)", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY))
+	tabs.add_child(tab_army)
+
+	# Tab 2: Khai thác
+	var tab_eco := VBoxContainer.new()
+	tab_eco.name = "Khai thác"
+	_add_btn(tab_eco, "🪚 Nhà máy gỗ (60 Vàng)", func(): buy_sawmill_pressed.emit())
+	_add_btn(tab_eco, "🪓 Thuê Tiều phu (30 Vàng)", func(): buy_woodcutter_pressed.emit())
+	_add_btn(tab_eco, "🏛️ Kho quặng & đá (60 Vàng)", func(): buy_ore_storage_pressed.emit())
+	_add_btn(tab_eco, "⛏️ Thuê Thợ mỏ (35 Vàng)", func(): buy_miner_pressed.emit())
+	tabs.add_child(tab_eco)
+
+	# Tab 3: Thành trì
+	var tab_build := VBoxContainer.new()
+	tab_build.name = "Thành trì"
+	_add_btn(tab_build, "🪵 Tường gỗ (5 Gỗ)", func(): select_building_pressed.emit("wall_wood"))
+	_add_btn(tab_build, "🚪 Cổng gỗ (40 Gỗ)", func(): select_building_pressed.emit("gate_wood"))
+	_add_btn(tab_build, "🗼 Tháp canh (40 Gỗ, 30 Đá)", func(): select_building_pressed.emit("watchtower"))
+	_add_btn(tab_build, "📦 Nhà kho (60 Gỗ)", func(): select_building_pressed.emit("warehouse"))
+	_add_btn(tab_build, "🪨 Xưởng đá (60 Gỗ, 40 Đá)", func(): select_building_pressed.emit("stoneworks"))
+	tabs.add_child(tab_build)
+
+	_shop_panel.add_child(tabs)
 	add_child(_shop_panel)
 	_refresh()
+
+
+func _add_btn(parent: Control, label_text: String, cb: Callable) -> void:
+	var b := Button.new()
+	b.text = label_text
+	b.pressed.connect(cb)
+	parent.add_child(b)
 
 
 func on_gold_changed(banked: int, pending: int) -> void:
@@ -74,8 +109,6 @@ func on_command_changed(cmd: int) -> void:
 			command_text = "Thủ"
 		CombatRules.Command.RETREAT:
 			command_text = "Rút"
-		CombatRules.Command.HARVEST:
-			command_text = "Thu thập"
 	_refresh()
 
 
@@ -86,7 +119,7 @@ func on_general_hp_changed(hp: int, max_hp: int) -> void:
 
 
 func on_army_changed(army: Army) -> void:
-	army_summary = "Bộ: %d/%d | Cung: %d/%d | Kỵ: %d/%d" % [
+	army_summary = "⚔️ %d/%d   🏹 %d/%d   🐴 %d/%d" % [
 		army.standing_count(CombatRules.UnitType.INFANTRY), army.count(CombatRules.UnitType.INFANTRY),
 		army.standing_count(CombatRules.UnitType.ARCHER), army.count(CombatRules.UnitType.ARCHER),
 		army.standing_count(CombatRules.UnitType.CAVALRY), army.count(CombatRules.UnitType.CAVALRY),
@@ -97,6 +130,8 @@ func on_army_changed(army: Army) -> void:
 func toggle_shop() -> void:
 	if _shop_panel != null:
 		_shop_panel.visible = not _shop_panel.visible
+
+
 func set_hint(text: String) -> void:
 	if _hint_label != null:
 		_hint_label.text = text
@@ -105,6 +140,8 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "Máu Tướng: %d/%d\nVàng giữ: %d | Vàng tạm: %d | Gỗ: %d | Đá: %d | Sắt: %d\nLệnh [1-Tiến, 2-Thủ, 3-Rút] | [B] Cửa hàng: %s\n%s" % [
-		general_hp, general_max_hp, banked_gold, pending_gold, wood_stored, stone_stored, iron_stored, command_text, army_summary
+	_info_label.text = "❤️ %d/%d   🪙 %d (+%d)\n🪵 %d   🪨 %d   ⛏️ %d\n%s\n🚩 %s [1-Tiến | 2-Thủ | 3-Rút]" % [
+		general_hp, general_max_hp, banked_gold, pending_gold,
+		wood_stored, stone_stored, iron_stored,
+		army_summary, command_text
 	]
