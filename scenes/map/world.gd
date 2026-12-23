@@ -236,7 +236,20 @@ func _physics_process(delta: float) -> void:
 			_confirm_place_building()
 		else:
 			sfx.play("sword")
-			general.try_attack(general.facing, _gather_enemy_dicts())
+			CombatFX.play_anim(general, "attack", true)
+			var hit_id := general.try_attack(general.facing, _gather_enemy_dicts())
+			if hit_id >= 0:
+				for camp in _camps:
+					for e in camp.enemies:
+						if e.unit_state.id == hit_id:
+							e.take_damage(General.BASE_DAMAGE)
+							_play_hit_fx(e, general.global_position)
+							CombatFX.spawn_damage_number(self, e.global_position, General.BASE_DAMAGE, Color(1.0, 0.85, 0.2))
+							CombatFX.spawn_hit_sparks(self, e.global_position, Color(1.0, 0.85, 0.3))
+							CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
+							if e.unit_state.is_down():
+								e.visible = false
+							break
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _placing_type != "":
 		_cancel_place_building()
 	elif Input.is_key_pressed(KEY_R) and _placing_type != "":
@@ -284,21 +297,17 @@ func _physics_process(delta: float) -> void:
 	_step_sky_and_clouds(delta)
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
-	var t := Time.get_ticks_msec() * 0.015
-	var gen_model := general.get_node_or_null("Model")
-	if gen_model != null:
-		gen_model.position.y = absf(sin(t)) * 0.18 if general.velocity.length_squared() > 0.1 else 0.0
+	var gen_moving := Vector2(general.velocity.x, general.velocity.z).length_squared() > 0.1
+	CombatFX.play_anim(general, "walk-loop" if gen_moving else "idle-loop")
 	for s in _soldier_nodes:
-		if s.visible and s.get_child_count() > 1:
-			var m := s.get_child(1) as Node3D
-			if m != null:
-				m.position.y = absf(sin(t + float(s.unit_state.id))) * 0.15 if s.velocity.length_squared() > 0.1 else 0.0
+		if s.visible:
+			var smov := Vector2(s.velocity.x, s.velocity.z).length_squared() > 0.1
+			CombatFX.play_anim(s, "walk-loop" if smov else "idle-loop")
 	for camp in _camps:
 		for e in camp.enemies:
-			if e.visible and e.get_child_count() > 1:
-				var m := e.get_child(1) as Node3D
-				if m != null:
-					m.position.y = absf(sin(t + float(e.unit_state.id))) * 0.15 if e.velocity.length_squared() > 0.1 else 0.0
+			if e.visible:
+				var emov := Vector2(e.velocity.x, e.velocity.z).length_squared() > 0.1
+				CombatFX.play_anim(e, "walk-loop" if emov else "idle-loop")
 	_step_resource_respawns(delta)
 
 
@@ -346,6 +355,7 @@ func _on_soldier_attacked(target_id: int, amount: int) -> void:
 				for s in _soldier_nodes:
 					if s.current_target_id == target_id:
 						attacker_pos = s.global_position
+						CombatFX.play_anim(s, "attack", true)
 						if s.unit_state.type == CombatRules.UnitType.ARCHER:
 							_spawn_arrow(s.global_position, e.global_position)
 							sfx.play("bow")
@@ -355,6 +365,9 @@ func _on_soldier_attacked(target_id: int, amount: int) -> void:
 						break
 				e.take_damage(amount)
 				_play_hit_fx(e, attacker_pos)
+				CombatFX.spawn_damage_number(self, e.global_position, amount, Color(1.0, 0.85, 0.2))
+				CombatFX.spawn_hit_sparks(self, e.global_position, Color(1.0, 0.85, 0.3))
+				CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
 				if e.unit_state.is_down():
 					e.visible = false
 				return
@@ -377,6 +390,8 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 	if target_id == 0 and general != null:
 		general.unit_state.take_damage(amount)
 		_play_hit_fx(general, general.global_position - general.facing)
+		CombatFX.spawn_damage_number(self, general.global_position, amount, Color(1.0, 0.25, 0.25))
+		CombatFX.spawn_hit_sparks(self, general.global_position, Color(1.0, 0.3, 0.2))
 		if hud != null:
 			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
 		if general.unit_state.is_down():
@@ -386,6 +401,9 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 		if s.unit_state.id == target_id:
 			s.unit_state.take_damage(amount)
 			_play_hit_fx(s, s.global_position)
+			CombatFX.spawn_damage_number(self, s.global_position, amount, Color(1.0, 0.25, 0.25))
+			CombatFX.spawn_hit_sparks(self, s.global_position, Color(1.0, 0.3, 0.2))
+			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 			if s.unit_state.is_down():
 				s.visible = false
 			if hud != null:
@@ -511,6 +529,7 @@ func _step_woodcutters(delta: float) -> void:
 			diff.y = 0
 			if diff.length() <= 1.5:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "chop")
 				var tree_node: Node3D = target_rn.get("node")
 				if tree_node != null and target_rn["remaining"] > 0:
 					tree_node.rotation.z = sin(Time.get_ticks_msec() * 0.035) * 0.08
@@ -526,7 +545,8 @@ func _step_woodcutters(delta: float) -> void:
 					wc["state"] = "TO_MILL"
 			else:
 				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "walk")
 		elif wc["state"] == "TO_MILL":
 			var diff := _sawmill_pos - n.global_position
 			diff.y = 0
@@ -540,7 +560,8 @@ func _step_woodcutters(delta: float) -> void:
 					hud._refresh()
 			else:
 				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "carry_walk")
 
 
 func _on_buy_ore_storage() -> void:
@@ -582,6 +603,7 @@ func _step_miners(delta: float) -> void:
 			diff.y = 0
 			if diff.length() <= 1.5:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "mine")
 				m["timer"] += delta
 				if m["timer"] >= 2.5:
 					m["timer"] = 0.0
@@ -593,7 +615,8 @@ func _step_miners(delta: float) -> void:
 					m["state"] = "TO_STORAGE"
 			else:
 				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "walk")
 		elif m["state"] == "TO_STORAGE":
 			var diff := _ore_storage_pos - n.global_position
 			diff.y = 0
@@ -608,7 +631,8 @@ func _step_miners(delta: float) -> void:
 					hud._refresh()
 			else:
 				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "carry_walk")
 
 
 func _deplete_resource_node(rn: Dictionary) -> void:
