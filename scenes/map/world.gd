@@ -477,6 +477,21 @@ func _on_buy_woodcutter() -> void:
 		hud.set_hint("Thiếu vàng (cần 30 Vàng)!")
 
 
+func _steer_worker_step(n: Node3D, dir: Vector3, speed: float, delta: float) -> void:
+	var cur_y := _ground_y(n.global_position.x, n.global_position.z)
+	var chosen := dir
+	var probe := n.global_position + dir * 1.5
+	if _ground_y(probe.x, probe.z) - cur_y > 1.2:
+		for deg in [45.0, -45.0, 90.0, -90.0]:
+			var cand := dir.rotated(Vector3.UP, deg_to_rad(deg))
+			var cp := n.global_position + cand * 1.5
+			if _ground_y(cp.x, cp.z) - cur_y <= 1.2:
+				chosen = cand
+				break
+	n.look_at(n.global_position + chosen, Vector3.UP)
+	n.global_position += chosen * speed * delta
+
+
 func _step_woodcutters(delta: float) -> void:
 	var t := Time.get_ticks_msec() * 0.015
 	for wc in _woodcutters:
@@ -510,8 +525,7 @@ func _step_woodcutters(delta: float) -> void:
 						_deplete_resource_node(target_rn)
 					wc["state"] = "TO_MILL"
 			else:
-				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
-				n.global_position += diff.normalized() * 4.5 * delta
+				_steer_worker_step(n, diff.normalized(), 4.5, delta)
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 		elif wc["state"] == "TO_MILL":
 			var diff := _sawmill_pos - n.global_position
@@ -525,8 +539,7 @@ func _step_woodcutters(delta: float) -> void:
 					hud.wood_stored = stockpile.stored("wood")
 					hud._refresh()
 			else:
-				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
-				n.global_position += diff.normalized() * 4.5 * delta
+				_steer_worker_step(n, diff.normalized(), 4.5, delta)
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 
 
@@ -579,8 +592,7 @@ func _step_miners(delta: float) -> void:
 						_deplete_resource_node(target_rn)
 					m["state"] = "TO_STORAGE"
 			else:
-				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
-				n.global_position += diff.normalized() * 4.5 * delta
+				_steer_worker_step(n, diff.normalized(), 4.5, delta)
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 		elif m["state"] == "TO_STORAGE":
 			var diff := _ore_storage_pos - n.global_position
@@ -595,8 +607,7 @@ func _step_miners(delta: float) -> void:
 					hud.iron_stored = stockpile.stored("iron_ore")
 					hud._refresh()
 			else:
-				n.look_at(n.global_position + diff.normalized(), Vector3.UP)
-				n.global_position += diff.normalized() * 4.5 * delta
+				_steer_worker_step(n, diff.normalized(), 4.5, delta)
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z) + absf(sin(t)) * 0.15
 
 

@@ -23,6 +23,7 @@ var has_gate: bool = false
 var cooldown_remaining: float = 0.0
 var _retarget_timer: float = 0.0
 var _target_unit: Dictionary = {}
+var _avoid_sign: float = 1.0
 
 
 func setup(p_id: int, kind: String, p_home: Vector3) -> void:
@@ -100,12 +101,13 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 			state = State.GUARD
 			velocity = Vector3.ZERO
 		else:
-			var hvel := diff.normalized() * move_speed
+			var steer := _steer_around_obstacles(diff.normalized())
+			var hvel := steer * move_speed
 			velocity.x = hvel.x
 			velocity.z = hvel.z
 			if not is_on_floor():
 				velocity.y -= 20.0 * delta
-			elif is_on_wall():
+			elif is_on_wall() and steer == diff.normalized():
 				velocity.y = 8.5
 			if is_inside_tree():
 				look_at(global_position + hvel.normalized(), Vector3.UP)
@@ -151,16 +153,33 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 		if next_pos.distance_to(camp_center) < camp_radius:
 			velocity = Vector3.ZERO
 		else:
-			var hvel := diff.normalized() * move_speed
+			var steer := _steer_around_obstacles(diff.normalized())
+			var hvel := steer * move_speed
 			velocity.x = hvel.x
 			velocity.z = hvel.z
 			if not is_on_floor():
 				velocity.y -= 20.0 * delta
-			elif is_on_wall():
+			elif is_on_wall() and steer == diff.normalized():
 				velocity.y = 8.5
 			if is_inside_tree():
 				look_at(global_position + hvel.normalized(), Vector3.UP)
 			move_and_slide()
+
+
+func _steer_around_obstacles(dir: Vector3) -> Vector3:
+	if not is_inside_tree() or dir.length_squared() < 0.0001:
+		return dir
+	var probe_xf := global_transform
+	probe_xf.origin.y += 0.9
+	if not test_move(probe_xf, dir * 1.3):
+		return dir
+	for a in [40.0, 75.0, 110.0]:
+		for s in [_avoid_sign, -_avoid_sign]:
+			var cand := dir.rotated(Vector3.UP, deg_to_rad(a * s))
+			if not test_move(probe_xf, cand * 1.3):
+				_avoid_sign = s
+				return cand
+	return dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
 
 
 func _pick_nearest_player_unit(player_units: Array) -> Dictionary:
