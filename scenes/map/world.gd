@@ -30,6 +30,7 @@ var _has_ore_storage: bool = false
 var _sawmill_pos: Vector3 = Vector3.ZERO
 var _ore_storage_pos: Vector3 = Vector3.ZERO
 var _placing_type: String = ""
+var _placing_rot: int = 0
 var _ghost_node: Node3D = null
 var _next_enemy_id: int = 100
 
@@ -216,6 +217,10 @@ func _physics_process(delta: float) -> void:
 			general.try_attack(general.facing, _gather_enemy_dicts())
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _placing_type != "":
 		_cancel_place_building()
+	elif Input.is_key_pressed(KEY_R) and _placing_type != "":
+		_placing_rot = 90 if _placing_rot == 0 else 0
+		if _ghost_node != null:
+			_ghost_node.rotation_degrees.y = float(_placing_rot)
 
 	_update_building_ghost()
 
@@ -605,7 +610,9 @@ func _on_select_building(b_type: String) -> void:
 		hud.toggle_shop()
 		hud.set_hint("Di chuột chọn vị trí, Chuột trái đặt, Chuột phải hủy")
 	var model_name := b_type
-	if b_type == "wall_wood": model_name = "wall_wood_post"
+	if b_type == "wall_wood":
+		_ghost_node = _place_wall_wood_4(Vector3.ZERO)
+		return
 	elif b_type == "watchtower": model_name = "watchtower_lv1"
 	_ghost_node = _place_glb("res://assets/models/%s.glb" % model_name, Vector3.ZERO)
 
@@ -631,26 +638,38 @@ func _hovered_grid_cell() -> Vector2i:
 	return Vector2i(clampi(int(round((hit.x + 19.0) / 2.0)), 0, 19), clampi(int(round((hit.z + 19.0) / 2.0)), 0, 19))
 
 
+func _placement_world_pos(b_type: String, cell: Vector2i, rot: int) -> Vector3:
+	var p := BaseGrid.cell_to_world(cell)
+	if b_type.begins_with("gate_"):
+		p += Vector3(1.0, 0.0, 0.0) if rot == 0 else Vector3(0.0, 0.0, 1.0)
+	return p
+
+
 func _update_building_ghost() -> void:
 	if _ghost_node == null or _placing_type == "":
 		return
 	var cell := _hovered_grid_cell()
-	_ghost_node.global_position = BaseGrid.cell_to_world(cell)
+	_ghost_node.global_position = _placement_world_pos(_placing_type, cell, _placing_rot)
 
 
 func _confirm_place_building() -> void:
 	var cell := _hovered_grid_cell()
-	var id := construction.start(_placing_type, cell, 0, stockpile, economy)
+	var id := construction.start(_placing_type, cell, _placing_rot, stockpile, economy)
 	if id > 0:
-		var wpos := BaseGrid.cell_to_world(cell)
+		var wpos := _placement_world_pos(_placing_type, cell, _placing_rot)
 		if _placing_type == "sawmill":
 			_sawmill_pos = wpos
 		elif _placing_type == "stoneworks":
 			_ore_storage_pos = wpos
 		var model_name := _placing_type
-		if _placing_type == "wall_wood": model_name = "wall_wood_post"
-		elif _placing_type == "watchtower": model_name = "watchtower_lv1"
-		_place_glb("res://assets/models/%s.glb" % model_name, BaseGrid.cell_to_world(cell))
+		if _placing_type == "wall_wood":
+			var wn := _place_wall_wood_4(wpos)
+			wn.rotation_degrees.y = float(_placing_rot)
+		else:
+			if _placing_type == "watchtower": model_name = "watchtower_lv1"
+			var bn := _place_glb("res://assets/models/%s.glb" % model_name, wpos)
+			if bn != null:
+				bn.rotation_degrees.y = float(_placing_rot)
 		if _placing_type == "watchtower":
 			_watchtowers.append({"pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0})
 		sfx.play("gold")
@@ -687,6 +706,17 @@ func _step_watchtowers(delta: float) -> void:
 			_play_hit_fx(best_e, wt["pos"])
 			if best_e.unit_state.is_down():
 				best_e.visible = false
+
+
+func _place_wall_wood_4(pos: Vector3) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = pos
+	add_child(holder)
+	for ox in [-0.75, -0.25, 0.25, 0.75]:
+		var p := _attach_glb(holder, "res://assets/models/wall_wood_post.glb")
+		if p != null:
+			p.position = Vector3(ox, 0, 0)
+	return holder
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:

@@ -54,32 +54,32 @@ func _ready() -> void:
 	_shop_panel.position = Vector2(16, 220)
 	_shop_panel.visible = false
 	var tabs := TabContainer.new()
-	tabs.custom_minimum_size = Vector2(320, 240)
+	tabs.custom_minimum_size = Vector2(380, 320)
 
 	# Tab 1: Quân lính
 	var tab_army := VBoxContainer.new()
 	tab_army.name = "Quân lính"
-	_add_btn(tab_army, "⚔️ Tuyển Bộ binh (50 Vàng)", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY))
-	_add_btn(tab_army, "🏹 Tuyển Cung thủ (70 Vàng)", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER))
-	_add_btn(tab_army, "🐴 Tuyển Kỵ binh (100 Vàng)", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY))
+	_add_btn(tab_army, "Tuyển Bộ binh (50 Vàng)", "soldier_infantry", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY))
+	_add_btn(tab_army, "Tuyển Cung thủ (70 Vàng)", "soldier_archer", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER))
+	_add_btn(tab_army, "Tuyển Kỵ binh (100 Vàng)", "soldier_cavalry", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY))
 	tabs.add_child(tab_army)
 
 	# Tab 2: Khai thác
 	var tab_eco := VBoxContainer.new()
 	tab_eco.name = "Khai thác"
-	_add_btn(tab_eco, "🪓 Thuê Tiều phu (30 Vàng)", func(): buy_woodcutter_pressed.emit())
-	_add_btn(tab_eco, "⛏️ Thuê Thợ mỏ (35 Vàng)", func(): buy_miner_pressed.emit())
+	_add_btn(tab_eco, "Thuê Tiều phu (30 Vàng)", "woodcutter", func(): buy_woodcutter_pressed.emit())
+	_add_btn(tab_eco, "Thuê Thợ mỏ (35 Vàng)", "miner", func(): buy_miner_pressed.emit())
 	tabs.add_child(tab_eco)
 
 	# Tab 3: Thành trì
 	var tab_build := VBoxContainer.new()
 	tab_build.name = "Thành trì"
-	_add_btn(tab_build, "🪵 Tường gỗ (5 Gỗ)", func(): select_building_pressed.emit("wall_wood"))
-	_add_btn(tab_build, "🚪 Cổng gỗ (40 Gỗ)", func(): select_building_pressed.emit("gate_wood"))
-	_add_btn(tab_build, "🗼 Tháp canh (40 Gỗ, 30 Đá)", func(): select_building_pressed.emit("watchtower"))
-	_add_btn(tab_build, "📦 Nhà kho (60 Gỗ)", func(): select_building_pressed.emit("warehouse"))
-	_add_btn(tab_build, "🪚 Xưởng cưa (60 Gỗ, 20 Đá)", func(): select_building_pressed.emit("sawmill"))
-	_add_btn(tab_build, "🪨 Xưởng đá (60 Gỗ, 40 Đá)", func(): select_building_pressed.emit("stoneworks"))
+	_add_btn(tab_build, "Tường gỗ (5 Gỗ)", "wall_wood_post", func(): select_building_pressed.emit("wall_wood"))
+	_add_btn(tab_build, "Cổng gỗ (40 Gỗ)", "gate_wood", func(): select_building_pressed.emit("gate_wood"))
+	_add_btn(tab_build, "Tháp canh (40 Gỗ, 30 Đá)", "watchtower_lv1", func(): select_building_pressed.emit("watchtower"))
+	_add_btn(tab_build, "Nhà kho (60 Gỗ)", "warehouse", func(): select_building_pressed.emit("warehouse"))
+	_add_btn(tab_build, "Xưởng cưa (60 Gỗ, 20 Đá)", "sawmill", func(): select_building_pressed.emit("sawmill"))
+	_add_btn(tab_build, "Xưởng đá (60 Gỗ, 40 Đá)", "stoneworks", func(): select_building_pressed.emit("stoneworks"))
 	tabs.add_child(tab_build)
 
 	_shop_panel.add_child(tabs)
@@ -87,11 +87,37 @@ func _ready() -> void:
 	_refresh()
 
 
-func _add_btn(parent: Control, label_text: String, cb: Callable) -> void:
+func _add_btn(parent: Control, label_text: String, model_name: String, cb: Callable) -> void:
+	var row := HBoxContainer.new()
+	var svc := SubViewportContainer.new()
+	svc.custom_minimum_size = Vector2(64, 64)
+	svc.stretch = true
+	var sv := SubViewport.new()
+	sv.own_world_3d = true
+	sv.transparent_bg = true
+	sv.size = Vector2i(64, 64)
+	var cam := Camera3D.new()
+	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood"]
+	cam.position = Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6)
+	cam.look_at(Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0), Vector3.UP)
+	sv.add_child(cam)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-45, 45, 0)
+	sv.add_child(light)
+	var path := "res://assets/models/%s.glb" % model_name
+	if ResourceLoader.exists(path):
+		var sc := load(path) as PackedScene
+		if sc != null:
+			sv.add_child(sc.instantiate())
+	svc.add_child(sv)
+	row.add_child(svc)
+
 	var b := Button.new()
 	b.text = label_text
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(cb)
-	parent.add_child(b)
+	row.add_child(b)
+	parent.add_child(row)
 
 
 func on_gold_changed(banked: int, pending: int) -> void:
