@@ -13,7 +13,7 @@ static func play_anim(node: Node3D, anim_name: String, force: bool = false) -> v
 		resolved = anim_name.replace("-loop", "")
 	if not ap.has_animation(resolved):
 		return
-	if resolved in ["idle", "idle-loop", "walk", "walk-loop", "carry_walk"]:
+	if resolved in ["idle", "idle-loop", "walk", "walk-loop", "carry_walk", "work"]:
 		var anim_res := ap.get_animation(resolved)
 		if anim_res != null and anim_res.loop_mode == Animation.LOOP_NONE:
 			anim_res.loop_mode = Animation.LOOP_LINEAR

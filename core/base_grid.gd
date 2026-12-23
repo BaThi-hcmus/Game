@@ -112,3 +112,37 @@ func has_exit() -> bool:
 				visited[nxt] = true
 				valid_starts.append(nxt)
 	return false
+
+
+static func line_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var dx := absi(b.x - a.x)
+	var dy := absi(b.y - a.y)
+	if dx >= dy:
+		var step_x := 1 if b.x >= a.x else -1
+		for x in range(a.x, b.x + step_x, step_x):
+			out.append(Vector2i(x, a.y))
+	else:
+		var step_y := 1 if b.y >= a.y else -1
+		for y in range(a.y, b.y + step_y, step_y):
+			out.append(Vector2i(a.x, y))
+	return out
+
+
+func can_move(id: int, new_cell: Vector2i, new_rot: int) -> Error:
+	if not _buildings.has(id) or id == 1:
+		return ERR_INVALID_PARAMETER
+	var old: Dictionary = _buildings[id].duplicate(true)
+	remove(id)
+	var err := can_place(old["type"], new_cell, new_rot)
+	place(id, old["type"], old["cell"], old["rot"])
+	return err
+
+
+func move_building(id: int, new_cell: Vector2i, new_rot: int) -> bool:
+	if can_move(id, new_cell, new_rot) != OK:
+		return false
+	var btype: String = _buildings[id]["type"]
+	remove(id)
+	place(id, btype, new_cell, new_rot)
+	return true

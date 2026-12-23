@@ -7,6 +7,12 @@ signal buy_ore_storage_pressed
 signal buy_miner_pressed
 signal recruit_pressed(unit_type: int)
 signal select_building_pressed(building_type: String)
+signal toggle_edit_mode_pressed
+signal edit_rotate_pressed
+signal edit_move_pressed
+signal edit_upgrade_pressed
+signal edit_delete_pressed
+signal craft_pressed(recipe: String, count: int)
 
 var banked_gold: int = 100
 var pending_gold: int = 0
@@ -17,6 +23,9 @@ var army_summary: String = "⚔️ 5/5   🏹 3/3   🐴 0/0"
 var wood_stored: int = 0
 var stone_stored: int = 0
 var iron_stored: int = 0
+var plank_stored: int = 0
+var block_stored: int = 0
+var ingot_stored: int = 0
 
 var _info_label: Label
 var _hint_label: Label
@@ -24,6 +33,9 @@ var _shop_panel: PanelContainer
 var _boss_box: VBoxContainer
 var _boss_bar: ProgressBar
 var _boss_label: Label
+var _edit_btn: Button
+var _edit_bar: PanelContainer
+var _edit_title: Label
 
 
 func _ready() -> void:
@@ -45,6 +57,12 @@ func _ready() -> void:
 	shop_btn.position = Vector2(16, 145)
 	shop_btn.pressed.connect(toggle_shop)
 	add_child(shop_btn)
+
+	_edit_btn = Button.new()
+	_edit_btn.text = "🛠️ Chỉnh sửa"
+	_edit_btn.position = Vector2(160, 145)
+	_edit_btn.pressed.connect(func(): toggle_edit_mode_pressed.emit())
+	add_child(_edit_btn)
 
 	_hint_label = Label.new()
 	_hint_label.position = Vector2(16, 185)
@@ -93,6 +111,17 @@ func _ready() -> void:
 	tab_build_scroll.add_child(tab_build)
 	tabs.add_child(tab_build_scroll)
 
+	# Tab 4: Chế biến (Xưởng)
+	var tab_craft := VBoxContainer.new()
+	tab_craft.name = "Chế biến"
+	_add_btn(tab_craft, "Chế 1 Ván (2 Gỗ → 1 Ván)", "item_plank", func(): craft_pressed.emit("plank", 1))
+	_add_btn(tab_craft, "Chế 5 Ván (10 Gỗ → 5 Ván)", "item_plank", func(): craft_pressed.emit("plank", 5))
+	_add_btn(tab_craft, "Chế 1 Đá khối (2 Đá → 1 K)", "item_stone_block", func(): craft_pressed.emit("stone_block", 1))
+	_add_btn(tab_craft, "Chế 5 Đá khối (10 Đá → 5 K)", "item_stone_block", func(): craft_pressed.emit("stone_block", 5))
+	_add_btn(tab_craft, "Luyện 1 Thỏi sắt (2 Quặng+1 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 1))
+	_add_btn(tab_craft, "Luyện 5 Thỏi sắt (10 Quặng+5 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 5))
+	tabs.add_child(tab_craft)
+
 	_shop_panel.add_child(tabs)
 	add_child(_shop_panel)
 
@@ -116,6 +145,33 @@ func _ready() -> void:
 	_boss_box.add_child(_boss_label)
 	_boss_box.add_child(_boss_bar)
 	add_child(_boss_box)
+
+	# Edit Mode Action Bar (bottom-center)
+	_edit_bar = PanelContainer.new()
+	_edit_bar.anchor_left = 0.5
+	_edit_bar.anchor_right = 0.5
+	_edit_bar.anchor_top = 1.0
+	_edit_bar.anchor_bottom = 1.0
+	_edit_bar.offset_left = -260
+	_edit_bar.offset_right = 260
+	_edit_bar.offset_top = -90
+	_edit_bar.offset_bottom = -20
+	_edit_bar.visible = false
+	var ev := VBoxContainer.new()
+	_edit_title = Label.new()
+	_edit_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ev.add_child(_edit_title)
+	var eh := HBoxContainer.new()
+	eh.alignment = BoxContainer.ALIGNMENT_CENTER
+	eh.add_theme_constant_override("separation", 8)
+	var br := Button.new(); br.text = "🔄 Xoay [R]"; br.pressed.connect(func(): edit_rotate_pressed.emit())
+	var bm := Button.new(); bm.text = "✋ Di chuyển [M]"; bm.pressed.connect(func(): edit_move_pressed.emit())
+	var bu := Button.new(); bu.text = "⬆️ Nâng cấp [U]"; bu.pressed.connect(func(): edit_upgrade_pressed.emit())
+	var bd := Button.new(); bd.text = "🗑️ Xóa [X]"; bd.pressed.connect(func(): edit_delete_pressed.emit())
+	eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bd)
+	ev.add_child(eh)
+	_edit_bar.add_child(ev)
+	add_child(_edit_bar)
 
 	_refresh()
 
@@ -192,6 +248,15 @@ func toggle_shop() -> void:
 		_shop_panel.visible = not _shop_panel.visible
 
 
+func set_edit_mode_ui(active: bool, selected_title: String = "") -> void:
+	if _edit_btn != null:
+		_edit_btn.text = "🛠️ Đang sửa [Esc]" if active else "🛠️ Chỉnh sửa"
+	if _edit_bar != null:
+		_edit_bar.visible = active and selected_title != ""
+		if _edit_bar.visible and _edit_title != null:
+			_edit_title.text = selected_title
+
+
 func set_boss_hp(hp: int, max_hp: int, show_bar: bool) -> void:
 	if _boss_box == null:
 		return
@@ -210,8 +275,9 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "❤️ %d/%d   🪙 %d (+%d)\n🪵 %d   🪨 %d   ⛏️ %d\n%s\n🚩 %s [1-Tiến | 2-Thủ | 3-Rút]" % [
+	_info_label.text = "❤️ %d/%d   🪙 %d (+%d)\n🪵 %d   🪨 %d   ⛏️ %d  |  🪵Ván %d   🧱ĐáK %d   ⛓️Thỏi %d\n%s\n🚩 %s [1-Tiến | 2-Thủ | 3-Rút]" % [
 		general_hp, general_max_hp, banked_gold, pending_gold,
 		wood_stored, stone_stored, iron_stored,
+		plank_stored, block_stored, ingot_stored,
 		army_summary, command_text
 	]

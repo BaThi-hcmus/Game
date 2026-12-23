@@ -33,6 +33,18 @@ var _ore_storage_pos: Vector3 = Vector3.ZERO
 var _placing_type: String = ""
 var _placing_rot: int = 0
 var _ghost_node: Node3D = null
+var _building_nodes: Dictionary = {}
+var _workshops: Dictionary = {
+	"plank": Workshop.new("plank", 1),
+	"stone_block": Workshop.new("stone_block", 1),
+	"iron_ingot": Workshop.new("iron_ingot", 1),
+}
+var _workshop_workers: Dictionary = {}
+var _edit_mode: bool = false
+var _selected_bid: int = -1
+var _moving_bid: int = -1
+var _drag_wall_start: Vector2i = Vector2i(-1, -1)
+var _prev_edit_keys: Dictionary = {}
 var _tgen: TerrainGen = null
 var _day_night: DayNight = DayNight.new()
 var _sky_mat: ProceduralSkyMaterial = null
@@ -62,6 +74,12 @@ func _ready() -> void:
 		hud.buy_miner_pressed.connect(_on_buy_miner)
 		hud.recruit_pressed.connect(_on_recruit_pressed)
 		hud.select_building_pressed.connect(_on_select_building)
+		hud.toggle_edit_mode_pressed.connect(_on_toggle_edit_mode)
+		hud.edit_rotate_pressed.connect(_on_edit_rotate)
+		hud.edit_move_pressed.connect(_on_edit_move)
+		hud.edit_upgrade_pressed.connect(_on_edit_upgrade)
+		hud.edit_delete_pressed.connect(_on_edit_delete)
+		hud.craft_pressed.connect(_on_craft_pressed)
 
 	if general != null:
 		general.position = Vector3(0, 0.2, 6.0)
@@ -76,10 +94,10 @@ func _ready() -> void:
 		hud.on_army_changed(army)
 		hud.on_command_changed(army_controller.current_command)
 
-	var auth := AuthOverlay.new()
-	add_child(auth)
-	get_tree().paused = true
-	auth.authenticated.connect(_on_authenticated)
+	# Auto-login as account "thi" for quick playtesting with saved progress
+	if not AccountManager.login("thi", "huynhbathi2006@")["ok"]:
+		AccountManager.register("thi", "huynhbathi2006@")
+	_on_authenticated("thi", AccountManager.save_path_for("thi"))
 
 
 func _spawn_environment_models() -> void:
@@ -89,6 +107,7 @@ func _spawn_environment_models() -> void:
 			m.name = "Model"
 	_place_glb("res://assets/models/camp_zone_ring.glb", CAMP_CENTER)
 	var th := _place_glb("res://assets/models/town_hall_lv1.glb", CAMP_CENTER)
+	_building_nodes[1] = th
 	_add_box_collider(th, Vector3(6.0, 4.0, 6.0))
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
@@ -238,9 +257,17 @@ func _physics_process(delta: float) -> void:
 			hud.toggle_shop()
 	elif Input.is_action_just_pressed("interact"):
 		_try_open_nearby_chest()
-	elif Input.is_action_just_pressed("attack"):
+	elif Input.is_action_just_pressed("attack") and get_viewport().gui_get_hovered_control() == null:
 		if _placing_type != "":
-			_confirm_place_building()
+			if _placing_type.begins_with("wall_"):
+				_drag_wall_start = _hovered_grid_cell()
+			else:
+				_confirm_place_building()
+		elif _edit_mode:
+			if _moving_bid > 0:
+				_confirm_move_building()
+			else:
+				_select_building_at_cursor()
 		else:
 			sfx.play("sword")
 			CombatFX.play_anim(general, "attack", true)
@@ -257,12 +284,26 @@ func _physics_process(delta: float) -> void:
 							if e.unit_state.is_down():
 								e.visible = false
 							break
-	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and _placing_type != "":
-		_cancel_place_building()
-	elif Input.is_key_pressed(KEY_R) and _placing_type != "":
-		_placing_rot = 90 if _placing_rot == 0 else 0
-		if _ghost_node != null:
-			_ghost_node.rotation_degrees.y = float(_placing_rot)
+	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _drag_wall_start.x >= 0 and _placing_type.begins_with("wall_"):
+		_confirm_drag_walls(_drag_wall_start, _hovered_grid_cell())
+		_drag_wall_start = Vector2i(-1, -1)
+	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _just_pressed_key(KEY_ESCAPE):
+		if _placing_type != "":
+			_cancel_place_building()
+		elif _moving_bid > 0:
+			_cancel_move_building()
+		elif _edit_mode:
+			_on_toggle_edit_mode()
+	elif _just_pressed_key(KEY_R):
+		if _placing_type != "":
+			_placing_rot = 90 if _placing_rot == 0 else 0
+			if _ghost_node != null: _ghost_node.rotation_degrees.y = float(_placing_rot)
+		elif _edit_mode and _selected_bid > 0:
+			_on_edit_rotate()
+	elif _edit_mode and _selected_bid > 0:
+		if _just_pressed_key(KEY_M): _on_edit_move()
+		elif _just_pressed_key(KEY_U): _on_edit_upgrade()
+		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
 
 	_update_building_ghost()
 
@@ -300,6 +341,7 @@ func _physics_process(delta: float) -> void:
 	_step_woodcutters(delta)
 	_step_miners(delta)
 	_step_watchtowers(delta)
+	_step_workshops(delta)
 	_step_gates()
 	_step_sky_and_clouds(delta)
 
@@ -726,10 +768,67 @@ func _placement_world_pos(b_type: String, cell: Vector2i, rot: int) -> Vector3:
 
 
 func _update_building_ghost() -> void:
-	if _ghost_node == null or _placing_type == "":
+	if _ghost_node == null:
+		return
+	var btype := _placing_type
+	if btype == "" and _moving_bid > 0 and construction.buildings.has(_moving_bid):
+		btype = construction.buildings[_moving_bid]["type"]
+	if btype == "":
 		return
 	var cell := _hovered_grid_cell()
-	_ghost_node.global_position = _placement_world_pos(_placing_type, cell, _placing_rot)
+	_ghost_node.global_position = _placement_world_pos(btype, cell, _placing_rot)
+
+
+func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl: int = 1) -> Node3D:
+	var n: Node3D = null
+	if btype == "wall_wood":
+		n = _place_wall_wood_4(wpos)
+	elif btype == "wall_stone":
+		n = _place_wall_stone_4(wpos)
+	else:
+		var mname := btype
+		if btype == "watchtower": mname = "watchtower_lv%d" % clampi(lvl, 1, 3)
+		elif btype == "town_hall": mname = "town_hall_lv%d" % clampi(lvl, 1, 3)
+		n = _place_glb("res://assets/models/%s.glb" % mname, wpos)
+	if n != null:
+		n.rotation_degrees.y = float(rot)
+		_building_nodes[id] = n
+	if btype in ["sawmill", "stoneworks", "smelter"] and not _workshop_workers.has(id):
+		var w_model := "carpenter" if btype == "sawmill" else ("stonemason" if btype == "stoneworks" else "smelter_worker")
+		var recipe := "plank" if btype == "sawmill" else ("stone_block" if btype == "stoneworks" else "iron_ingot")
+		var wn := _place_glb("res://assets/models/%s.glb" % w_model, wpos + Vector3(0, 0, 2.2))
+		if wn != null:
+			_workshop_workers[id] = {"node": wn, "type": btype, "recipe": recipe, "timer": 0.0}
+	return n
+
+
+func _place_wall_stone_4(pos: Vector3) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = pos
+	add_child(holder)
+	for ox in [-0.75, -0.25, 0.25, 0.75]:
+		var p := _attach_glb(holder, "res://assets/models/wall_stone_post.glb")
+		if p != null: p.position = Vector3(ox, 0, 0)
+	return holder
+
+
+func _confirm_drag_walls(a: Vector2i, b: Vector2i) -> void:
+	var cells := BaseGrid.line_cells(a, b)
+	var placed := 0
+	for c in cells:
+		var id := construction.start(_placing_type, c, _placing_rot, stockpile, economy)
+		if id > 0:
+			var wpos := _placement_world_pos(_placing_type, c, _placing_rot)
+			_spawn_building_visual(id, _placing_type, wpos, _placing_rot, 1)
+			placed += 1
+		else:
+			break
+	if placed > 0:
+		sfx.play("gold")
+		_sync_hud_resources()
+		if hud != null: hud.set_hint("Đã đặt %d ô tường!" % placed)
+		_auto_save()
+	_cancel_place_building()
 
 
 func _confirm_place_building() -> void:
@@ -741,29 +840,237 @@ func _confirm_place_building() -> void:
 			_sawmill_pos = wpos
 		elif _placing_type == "stoneworks":
 			_ore_storage_pos = wpos
-		var model_name := _placing_type
-		if _placing_type == "wall_wood":
-			var wn := _place_wall_wood_4(wpos)
-			wn.rotation_degrees.y = float(_placing_rot)
-			_add_box_collider(wn, Vector3(2.0, 3.0, 2.0))
-		else:
-			if _placing_type == "watchtower": model_name = "watchtower_lv1"
-			var bn := _place_glb("res://assets/models/%s.glb" % model_name, wpos)
-			if bn != null:
-				bn.rotation_degrees.y = float(_placing_rot)
-				_add_box_collider(bn, Vector3(2.0, 3.0, 2.0) if _placing_type == "wall_stone" else Vector3(4.5, 3.5, 4.5))
+		_spawn_building_visual(id, _placing_type, wpos, _placing_rot, 1)
 		if _placing_type == "watchtower":
-			_watchtowers.append({"pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0})
+			_watchtowers.append({"id": id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": 1})
 		sfx.play("gold")
-		if hud != null:
-			hud.wood_stored = stockpile.stored("wood")
-			hud.stone_stored = stockpile.stored("stone")
-			hud._refresh()
-			hud.set_hint("Đã đặt công trình!")
+		_sync_hud_resources()
+		if hud != null: hud.set_hint("Đã đặt công trình!")
 		_cancel_place_building()
 		_auto_save()
 	elif hud != null:
 		hud.set_hint("Không thể đặt ở đây hoặc thiếu tài nguyên!")
+
+
+func _sync_hud_resources() -> void:
+	if hud == null: return
+	hud.wood_stored = stockpile.stored("wood")
+	hud.stone_stored = stockpile.stored("stone")
+	hud.iron_stored = stockpile.stored("iron_ore")
+	hud.plank_stored = stockpile.stored("plank")
+	hud.block_stored = stockpile.stored("stone_block")
+	hud.ingot_stored = stockpile.stored("iron_ingot")
+	hud.on_gold_changed(economy.banked, economy.pending)
+
+
+func _has_building_type(btype: String) -> bool:
+	for id in construction.buildings.keys():
+		if construction.buildings[id]["type"] == btype:
+			return true
+	return false
+
+
+func _on_craft_pressed(recipe: String, count: int) -> void:
+	var req_b := "sawmill" if recipe == "plank" else ("stoneworks" if recipe == "stone_block" else "smelter")
+	if not _has_building_type(req_b):
+		if hud != null: hud.set_hint("Cần xây %s trước!" % req_b)
+		return
+	var ws: Workshop = _workshops[recipe]
+	if ws.enqueue(recipe, count, stockpile):
+		sfx.play("gold")
+		_sync_hud_resources()
+		if hud != null: hud.set_hint("Đang chế biến %d %s (hàng chờ: %d)!" % [count, recipe, ws.queue])
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Không đủ nguyên liệu hoặc hàng chờ đầy (tối đa 20)!")
+
+
+func _step_workshops(delta: float) -> void:
+	var changed := false
+	for r in _workshops.keys():
+		var ws: Workshop = _workshops[r]
+		if ws.queue > 0:
+			var prev_q := ws.queue
+			ws.update(delta, stockpile)
+			if ws.queue != prev_q:
+				changed = true
+
+	# Automatic workshop workers (carpenter, stonemason, smelter_worker)
+	for bid in _workshop_workers.keys():
+		var ww: Dictionary = _workshop_workers[bid]
+		var wn: Node3D = ww.get("node")
+		var b: Dictionary = construction.buildings.get(bid, {})
+		if b.is_empty() or b.get("ruined", false):
+			if wn != null: CombatFX.play_anim(wn, "idle")
+			continue
+		var rec_id: String = ww["recipe"]
+		var rinfo: Dictionary = Workshop.RECIPES[rec_id]
+		var out_id: String = rinfo["out"]
+		if stockpile.can_afford(rinfo["in"]) and stockpile.stored(out_id) < stockpile.capacity():
+			if wn != null: CombatFX.play_anim(wn, "work")
+			var interval: float = rinfo["times"].get(int(b.get("level", 1)), 4.0)
+			ww["timer"] += delta
+			if ww["timer"] >= interval:
+				ww["timer"] -= interval
+				if stockpile.spend(rinfo["in"]):
+					stockpile.add_stored(out_id, 1)
+					changed = true
+		else:
+			ww["timer"] = 0.0
+			if wn != null: CombatFX.play_anim(wn, "idle")
+
+	if changed:
+		sfx.play("hold")
+		_sync_hud_resources()
+
+
+func _on_toggle_edit_mode() -> void:
+	if _placing_type != "":
+		_cancel_place_building()
+	_edit_mode = not _edit_mode
+	_selected_bid = -1
+	_cancel_move_building()
+	if hud != null:
+		hud.set_edit_mode_ui(_edit_mode, "")
+		hud.set_hint("🛠️ Click công trình để Xoay/Di chuyển/Nâng cấp/Xóa" if _edit_mode else "")
+
+
+func _just_pressed_key(k: int) -> bool:
+	var now := Input.is_key_pressed(k)
+	var prev: bool = _prev_edit_keys.get(k, false)
+	_prev_edit_keys[k] = now
+	return now and not prev
+
+
+func _select_building_at_cursor() -> void:
+	var cell := _hovered_grid_cell()
+	var picked := -1
+	if construction.grid._cells.has(cell):
+		picked = int(construction.grid._cells[cell]["id"])
+	else:
+		var world_hit := BaseGrid.cell_to_world(cell)
+		var best_d := 3.5
+		for bid in _building_nodes.keys():
+			var bn: Node3D = _building_nodes[bid]
+			if is_instance_valid(bn):
+				var d := bn.global_position.distance_to(world_hit)
+				if d < best_d:
+					best_d = d
+					picked = int(bid)
+	if picked <= 0 or not construction.buildings.has(picked):
+		_selected_bid = -1
+		if hud != null: hud.set_edit_mode_ui(true, "")
+		return
+	_selected_bid = picked
+	if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
+		_play_hit_fx(_building_nodes[_selected_bid], _building_nodes[_selected_bid].global_position)
+	var b: Dictionary = construction.buildings[_selected_bid]
+	var title := "%s (Cấp %d)" % [b.get("type", ""), int(b.get("level", 1))]
+	if hud != null:
+		hud.set_edit_mode_ui(true, title)
+
+
+func _on_edit_rotate() -> void:
+	if _selected_bid <= 1: return
+	if construction.rotate_building(_selected_bid):
+		var b: Dictionary = construction.buildings[_selected_bid]
+		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
+		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
+			_building_nodes[_selected_bid].position = wpos
+			_building_nodes[_selected_bid].rotation_degrees.y = float(b["rot"])
+		sfx.play("hold")
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Không thể xoay ở vị trí này!")
+
+
+func _on_edit_move() -> void:
+	if _selected_bid <= 1 or not construction.buildings.has(_selected_bid):
+		if hud != null: hud.set_hint("Không thể di chuyển Nhà chính!")
+		return
+	_moving_bid = _selected_bid
+	var b: Dictionary = construction.buildings[_moving_bid]
+	_placing_rot = int(b["rot"])
+	if _building_nodes.has(_moving_bid) and is_instance_valid(_building_nodes[_moving_bid]):
+		_ghost_node = _building_nodes[_moving_bid]
+	if hud != null: hud.set_hint("Di chuột chọn vị trí mới, Chuột trái đặt, Chuột phải hủy")
+
+
+func _cancel_move_building() -> void:
+	if _moving_bid > 0 and construction.buildings.has(_moving_bid):
+		var b: Dictionary = construction.buildings[_moving_bid]
+		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
+		if _building_nodes.has(_moving_bid) and is_instance_valid(_building_nodes[_moving_bid]):
+			_building_nodes[_moving_bid].position = wpos
+			_building_nodes[_moving_bid].rotation_degrees.y = float(b["rot"])
+	_moving_bid = -1
+	_ghost_node = null
+
+
+func _confirm_move_building() -> void:
+	var cell := _hovered_grid_cell()
+	var b: Dictionary = construction.buildings.get(_moving_bid, {})
+	if construction.move_building(_moving_bid, cell, _placing_rot):
+		var wpos := _placement_world_pos(b["type"], cell, _placing_rot)
+		if _building_nodes.has(_moving_bid):
+			_building_nodes[_moving_bid].position = wpos
+			_building_nodes[_moving_bid].rotation_degrees.y = float(_placing_rot)
+		if b["type"] == "sawmill": _sawmill_pos = wpos
+		elif b["type"] == "stoneworks": _ore_storage_pos = wpos
+		for wt in _watchtowers:
+			if wt.get("id", -1) == _moving_bid: wt["pos"] = wpos
+		if _workshop_workers.has(_moving_bid):
+			var wwn: Node3D = _workshop_workers[_moving_bid].get("node")
+			if wwn != null: wwn.position = wpos + Vector3(0, 0, 2.2)
+		_moving_bid = -1
+		_ghost_node = null
+		sfx.play("gold")
+		if hud != null: hud.set_hint("Đã di chuyển công trình!")
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Vị trí mới không hợp lệ!")
+
+
+func _on_edit_upgrade() -> void:
+	if _selected_bid <= 0: return
+	if construction.upgrade(_selected_bid, stockpile, economy):
+		var b: Dictionary = construction.buildings[_selected_bid]
+		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
+			_building_nodes[_selected_bid].queue_free()
+		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
+		_spawn_building_visual(_selected_bid, b["type"], wpos, b["rot"], b["level"])
+		sfx.play("advance")
+		_sync_hud_resources()
+		if hud != null:
+			hud.set_edit_mode_ui(true, "%s (Cấp %d)" % [b["type"], int(b["level"])])
+			hud.set_hint("Đã nâng cấp thành công!")
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Chưa đủ tài nguyên hoặc cần Nhà chính cấp cao hơn!")
+
+
+func _on_edit_delete() -> void:
+	if _selected_bid <= 1:
+		if hud != null: hud.set_hint("Không thể xóa Nhà chính!")
+		return
+	if construction.demolish(_selected_bid, stockpile, economy):
+		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
+			_building_nodes[_selected_bid].queue_free()
+		_building_nodes.erase(_selected_bid)
+		if _workshop_workers.has(_selected_bid):
+			var wwn: Node3D = _workshop_workers[_selected_bid].get("node")
+			if is_instance_valid(wwn): wwn.queue_free()
+			_workshop_workers.erase(_selected_bid)
+		for i in range(_watchtowers.size() - 1, -1, -1):
+			if _watchtowers[i].get("id", -1) == _selected_bid:
+				_watchtowers.remove_at(i)
+		_selected_bid = -1
+		sfx.play("retreat")
+		_sync_hud_resources()
+		if hud != null:
+			hud.set_edit_mode_ui(true, "")
+			hud.set_hint("Đã xóa công trình (hoàn 50% tài nguyên)!")
+		_auto_save()
 
 
 func _step_watchtowers(delta: float) -> void:
@@ -1081,19 +1388,18 @@ func _on_authenticated(username: String, save_path: String) -> void:
 					var bid := construction.grid.can_place(bt, cell, rot)
 					if bid == OK:
 						var new_id := int(b.get("id", 100))
+						construction._next_id = maxi(construction._next_id, new_id + 1)
+						var default_paid: Dictionary = Construction.COSTS.get(bt, {}).get(1, {}).duplicate()
+						var saved_paid: Dictionary = b.get("paid", {})
+						if saved_paid.is_empty():
+							saved_paid = default_paid
 						construction.grid.place(new_id, bt, cell, rot)
-						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": int(b.get("level", 1)), "hp": 500, "max_hp": 500, "ruined": false, "build_left": 0.0, "paid": {}}
+						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": int(b.get("level", 1)), "hp": 500, "max_hp": 500, "ruined": false, "build_left": 0.0, "paid": saved_paid}
 						var wpos := _placement_world_pos(bt, cell, rot)
 						if bt == "sawmill": _sawmill_pos = wpos
 						elif bt == "stoneworks": _ore_storage_pos = wpos
-						var mname := bt if bt != "watchtower" else "watchtower_lv1"
-						if bt == "wall_wood":
-							var wn := _place_wall_wood_4(wpos)
-							wn.rotation_degrees.y = float(rot)
-						else:
-							var bn := _place_glb("res://assets/models/%s.glb" % mname, wpos)
-							if bn != null: bn.rotation_degrees.y = float(rot)
-						if bt == "watchtower": _watchtowers.append({"pos": wpos, "cooldown": 0.0})
+						_spawn_building_visual(new_id, bt, wpos, rot, int(b.get("level", 1)))
+						if bt == "watchtower": _watchtowers.append({"id": new_id, "pos": wpos, "cooldown": 0.0, "level": int(b.get("level", 1))})
 
 			# Restore workers
 			var wk: Dictionary = st.get("workers", {})
@@ -1105,10 +1411,7 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
 
 			if hud != null:
-				hud.wood_stored = stockpile.stored("wood")
-				hud.stone_stored = stockpile.stored("stone")
-				hud.iron_stored = stockpile.stored("iron_ore")
-				hud.on_gold_changed(economy.banked, economy.pending)
+				_sync_hud_resources()
 				hud.on_army_changed(army)
 		else:
 			_auto_save()
@@ -1138,7 +1441,7 @@ func _auto_save() -> void:
 		blist.append({
 			"id": id, "type": b["type"], "cell": [b["cell"].x, b["cell"].y],
 			"rot": b["rot"], "level": b["level"], "ruined": b["ruined"],
-			"build_left": b["build_left"], "queue": 0, "progress": 0.0
+			"build_left": b["build_left"], "paid": b.get("paid", {}), "queue": 0, "progress": 0.0
 		})
 	st["buildings"] = blist
 	st["workers"] = {"woodcutter": _woodcutters.size(), "miner": _miners.size()}

@@ -111,6 +111,35 @@ func upgrade(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 	if not buildings.has(id):
 		return false
 	var b: Dictionary = buildings[id]
+	if b["type"] == "wall_wood":
+		if town_hall_level() < 2:
+			return false
+		var wcost: Dictionary = COSTS["wall_stone"][1]
+		if not _pay(wcost, stockpile, economy):
+			return false
+		b["type"] = "wall_stone"
+		b["max_hp"] = MAX_HP["wall_stone"][1]
+		b["hp"] = b["max_hp"]
+		grid.remove(id)
+		grid.place(id, "wall_stone", b["cell"], b["rot"])
+		for k in wcost.keys():
+			b["paid"][k] = b["paid"].get(k, 0) + wcost[k]
+		return true
+	if b["type"] == "gate_wood":
+		if town_hall_level() < 2:
+			return false
+		var gcost: Dictionary = COSTS["gate_stone"][1]
+		if not _pay(gcost, stockpile, economy):
+			return false
+		b["type"] = "gate_stone"
+		b["max_hp"] = MAX_HP["gate_stone"][1]
+		b["hp"] = b["max_hp"]
+		grid.remove(id)
+		grid.place(id, "gate_stone", b["cell"], b["rot"])
+		for k in gcost.keys():
+			b["paid"][k] = b["paid"].get(k, 0) + gcost[k]
+		return true
+
 	var nxt: int = b["level"] + 1
 	if b["type"] != "town_hall" and nxt > town_hall_level():
 		return false
@@ -123,6 +152,27 @@ func upgrade(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 	for k in cost.keys():
 		b["paid"][k] = b["paid"].get(k, 0) + cost[k]
 	return true
+
+
+func move_building(id: int, new_cell: Vector2i, new_rot: int) -> bool:
+	if id == 1 or not buildings.has(id):
+		return false
+	if not grid.move_building(id, new_cell, new_rot):
+		return false
+	buildings[id]["cell"] = new_cell
+	buildings[id]["rot"] = new_rot
+	return true
+
+
+func rotate_building(id: int) -> bool:
+	if id == 1 or not buildings.has(id):
+		return false
+	var b: Dictionary = buildings[id]
+	var cur_rot := int(b["rot"])
+	var new_rot := (cur_rot + 90) % 360
+	if b["type"].begins_with("gate_"):
+		new_rot = 90 if (cur_rot % 180) == 0 else 0
+	return move_building(id, b["cell"], new_rot)
 
 
 func demolish(id: int, stockpile: Stockpile, economy: Economy) -> bool:
