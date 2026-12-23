@@ -1,8 +1,8 @@
 class_name RaidDirector
 extends RefCounted
 
-signal raid_warning(wave: int, countdown: float, directions: Array)
-signal raid_started(wave: int, groups: Array)
+signal raid_warning(wave: int, countdown: float, directions: Array, is_major: bool)
+signal raid_started(wave: int, groups: Array, is_major: bool)
 signal raid_group_due(group: Dictionary)
 signal raid_ended(won: bool, reward_gold: int)
 
@@ -20,6 +20,7 @@ var cooldown_left: float = 0.0
 
 var planned_groups: Array[Dictionary] = []
 var planned_directions: Array[int] = []
+var current_is_major: bool = false
 var last_budget: float = 30.0
 var cfg: Dictionary = {}
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -49,6 +50,24 @@ func max_enemies_for_wave(wave: int) -> int:
 	var per_w := int(me.get("per_wave", 2))
 	var cap_n := int(me.get("cap", 40))
 	return mini(base_n + per_w * maxi(1, wave), cap_n)
+
+
+func is_major_wave(wave: int = -1) -> bool:
+	var w := next_wave if wave <= 0 else wave
+	var interval := maxi(2, int(cfg.get("major_wave_interval", 3)))
+	return w >= interval and (w % interval) == 0
+
+
+func compute_raid_budget(garrison_power: float, total_power: float, wave: int = -1) -> float:
+	var w := next_wave if wave <= 0 else wave
+	if is_major_wave(w):
+		return compute_budget(maxf(garrison_power, total_power), w)
+	var min_b := float(cfg.get("min_budget", 30.0))
+	var mercy := float(cfg.get("mercy_mul", 0.6)) if mercy_active else 1.0
+	var normal_ratio := clampf(0.45 + 0.05 * float(maxi(1, w) - 1), 0.45, 0.70)
+	var home_p := maxf(45.0, garrison_power)
+	var raw := home_p * normal_ratio * difficulty_mul * adapt_mul * mercy
+	return clampf(maxf(min_b, raw), min_b, home_p * 0.85 * difficulty_mul * 1.3)
 
 
 func compute_budget(player_power: float, wave: int = -1) -> float:
@@ -161,24 +180,30 @@ func plan_groups(player_power: float, wave: int = -1, prechosen_dirs: Array[int]
 	return groups
 
 
-func trigger_warning(player_power: float, custom_warning_sec: float = -1.0) -> void:
+func trigger_warning(player_power: float, custom_warning_sec: float = -1.0, garrison_power: float = -1.0) -> void:
 	if state == State.ACTIVE or state == State.WARNING:
 		return
+	current_is_major = is_major_wave(next_wave)
 	var dcount := direction_count_for_wave(next_wave)
 	planned_directions = pick_directions(dcount)
-	last_budget = compute_budget(player_power, next_wave)
-	countdown = custom_warning_sec if custom_warning_sec >= 0.0 else float(cfg.get("warning_sec", 60.0))
+	var home_p := player_power if garrison_power < 0.0 else garrison_power
+	last_budget = compute_raid_budget(home_p, player_power, next_wave)
+	var default_w := float(cfg.get("major_warning_sec", 90.0)) if current_is_major else float(cfg.get("warning_sec", 60.0))
+	countdown = custom_warning_sec if custom_warning_sec >= 0.0 else default_w
 	state = State.WARNING
-	raid_warning.emit(next_wave, countdown, planned_directions)
+	raid_warning.emit(next_wave, countdown, planned_directions, current_is_major)
 
 
-func start_active(player_power: float) -> Array[Dictionary]:
+func start_active(player_power: float, garrison_power: float = -1.0) -> Array[Dictionary]:
 	if planned_directions.is_empty():
 		planned_directions = pick_directions(direction_count_for_wave(next_wave))
-	plan_groups(player_power, next_wave, planned_directions)
+	current_is_major = is_major_wave(next_wave)
+	var home_p := player_power if garrison_power < 0.0 else garrison_power
+	var eff_p := player_power if current_is_major else (compute_raid_budget(home_p, player_power, next_wave) / maxf(0.01, ratio_for_wave(next_wave) * difficulty_mul * adapt_mul * (float(cfg.get("mercy_mul", 0.6)) if mercy_active else 1.0)))
+	plan_groups(eff_p, next_wave, planned_directions)
 	state = State.ACTIVE
 	active_elapsed = 0.0
-	raid_started.emit(next_wave, planned_groups)
+	raid_started.emit(next_wave, planned_groups, current_is_major)
 	for g in planned_groups:
 		if float(g["delay"]) <= 0.001 and not bool(g["spawned"]):
 			g["spawned"] = true
@@ -186,23 +211,23 @@ func start_active(player_power: float) -> Array[Dictionary]:
 	return planned_groups
 
 
-func step(delta: float, player_power: float, hall_level: int) -> void:
+func step(delta: float, player_power: float, hall_level: int, garrison_power: float = -1.0) -> void:
 	play_time_sec += delta
 	if state == State.IDLE:
-		var min_sec := float(cfg.get("first_raid_min_play_sec", 300.0))
+		var min_sec := float(cfg.get("first_raid_min_play_sec", 450.0))
 		var min_pow := float(cfg.get("min_power", 60.0))
 		if play_time_sec >= min_sec and hall_level >= 2 and player_power >= min_pow:
-			trigger_warning(player_power)
+			trigger_warning(player_power, -1.0, garrison_power)
 	elif state == State.COOLDOWN:
 		cooldown_left = maxf(0.0, cooldown_left - delta)
 		if cooldown_left <= 0.0:
 			state = State.IDLE
 			if hall_level >= 2 and player_power >= float(cfg.get("min_power", 60.0)):
-				trigger_warning(player_power)
+				trigger_warning(player_power, -1.0, garrison_power)
 	elif state == State.WARNING:
 		countdown = maxf(0.0, countdown - delta)
 		if countdown <= 0.0:
-			start_active(player_power)
+			start_active(player_power, garrison_power)
 	elif state == State.ACTIVE:
 		active_elapsed += delta
 		for g in planned_groups:

@@ -813,9 +813,11 @@ func refresh_tactical_state(
 		var dnames: Array[String] = []
 		for d in raid.planned_directions:
 			dnames.append(GameCatalog.direction_name(int(d)))
-		raid_line = "⏳ SẮP TẬP KÍCH ĐỢT #%d: %.0fs (%s)" % [raid.next_wave, raid.countdown, ", ".join(dnames)]
+		var prefix := "🚨 ĐẠI TẬP KÍCH" if raid.current_is_major else "⏳ SẮP TẬP KÍCH"
+		raid_line = "%s ĐỢT #%d: %.0fs (%s)" % [prefix, raid.next_wave, raid.countdown, ", ".join(dnames)]
 	elif raid.state == RaidDirector.State.ACTIVE:
-		raid_line = "🔥 ĐANG TẬP KÍCH ĐỢT #%d: Còn %d quái!" % [raid.next_wave, raider_count]
+		var aprefix := "🚨 ĐẠI TẬP KÍCH" if raid.current_is_major else "🔥 ĐANG TẬP KÍCH"
+		raid_line = "%s ĐỢT #%d: Còn %d quái!" % [aprefix, raid.next_wave, raider_count]
 	elif raid.state == RaidDirector.State.COOLDOWN:
 		raid_line = "🛡️ Đã đẩy lùi quái (Đợt #%d sau %.0fs)" % [raid.next_wave, raid.cooldown_left]
 

@@ -2641,31 +2641,45 @@ func _on_alert_resolved(alert_id: int) -> void:
 		tactical_hud.show_alert_prompt(nxt, alive, false)
 
 
+func _home_defense_power() -> float:
+	var p := Power.building_power(construction.buildings)
+	for u in army.get_units():
+		if u.is_down():
+			continue
+		if not command_center.is_free_follower(u.id):
+			p += Power.unit_power(u.type, u.level, u.weapon_level, u.armor_level, u.id in command_center.lieutenants)
+	return p
+
+
 func _on_trigger_test_raid() -> void:
 	var p := Power.total_player_power(army, construction.buildings, command_center.lieutenants)
+	var hp := _home_defense_power()
 	if raid_director.state == RaidDirector.State.ACTIVE:
 		if hud != null: hud.set_hint("Đang có đợt tập kích diễn ra!")
 		return
 	raid_director.state = RaidDirector.State.IDLE
-	raid_director.trigger_warning(p, 15.0)
+	raid_director.trigger_warning(p, 15.0, hp)
 
 
 func _on_skip_raid_warning() -> void:
 	if raid_director.state == RaidDirector.State.WARNING:
 		var p := Power.total_player_power(army, construction.buildings, command_center.lieutenants)
-		raid_director.start_active(p)
+		raid_director.start_active(p, _home_defense_power())
 
 
-func _on_raid_warning(wave: int, cd: float, dirs: Array) -> void:
+func _on_raid_warning(wave: int, cd: float, dirs: Array, is_major: bool) -> void:
 	sfx.play("retreat")
 	var dnames: Array[String] = []
 	for d in dirs:
 		dnames.append(GameCatalog.direction_name(int(d)))
 	if hud != null:
-		hud.set_hint("⚠️ CẢNH BÁO TẬP KÍCH ĐỢT #%d từ %s sau %.0fs! Hãy bố trí Trạm gác & Đội canh [T]!" % [wave, ", ".join(dnames), cd])
+		if is_major:
+			hud.set_hint("🚨 CẢNH BÁO ĐẠI TẬP KÍCH ĐỢT #%d (QUÁI RẤT MẠNH) từ %s sau %.0fs! Chỉ huy hãy quay về ứng cứu!" % [wave, ", ".join(dnames), cd])
+		else:
+			hud.set_hint("⚠️ Quái tập kích nhỏ Đợt #%d từ %s sau %.0fs (Đồn Trưởng có thể tự lo liệu)." % [wave, ", ".join(dnames), cd])
 
 
-func _on_raid_started(wave: int, _groups: Array) -> void:
+func _on_raid_started(wave: int, _groups: Array, is_major: bool) -> void:
 	_raid_killed_count = 0
 	_raid_bldg_damage_taken = 0
 	_raid_start_alive = 0
@@ -2677,7 +2691,10 @@ func _on_raid_started(wave: int, _groups: Array) -> void:
 		_raid_start_bldg_hp += int(construction.buildings[bid].get("hp", 500))
 	sfx.play("retreat")
 	if hud != null:
-		hud.set_hint("🔥 QUÁI BẮT ĐẦU TẬP KÍCH THÀNH TRÌ – ĐỢT #%d!" % wave)
+		if is_major:
+			hud.set_hint("🔥 ĐẠI TẬP KÍCH ĐỢT #%d ĐÃ BẮT ĐẦU! Địch rất đông — Hãy đưa quân Viễn Chinh về cứu thành!" % wave)
+		else:
+			hud.set_hint("⚔️ Đợt tập kích #%d đã bắt đầu! Đồn Trưởng đang điều quân nghênh chiến." % wave)
 
 
 func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
@@ -2876,7 +2893,7 @@ func _on_raid_ended(_won: bool, _reward: int) -> void:
 
 func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_map: Dictionary) -> void:
 	var p_pow := Power.total_player_power(army, construction.buildings, command_center.lieutenants)
-	raid_director.step(delta, p_pow, construction.town_hall_level())
+	raid_director.step(delta, p_pow, construction.town_hall_level(), _home_defense_power())
 
 	if tactical_hud != null:
 		tactical_hud.update_edge_indicator(get_viewport().get_camera_3d())

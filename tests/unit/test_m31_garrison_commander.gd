@@ -347,3 +347,23 @@ func test_raider_attacks_nearest_between_building_and_soldier() -> void:
 	assert_eq(unit_hits[0], 9, "Raider attacks soldier when soldier is closer than building")
 	assert_eq(bldg_hits[0], 0)
 	raider.free()
+
+
+func test_normal_vs_major_raid_frequency_and_90s_warning() -> void:
+	var rd := RaidDirector.new(2026)
+	# Normal wave 1: scales against home garrison (80) rather than total expedition (240)
+	assert_false(rd.is_major_wave(1), "Wave 1 is normal raid")
+	var b_norm := rd.compute_raid_budget(80.0, 240.0, 1)
+	assert_true(b_norm < 60.0, "Normal wave stays manageable for GarrisonCommander (%.1f)" % b_norm)
+
+	rd.trigger_warning(240.0, -1.0, 80.0)
+	assert_almost_eq(rd.countdown, 60.0, 0.1, "Normal wave gives 60s warning")
+
+	# Major wave 3: scales against full player power and gives 90s early warning
+	rd.state = RaidDirector.State.IDLE
+	rd.next_wave = 3
+	assert_true(rd.is_major_wave(3), "Every 3rd wave is a Major Raid")
+	var b_maj := rd.compute_raid_budget(80.0, 240.0, 3)
+	assert_gt(b_maj, 100.0, "Major wave scales against total power (%.1f)" % b_maj)
+	rd.trigger_warning(240.0, -1.0, 80.0)
+	assert_almost_eq(rd.countdown, 90.0, 0.1, "Major wave gives 90s early warning for General to return")

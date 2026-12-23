@@ -1,7 +1,9 @@
 {
-  "first_raid_min_play_sec": 300,
-  "cooldown_sec": [300, 450],
+  "first_raid_min_play_sec": 450,
+  "cooldown_sec": [480, 660],
   "warning_sec": 60,
+  "major_warning_sec": 90,
+  "major_wave_interval": 3,
   "min_power": 60,
   "min_budget": 30,
   "ratio_start": 0.45,
