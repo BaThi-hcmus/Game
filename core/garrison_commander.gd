@@ -1,0 +1,376 @@
+class_name GarrisonCommander
+extends RefCounted
+
+signal appointed_or_upgraded(new_level: int)
+signal troops_dispatched(alert_id: int, unit_ids: Array, reason: String)
+signal sos_requested(alert: Dictionary, enemy_power: float, garrison_power: float)
+signal commander_downed
+signal commander_recovered
+
+enum State { UNAPPOINTED, STANDBY, ASSESSING, COMMANDING, DOWN }
+
+var level: int = 0 # 0 = Unappointed, 1..3 = Appointed
+var state: int = State.UNAPPOINTED
+var max_hp: int = 450
+var hp: int = 450
+var home_pos: Vector3 = Vector3(4.2, 0.0, 4.2)
+
+var reaction_timer: float = 0.0
+var decision_cooldown_timer: float = 0.0
+var sos_cooldown_timer: float = 0.0
+var attack_cooldown: float = 0.0
+var _last_sos_hall_low: bool = false
+var _recover_quiet_timer: float = 0.0
+var cfg: Dictionary = {}
+
+
+func _init(custom_cfg: Dictionary = {}) -> void:
+	if not custom_cfg.is_empty():
+		cfg = custom_cfg.duplicate(true)
+	elif FileAccess.file_exists("res://config/garrison.json"):
+		var parsed: Variant = JSON.parse_string(FileAccess.open("res://config/garrison.json", FileAccess.READ).get_as_text())
+		if parsed is Dictionary:
+			cfg = parsed
+
+
+func level_cfg(lvl: int = -1) -> Dictionary:
+	var target := level if lvl < 0 else lvl
+	var lvls: Dictionary = cfg.get("levels", {})
+	return lvls.get(str(clampi(target, 1, 3)), {})
+
+
+func is_appointed() -> bool:
+	return level >= 1
+
+
+func is_active() -> bool:
+	return level >= 1 and state != State.DOWN and state != State.UNAPPOINTED
+
+
+func reaction_delay() -> float:
+	if level <= 0:
+		return 999.0
+	return float(level_cfg(level).get("reaction_delay_sec", 10.0))
+
+
+func decision_cooldown() -> float:
+	if level <= 0:
+		return 999.0
+	return float(level_cfg(level).get("decision_cooldown_sec", 12.0))
+
+
+func max_commit_ratio() -> float:
+	if level <= 0:
+		return 0.0
+	return float(level_cfg(level).get("max_commit_ratio", 0.50))
+
+
+func cap_threshold() -> float:
+	if level <= 0:
+		return 0.0
+	return float(level_cfg(level).get("cap_threshold", 0.50))
+
+
+func max_fronts() -> int:
+	if level <= 0:
+		return 0
+	return int(level_cfg(level).get("max_fronts", 1))
+
+
+func dispatch_speed_mul() -> float:
+	if level <= 0:
+		return 1.0
+	return float(level_cfg(level).get("dispatch_speed_mul", 1.0))
+
+
+func aura_multipliers(unit_pos: Vector3, hall_pos: Vector3 = Vector3.ZERO) -> Dictionary:
+	if not is_active() or level < 2:
+		return {"dmg_mul": 1.0, "dr_mul": 1.0}
+	var lc := level_cfg(level)
+	var r := float(lc.get("aura_radius", 45.0))
+	if Vector2(unit_pos.x - hall_pos.x, unit_pos.z - hall_pos.z).length() <= r + 0.01:
+		return {
+			"dmg_mul": float(lc.get("aura_dmg_mul", 1.0)),
+			"dr_mul": float(lc.get("aura_dr_mul", 1.0)),
+		}
+	return {"dmg_mul": 1.0, "dr_mul": 1.0}
+
+
+func next_upgrade_info() -> Dictionary:
+	if level >= 3:
+		return {}
+	return level_cfg(level + 1)
+
+
+func appoint_or_upgrade(
+	hall_level: int,
+	built_types: Array,
+	economy: Economy,
+	stockpile: Stockpile
+) -> Dictionary:
+	if level >= 3:
+		return {"ok": false, "reason": "Đồn Trưởng đã đạt cấp tối đa (Cấp 3)!"}
+	var nxt := level + 1
+	var lc := level_cfg(nxt)
+	if lc.is_empty():
+		return {"ok": false, "reason": "Thiếu cấu hình Đồn Trưởng!"}
+
+	var req_hall := int(lc.get("min_hall_level", 1))
+	if hall_level < req_hall:
+		return {"ok": false, "reason": "Cần nâng cấp Nhà chính lên Cấp %d trước!" % req_hall}
+
+	var req_b := str(lc.get("require_building", ""))
+	if req_b != "" and not (req_b in built_types):
+		return {"ok": false, "reason": "Cần xây %s trong thành trước!" % GameCatalog.building_name(req_b)}
+
+	var cost: Dictionary = lc.get("cost", {}).duplicate()
+	var gold_cost := int(cost.get("gold", 0))
+	cost.erase("gold")
+
+	if economy == null or economy.banked < gold_cost:
+		return {"ok": false, "reason": "Cần %d Vàng để bổ nhiệm/nâng cấp Đồn Trưởng Cấp %d!" % [gold_cost, nxt]}
+	if stockpile == null or not stockpile.can_afford(cost):
+		return {"ok": false, "reason": "Không đủ Ván gỗ / Đá khối / Thỏi sắt để nâng cấp Đồn Trưởng Cấp %d!" % nxt}
+
+	if gold_cost > 0:
+		economy.spend(gold_cost)
+	if not cost.is_empty():
+		stockpile.spend(cost)
+
+	level = nxt
+	max_hp = int(lc.get("hp", 450))
+	hp = max_hp
+	if state == State.UNAPPOINTED:
+		state = State.STANDBY
+	appointed_or_upgraded.emit(level)
+	return {"ok": true, "reason": "🎖️ Đã bổ nhiệm/nâng cấp %s (Cấp %d)!" % [str(lc.get("name", "")), level]}
+
+
+func take_damage(amount: int) -> void:
+	if not is_active() or amount <= 0:
+		return
+	hp = maxi(0, hp - amount)
+	if hp <= 0:
+		state = State.DOWN
+		reaction_timer = 0.0
+		decision_cooldown_timer = 0.0
+		_recover_quiet_timer = 0.0
+		commander_downed.emit()
+
+
+func recover_after_battle() -> void:
+	if level <= 0:
+		return
+	hp = max_hp
+	if state == State.DOWN:
+		state = State.STANDBY
+		reaction_timer = 0.0
+		decision_cooldown_timer = 0.0
+		_last_sos_hall_low = false
+		commander_recovered.emit()
+
+
+func step_recovery(delta: float, threats_in_city: bool) -> void:
+	if level <= 0 or state != State.DOWN:
+		return
+	if threats_in_city:
+		_recover_quiet_timer = 0.0
+		return
+	_recover_quiet_timer += delta
+	if _recover_quiet_timer >= 5.0:
+		recover_after_battle()
+
+
+func step_ai(
+	delta: float,
+	alerts: Array,
+	command_center: CommandCenter,
+	army: Army,
+	unit_positions: Dictionary,
+	tower_power_near_fn: Callable = Callable(),
+	town_hall_hp_frac: float = 1.0
+) -> void:
+	if sos_cooldown_timer > 0.0:
+		sos_cooldown_timer = maxf(0.0, sos_cooldown_timer - delta)
+	if attack_cooldown > 0.0:
+		attack_cooldown = maxf(0.0, attack_cooldown - delta)
+
+	if not is_active():
+		return
+
+	var max_alert_r := float(cfg.get("alert_radius_from_hall", 95.0))
+	var valid_alerts: Array[Dictionary] = []
+	for a_var in alerts:
+		var a: Dictionary = a_var
+		if bool(a.get("resolved", false)):
+			continue
+		var apos: Vector3 = a.get("pos", Vector3.ZERO)
+		if Vector2(apos.x, apos.z).length() <= max_alert_r:
+			valid_alerts.append(a)
+
+	if valid_alerts.is_empty():
+		if state == State.ASSESSING or state == State.COMMANDING:
+			state = State.STANDBY
+			reaction_timer = 0.0
+			decision_cooldown_timer = 0.0
+			_last_sos_hall_low = false
+		return
+
+	if state == State.STANDBY:
+		state = State.ASSESSING
+		reaction_timer = reaction_delay()
+		return
+
+	if state == State.ASSESSING:
+		reaction_timer -= delta
+		if reaction_timer > 0.0:
+			return
+		state = State.COMMANDING
+		decision_cooldown_timer = decision_cooldown()
+		_execute_dispatch(valid_alerts, command_center, army, unit_positions, tower_power_near_fn, town_hall_hp_frac)
+		return
+
+	if state == State.COMMANDING:
+		decision_cooldown_timer -= delta
+		if decision_cooldown_timer <= 0.0:
+			decision_cooldown_timer = decision_cooldown()
+			_execute_dispatch(valid_alerts, command_center, army, unit_positions, tower_power_near_fn, town_hall_hp_frac)
+
+
+func _execute_dispatch(
+	valid_alerts: Array[Dictionary],
+	command_center: CommandCenter,
+	army: Army,
+	unit_positions: Dictionary,
+	tower_power_near_fn: Callable,
+	town_hall_hp_frac: float
+) -> void:
+	if command_center == null or army == null:
+		return
+
+	# Sort alerts: Town Hall direct attack first, then highest level, then closest to Town Hall
+	valid_alerts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ah := bool(a.get("hitting_hall", false))
+		var bh := bool(b.get("hitting_hall", false))
+		if ah != bh:
+			return ah
+		if int(a.get("level", 0)) != int(b.get("level", 0)):
+			return int(a.get("level", 0)) > int(b.get("level", 0))
+		return Vector3(a["pos"]).length_squared() < Vector3(b["pos"]).length_squared()
+	)
+
+	var fronts := mini(max_fronts(), valid_alerts.size())
+	var active_fronts: Array[Dictionary] = []
+	var total_enemy_pow := 0.0
+	var any_hitting_hall := false
+	for i in range(fronts):
+		var a := valid_alerts[i]
+		active_fronts.append(a)
+		total_enemy_pow += float(a.get("enemy_power", 6.0))
+		if bool(a.get("hitting_hall", false)):
+			any_hitting_hall = true
+
+	# Gather ONLY Garrison units (never Expedition units, never manual-overridden units, never Guard Squad unless Lv3 emergency)
+	var garrison_units: Array[UnitState] = []
+	var available_garrison: Array[UnitState] = []
+	var total_garrison_pow := 0.0
+	for u in army.get_units():
+		if u.is_down():
+			continue
+		var t := command_center.ensure_unit_task(u.id)
+		if int(t.get("pool", CommandCenter.Pool.GARRISON)) != CommandCenter.Pool.GARRISON:
+			continue
+		var upow := Power.unit_power(u.type, u.level, u.weapon_level, u.armor_level, u.id in command_center.lieutenants)
+		garrison_units.append(u)
+		total_garrison_pow += upow
+		if not bool(t.get("manual_override", false)) and int(t.get("state", CommandCenter.AssignState.GARRISON)) != CommandCenter.AssignState.RESPOND:
+			available_garrison.append(u)
+
+	var tower_pow := float(tower_power_near_fn.call(active_fronts[0]["pos"])) if tower_power_near_fn.is_valid() else 0.0
+	var eff_garrison_pow := maxf(1.0, total_garrison_pow + tower_pow)
+	var pressure_r := total_enemy_pow / eff_garrison_pow
+
+	var max_allowed := int(floor(float(garrison_units.size()) * max_commit_ratio() + 0.0001))
+	if max_allowed == 0 and not garrison_units.is_empty():
+		max_allowed = 1
+	if any_hitting_hall:
+		max_allowed = garrison_units.size()
+
+	var already_responding := 0
+	for u in garrison_units:
+		var t := command_center.ensure_unit_task(u.id)
+		if int(t.get("state", CommandCenter.AssignState.GARRISON)) == CommandCenter.AssignState.RESPOND:
+			already_responding += 1
+	var budget_slots := maxi(0, max_allowed - already_responding)
+
+	var want_total := 0
+	var need_sos := false
+	if any_hitting_hall or town_hall_hp_frac < 0.60 or pressure_r > cap_threshold():
+		want_total = budget_slots
+		need_sos = true
+	elif pressure_r <= 0.40:
+		# Send a small balanced force ~1.35x enemy power (at least 2 if available)
+		var target_pow := total_enemy_pow * 1.35
+		var acc_pow := 0.0
+		var need_cnt := 0
+		for u in available_garrison:
+			acc_pow += Power.unit_power(u.type, u.level, u.weapon_level, u.armor_level, false)
+			need_cnt += 1
+			if need_cnt >= 2 and acc_pow >= target_pow:
+				break
+		want_total = mini(budget_slots, maxi(mini(2, available_garrison.size()), need_cnt))
+	else:
+		var commit_frac := minf(max_commit_ratio(), 1.25 * pressure_r)
+		var target_commit := int(ceil(float(garrison_units.size()) * commit_frac))
+		want_total = mini(budget_slots, maxi(0, target_commit - already_responding))
+
+	if want_total > 0 and not available_garrison.is_empty():
+		var used_ids: Dictionary = {}
+		for fi in range(active_fronts.size()):
+			var fa := active_fronts[fi]
+			var f_share := float(fa.get("enemy_power", 6.0)) / maxf(1.0, total_enemy_pow)
+			var f_want := want_total if fi == active_fronts.size() - 1 else maxi(1, int(round(float(want_total) * f_share)))
+			f_want = mini(f_want, want_total)
+			var pool_left: Array[UnitState] = []
+			for u in available_garrison:
+				if not used_ids.has(u.id):
+					pool_left.append(u)
+			var picked := command_center.pick_responders(f_want, 0, fa["pos"], pool_left, unit_positions, [], true)
+			if not picked.is_empty():
+				for pid in picked:
+					used_ids[pid] = true
+				command_center.dispatch_to_alert(int(fa["id"]), fa["pos"], picked)
+				want_total -= picked.size()
+				troops_dispatched.emit(int(fa["id"]), picked, "Đồn Trưởng Cấp %d điều %d quân Đồn trú" % [level, picked.size()])
+
+	var hall_crit := town_hall_hp_frac < 0.40 and not _last_sos_hall_low
+	if need_sos and (sos_cooldown_timer <= 0.0 or hall_crit):
+		sos_cooldown_timer = float(cfg.get("sos_cooldown_sec", 35.0))
+		if town_hall_hp_frac < 0.40:
+			_last_sos_hall_low = true
+		sos_requested.emit(active_fronts[0], total_enemy_pow, eff_garrison_pow)
+
+
+func to_save_dict() -> Dictionary:
+	return {
+		"level": level,
+		"hp": hp,
+		"max_hp": max_hp,
+		"state": "DOWN" if state == State.DOWN else ("UNAPPOINTED" if level <= 0 else "STANDBY"),
+	}
+
+
+func load_save_dict(d: Dictionary) -> void:
+	level = clampi(int(d.get("level", 0)), 0, 3)
+	if level <= 0:
+		state = State.UNAPPOINTED
+		max_hp = 450
+		hp = 450
+		return
+	var lc := level_cfg(level)
+	max_hp = int(lc.get("hp", 450))
+	hp = clampi(int(d.get("hp", max_hp)), 0, max_hp)
+	state = State.DOWN if (str(d.get("state", "")) == "DOWN" or hp <= 0) else State.STANDBY
+	reaction_timer = 0.0
+	decision_cooldown_timer = 0.0
+	sos_cooldown_timer = 0.0

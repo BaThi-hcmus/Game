@@ -130,7 +130,8 @@ func assign_builders(
 	building_positions: Dictionary,
 	builder_positions: Array,
 	enemies: Array,
-	raid_active: bool = false
+	raid_active: bool = false,
+	current_assignments: Array = []
 ) -> Dictionary:
 	var assignments: Dictionary = {}
 	for bi in range(builder_positions.size()):
@@ -141,7 +142,9 @@ func assign_builders(
 	var danger_r := float(cfg.get("danger_radius", 20.0))
 	var safe_auto_r := float(cfg.get("safe_radius_auto", 40.0))
 
+	var cand_by_id: Dictionary = {}
 	var candidates: Array[Dictionary] = []
+	var max_priority_tier := 0
 	for bid in buildings.keys():
 		var b: Dictionary = buildings[bid]
 		if float(b.get("build_left", 0.0)) > 0.0:
@@ -158,34 +161,61 @@ func assign_builders(
 		var check_r := danger_r if (not raid_active or is_manual) else safe_auto_r
 		if not is_site_safe(bpos, enemies, check_r):
 			continue
-		candidates.append({
+		var sc := priority_score(b, bpos)
+		var tier := 2 if is_manual else (1 if int(bid) == 1 else 0)
+		max_priority_tier = maxi(max_priority_tier, tier)
+		var c_entry := {
 			"id": int(bid),
 			"type": str(b.get("type", "")),
 			"pos": bpos,
-			"score": priority_score(b, bpos),
-		})
+			"score": sc,
+			"tier": tier,
+		}
+		candidates.append(c_entry)
+		cand_by_id[int(bid)] = c_entry
 
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return float(a["score"]) > float(b["score"])
+		if int(a["id"]) != int(b["id"]) and absf(float(a["score"]) - float(b["score"])) > 0.001:
+			return float(a["score"]) > float(b["score"])
+		return int(a["id"]) < int(b["id"])
 	)
 
+	var assigned_counts: Dictionary = {}
 	var free_builders: Array[int] = []
+
+	# 1. Keep sticky assignments so builders finish their current wall/building instead of ping-ponging
 	for bi in range(builder_positions.size()):
+		var cur_bid := int(current_assignments[bi]) if bi < current_assignments.size() else -1
+		if cur_bid > 0 and cand_by_id.has(cur_bid):
+			var c_info: Dictionary = cand_by_id[cur_bid]
+			var cap := worker_cap_for(str(c_info["type"]))
+			var cur_cnt := int(assigned_counts.get(cur_bid, 0))
+			if cur_cnt < cap and int(c_info["tier"]) >= max_priority_tier:
+				assignments[bi] = cur_bid
+				assigned_counts[cur_bid] = cur_cnt + 1
+				continue
 		free_builders.append(bi)
 
+	# 2. Assign remaining free builders to highest-priority targets with open slots
 	for cand in candidates:
 		if free_builders.is_empty():
 			break
+		var bid := int(cand["id"])
 		var cap := worker_cap_for(str(cand["type"]))
+		var already := int(assigned_counts.get(bid, 0))
+		var need := maxi(0, cap - already)
+		if need <= 0:
+			continue
 		var cpos: Vector3 = cand["pos"]
 		free_builders.sort_custom(func(i1: int, i2: int) -> bool:
 			return builder_positions[i1].distance_to(cpos) < builder_positions[i2].distance_to(cpos)
 		)
-		var take := mini(cap, free_builders.size())
+		var take := mini(need, free_builders.size())
 		for t in range(take):
 			var chosen_bi: int = free_builders[0]
 			free_builders.remove_at(0)
-			assignments[chosen_bi] = int(cand["id"])
+			assignments[chosen_bi] = bid
+			assigned_counts[bid] = int(assigned_counts.get(bid, 0)) + 1
 
 	return assignments
 

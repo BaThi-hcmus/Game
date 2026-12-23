@@ -291,14 +291,39 @@ func step_raid(delta: float, player_units: Array, target_buildings: Array) -> vo
 
 	var cur_pos := global_position if is_inside_tree() else position
 
-	# 1. Check nearby player units/defenders within 11m (or attack_range)
-	var near_u := _pick_nearest_player_unit(player_units)
-	var engage_r := maxf(11.0, attack_range + 1.0)
-	if not near_u.is_empty() and cur_pos.distance_to(near_u.get("position", Vector3.ZERO)) <= engage_r:
-		var tpos: Vector3 = near_u.get("position", Vector3.ZERO)
-		var tradius: float = float(near_u.get("radius", 0.4))
-		var ttype: int = int(near_u.get("type", CombatRules.UnitType.NONE))
-		var tid: int = int(near_u.get("id", -1))
+	# 1. Find nearest alive soldier/general by edge distance
+	var best_u: Dictionary = {}
+	var best_u_edge := INF
+	for u in player_units:
+		if int(u.get("hp", 0)) <= 0:
+			continue
+		var upos: Vector3 = u.get("position", Vector3.ZERO)
+		var urad: float = float(u.get("radius", 0.4))
+		var u_edge := maxf(0.0, cur_pos.distance_to(upos) - urad)
+		if u_edge < best_u_edge:
+			best_u_edge = u_edge
+			best_u = u
+
+	# 2. Find nearest intact building/wall/gate by edge distance
+	var best_b: Dictionary = {}
+	var best_b_edge := INF
+	for b in target_buildings:
+		if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
+			continue
+		var bpos: Vector3 = b.get("pos", Vector3.ZERO)
+		var brad: float = float(b.get("radius", 1.8))
+		var b_edge := maxf(0.0, cur_pos.distance_to(bpos) - brad)
+		if b_edge < best_b_edge:
+			best_b_edge = b_edge
+			best_b = b
+
+	# Attack whichever is strictly closer (soldier or building/wall)!
+	var target_is_unit := (not best_u.is_empty()) and (best_b.is_empty() or best_u_edge <= best_b_edge)
+	if target_is_unit:
+		var tpos: Vector3 = best_u.get("position", Vector3.ZERO)
+		var tradius: float = float(best_u.get("radius", 0.4))
+		var ttype: int = int(best_u.get("type", CombatRules.UnitType.NONE))
+		var tid: int = int(best_u.get("id", -1))
 		if CombatRules.in_range(cur_pos, tpos, tradius, attack_range):
 			state = State.ATTACK
 			velocity = Vector3.ZERO
@@ -311,20 +336,6 @@ func step_raid(delta: float, player_units: Array, target_buildings: Array) -> vo
 			var diff := Vector3(tpos.x - cur_pos.x, 0.0, tpos.z - cur_pos.z)
 			_apply_ground_move(diff.normalized(), delta)
 		return
-
-	# 2. Otherwise march toward & attack highest-value nearby stronghold building
-	var best_b: Dictionary = {}
-	var best_score := INF
-	for b in target_buildings:
-		if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
-			continue
-		var bpos: Vector3 = b.get("pos", Vector3.ZERO)
-		var prio := float(b.get("priority", 1.0))
-		var d := cur_pos.distance_to(bpos)
-		var score := d - prio * 1.8
-		if score < best_score:
-			best_score = score
-			best_b = b
 
 	if best_b.is_empty():
 		var to_center := Vector3(-cur_pos.x, 0.0, -cur_pos.z)

@@ -13,6 +13,10 @@ signal trigger_test_raid_requested
 signal skip_raid_warning_requested
 signal repair_all_requested
 signal modal_opened
+signal appoint_or_upgrade_commander_requested
+signal set_expedition_count_requested(unit_type: int, count: int)
+signal recall_expedition_requested
+signal sos_retreat_to_camp_requested
 
 
 class MiniMapCanvas extends Control:
@@ -75,10 +79,17 @@ var _edge_arrow_label: Label
 
 var _modal_backdrop: ColorRect
 var _command_panel: PanelContainer
+var _commander_status_label: Label
+var _commander_btn: Button
+var _exp_labels: Dictionary = {}
+var _exp_counts: Dictionary = {1: 0, 2: 0, 3: 0}
 var _lt_status_label: Label
 var _post_select_btn: Button
 var _squad_list_box: VBoxContainer
 var _selected_post_for_new: int = -1
+
+var _sos_banner: PanelContainer
+var _sos_label: Label
 
 var _dispatch_panel: PanelContainer
 var _dispatch_title: Label
@@ -173,6 +184,42 @@ func _ready() -> void:
 	_edge_arrow_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_edge_arrow_label)
 
+	# 2b. Non-blocking Emergency SOS Call Card from Garrison Commander
+	_sos_banner = PanelContainer.new()
+	_sos_banner.anchor_left = 0.5
+	_sos_banner.anchor_right = 0.5
+	_sos_banner.offset_left = -350
+	_sos_banner.offset_right = 350
+	_sos_banner.offset_top = 120
+	_sos_banner.visible = false
+	_sos_banner.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.24, 0.06, 0.08, 0.96), Color(1.0, 0.72, 0.25, 0.98), 16, 12))
+	var sos_vb := VBoxContainer.new()
+	sos_vb.add_theme_constant_override("separation", 8)
+	_sos_label = Label.new()
+	_sos_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sos_label.add_theme_font_size_override("font_size", 14)
+	_sos_label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.80))
+	sos_vb.add_child(_sos_label)
+	var sos_btns := HBoxContainer.new()
+	sos_btns.add_theme_constant_override("separation", 10)
+	var sos_go := Button.new()
+	sos_go.text = "🏇 Ra lệnh Đội Viễn Chinh theo tôi rút về [3]"
+	sos_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(sos_go, Color(0.58, 0.20, 0.16), Color(1.0, 0.72, 0.35), 14, 36.0)
+	sos_go.pressed.connect(func():
+		_sos_banner.visible = false
+		sos_retreat_to_camp_requested.emit()
+	)
+	var sos_ack := Button.new()
+	sos_ack.text = "✋ Đã rõ, tự cầm cự thêm!"
+	UITheme.style_button(sos_ack, Color(0.22, 0.26, 0.34), Color(0.60, 0.70, 0.82), 14, 36.0)
+	sos_ack.pressed.connect(func(): _sos_banner.visible = false)
+	sos_btns.add_child(sos_go)
+	sos_btns.add_child(sos_ack)
+	sos_vb.add_child(sos_btns)
+	_sos_banner.add_child(sos_vb)
+	add_child(_sos_banner)
+
 	# 3. Shared Dimmed Backdrop behind Tactical Modals
 	_modal_backdrop = ColorRect.new()
 	_modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -247,6 +294,83 @@ func _build_command_panel() -> void:
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 14)
+
+	# Card 0A: Đồn Trưởng (Phó Doanh Trại)
+	var gc_card := PanelContainer.new()
+	gc_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.18, 0.12, 0.12, 0.99), Color(0.90, 0.56, 0.30, 0.95), 16, 14))
+	var gc_vb := VBoxContainer.new()
+	gc_vb.add_theme_constant_override("separation", 10)
+	var gc_info := Label.new()
+	gc_info.text = GameCatalog.GARRISON_COMMANDER_INFO
+	gc_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gc_info.add_theme_font_size_override("font_size", 13)
+	gc_info.add_theme_color_override("font_color", Color(1.0, 0.92, 0.82))
+	gc_vb.add_child(gc_info)
+
+	var gc_row := HBoxContainer.new()
+	gc_row.add_theme_constant_override("separation", 12)
+	_commander_status_label = Label.new()
+	_commander_status_label.text = "Chưa bổ nhiệm Đồn Trưởng (Đồn trú phản ứng thủ công)"
+	_commander_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_commander_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_commander_status_label.add_theme_font_size_override("font_size", 14)
+	_commander_status_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	gc_row.add_child(_commander_status_label)
+	_commander_btn = Button.new()
+	_commander_btn.text = "🛡️ Bổ nhiệm Đồn Trưởng C1"
+	UITheme.style_button(_commander_btn, Color(0.48, 0.24, 0.14), Color(0.98, 0.72, 0.34), 15, 42.0)
+	_commander_btn.pressed.connect(func(): appoint_or_upgrade_commander_requested.emit())
+	gc_row.add_child(_commander_btn)
+	gc_vb.add_child(gc_row)
+	gc_card.add_child(gc_vb)
+	vb.add_child(gc_card)
+
+	# Card 0B: Chia quân Đồn Trú <-> Đội Viễn Chinh theo Tướng
+	var exp_card := PanelContainer.new()
+	exp_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.10, 0.16, 0.22, 0.99), Color(0.36, 0.72, 0.88, 0.92), 16, 14))
+	var exp_vb := VBoxContainer.new()
+	exp_vb.add_theme_constant_override("separation", 8)
+	var exp_info := Label.new()
+	exp_info.text = GameCatalog.EXPEDITION_SPLIT_INFO
+	exp_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	exp_info.add_theme_font_size_override("font_size", 13)
+	exp_info.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
+	exp_vb.add_child(exp_info)
+
+	for pair in [
+		[CombatRules.UnitType.INFANTRY, "⚔️ Bộ binh"],
+		[CombatRules.UnitType.ARCHER, "🏹 Cung thủ"],
+		[CombatRules.UnitType.CAVALRY, "🐴 Kỵ binh"],
+	]:
+		var utype: int = int(pair[0])
+		var uname: String = str(pair[1])
+		var erow := HBoxContainer.new()
+		erow.add_theme_constant_override("separation", 8)
+		var elbl := Label.new()
+		elbl.text = "%s: Đồn trú 0 | Theo Tướng: 0" % uname
+		elbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		elbl.add_theme_font_size_override("font_size", 14)
+		erow.add_child(elbl)
+		_exp_labels[utype] = elbl
+		var em := Button.new(); em.text = " − "; UITheme.style_button(em, Color(0.24, 0.28, 0.36), Color(0.55, 0.65, 0.80), 15, 34.0)
+		em.pressed.connect(func(): set_expedition_count_requested.emit(utype, maxi(0, int(_exp_counts.get(utype, 0)) - 1)))
+		var ep := Button.new(); ep.text = " + "; UITheme.style_button(ep, Color(0.18, 0.36, 0.28), Color(0.48, 0.82, 0.62), 15, 34.0)
+		ep.pressed.connect(func(): set_expedition_count_requested.emit(utype, int(_exp_counts.get(utype, 0)) + 1))
+		erow.add_child(em)
+		erow.add_child(ep)
+		exp_vb.add_child(erow)
+
+	var exp_quick := HBoxContainer.new()
+	exp_quick.add_theme_constant_override("separation", 10)
+	var b_leave := Button.new()
+	b_leave.text = "🏰 Để lại tất cả giữ thành"
+	b_leave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(b_leave, Color(0.20, 0.30, 0.42), Color(0.50, 0.72, 0.92), 14, 36.0)
+	b_leave.pressed.connect(func(): recall_expedition_requested.emit())
+	exp_quick.add_child(b_leave)
+	exp_vb.add_child(exp_quick)
+	exp_card.add_child(exp_vb)
+	vb.add_child(exp_card)
 
 	# Card A: Phó chỉ huy (Warm Gold Accent Card)
 	var lt_card := PanelContainer.new()
@@ -655,6 +779,23 @@ func update_edge_indicator(cam: Camera3D) -> void:
 	_edge_arrow_label.visible = true
 
 
+func show_sos_prompt(alert: Dictionary, commander_lvl: int, enemy_pow: float, garrison_pow: float, dist_m: float, hall_hp: int, hall_max_hp: int) -> void:
+	if _sos_banner == null:
+		return
+	var dir_s := GameCatalog.direction_name(int(alert.get("direction", 0)))
+	var ecnt := int(alert.get("enemy_count", 1))
+	var eta := int(ceil(dist_m / 6.0))
+	_sos_label.text = "📯 CẦU VIỆN KHẨN CẤP TỪ ĐỒN TRƯỞNG (Cấp %d)!\n\"Thưa Chỉ huy! %s có ~%d quái (Sức địch %.0f vs Đồn trú %.0f) — Vượt quá sức cầm cự!\"\n📍 Bạn cách thành %.0fm (~%ds chạy bộ)  |  ❤️ Nhà chính: %d/%d" % [
+		commander_lvl, dir_s, ecnt, enemy_pow, garrison_pow, dist_m, eta, hall_hp, hall_max_hp
+	]
+	_sos_banner.visible = true
+
+
+func hide_sos_prompt() -> void:
+	if _sos_banner != null:
+		_sos_banner.visible = false
+
+
 func refresh_tactical_state(
 	raid: RaidDirector,
 	raider_count: int,
@@ -664,7 +805,8 @@ func refresh_tactical_state(
 	buildings: Dictionary,
 	cmd: CommandCenter,
 	army: Army,
-	hall_level: int
+	hall_level: int,
+	garrison_cmd: GarrisonCommander = null
 ) -> void:
 	var raid_line := "🛡️ Thành trì bình yên (Đợt kế: #%d)" % raid.next_wave
 	if raid.state == RaidDirector.State.WARNING:
@@ -690,12 +832,59 @@ func refresh_tactical_state(
 
 	var u_by_id: Dictionary = {}
 	var free_cnt := 0
+	var gar_cnt := 0
 	for u in army.get_units():
 		u_by_id[u.id] = u
-		if not u.is_down() and cmd.is_free_follower(u.id):
-			free_cnt += 1
+		if not u.is_down():
+			if cmd.is_free_follower(u.id):
+				free_cnt += 1
+			elif cmd.is_garrison(u.id):
+				gar_cnt += 1
 
-	var quick_lines: Array[String] = ["Quân tự do theo Tướng: %d lính" % free_cnt]
+	var gc_txt := "Chưa có Đồn Trưởng"
+	if garrison_cmd != null and garrison_cmd.is_appointed():
+		gc_txt = "Đồn Trưởng C%d (%s)" % [garrison_cmd.level, "NGÃ GỤC" if garrison_cmd.state == GarrisonCommander.State.DOWN else "Túc trực"]
+	var quick_lines: Array[String] = [
+		"🏰 Đồn trú: %d lính (%s)" % [gar_cnt, gc_txt],
+		"🧭 Viễn chinh theo Tướng: %d lính" % free_cnt,
+	]
+
+	for utype in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		var g_c := cmd.garrison_count_by_type(utype, army)
+		var e_c := cmd.expedition_count_by_type(utype, army)
+		_exp_counts[utype] = e_c
+		if _exp_labels.has(utype):
+			var uname := "⚔️ Bộ binh" if utype == CombatRules.UnitType.INFANTRY else ("🏹 Cung thủ" if utype == CombatRules.UnitType.ARCHER else "🐴 Kỵ binh")
+			(_exp_labels[utype] as Label).text = "%s: Đồn trú %d  |  Theo Tướng: %d" % [uname, g_c, e_c]
+
+	if garrison_cmd != null and _commander_status_label != null and _commander_btn != null:
+		if not garrison_cmd.is_appointed():
+			var c1 := garrison_cmd.level_cfg(1)
+			var cc1: Dictionary = c1.get("cost", {})
+			_commander_status_label.text = "Chưa bổ nhiệm (Quân Đồn Trú đứng gác thụ động).\nCấp 1: Trễ 10s • Điều tối đa 50%% quân • 1 hướng."
+			_commander_btn.text = "🛡️ Bổ nhiệm Cấp 1 (%dV, %d Ván, %d ĐáK)" % [int(cc1.get("gold", 300)), int(cc1.get("plank", 30)), int(cc1.get("stone_block", 20))]
+			_commander_btn.disabled = false
+		else:
+			var st_s := "NGÃ GỤC (Chờ hết trận)" if garrison_cmd.state == GarrisonCommander.State.DOWN else ("ĐANG ĐÁNH GIÁ" if garrison_cmd.state == GarrisonCommander.State.ASSESSING else "TÚC TRỰC")
+			var nxt := garrison_cmd.next_upgrade_info()
+			if nxt.is_empty():
+				_commander_status_label.text = "⭐ Cấp %d (%s) • ❤️ %d/%d\nTrễ %.1fs • Điều %.0f%% quân • %d hướng • ĐÃ TỐI ĐA" % [
+					garrison_cmd.level, st_s, garrison_cmd.hp, garrison_cmd.max_hp,
+					garrison_cmd.reaction_delay(), garrison_cmd.max_commit_ratio() * 100.0, garrison_cmd.max_fronts()
+				]
+				_commander_btn.text = "✅ Đã đạt Cấp tối đa (C3)"
+				_commander_btn.disabled = true
+			else:
+				var nc: Dictionary = nxt.get("cost", {})
+				_commander_status_label.text = "⭐ Cấp %d (%s) • ❤️ %d/%d | Trễ %.1fs • %.0f%% quân • %d hướng\n➡️ Cấp %d: Trễ %.1fs • %.0f%% quân • %d hướng • Hào quang Thủ Thành" % [
+					garrison_cmd.level, st_s, garrison_cmd.hp, garrison_cmd.max_hp,
+					garrison_cmd.reaction_delay(), garrison_cmd.max_commit_ratio() * 100.0, garrison_cmd.max_fronts(),
+					garrison_cmd.level + 1, float(nxt.get("reaction_delay_sec", 5.5)), float(nxt.get("max_commit_ratio", 0.8)) * 100.0, int(nxt.get("max_fronts", 2))
+				]
+				_commander_btn.text = "⬆️ Nâng Cấp %d (%dV, %d Ván, %d ĐáK, %d Thỏi)" % [
+					garrison_cmd.level + 1, int(nc.get("gold", 600)), int(nc.get("plank", 60)), int(nc.get("stone_block", 50)), int(nc.get("iron_ingot", 30))
+				]
+				_commander_btn.disabled = false
 	for sid in cmd.squads.keys():
 		var sq: Squad = cmd.squads[sid]
 		var alive := 0

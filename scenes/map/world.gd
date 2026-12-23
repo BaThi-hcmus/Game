@@ -15,6 +15,7 @@ var raid_director: RaidDirector = RaidDirector.new(20261223)
 var repair_system: RepairSystem = RepairSystem.new()
 var alert_system: AlertSystem = AlertSystem.new()
 var command_center: CommandCenter = CommandCenter.new()
+var garrison_commander: GarrisonCommander = GarrisonCommander.new()
 var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
@@ -37,6 +38,10 @@ var _gates: Array[Dictionary] = []
 var _outpost_post_nodes: Dictionary = {}
 var _rubble_nodes: Dictionary = {}
 var _wall_colliders: Dictionary = {}
+var _commander_node: Node3D = null
+var _war_table_node: Node3D = null
+var _sos_flare_node: Node3D = null
+var _sos_flare_timer: float = 0.0
 var _raid_killed_count: int = 0
 var _raid_start_alive: int = 8
 var _raid_start_bldg_hp: int = 1500
@@ -91,6 +96,10 @@ func _ready() -> void:
 	repair_system.building_repaired.connect(_on_building_repaired)
 	alert_system.alert_created.connect(_on_alert_created)
 	alert_system.alert_resolved.connect(_on_alert_resolved)
+	garrison_commander.troops_dispatched.connect(_on_commander_dispatched)
+	garrison_commander.sos_requested.connect(_on_commander_sos_requested)
+	garrison_commander.commander_downed.connect(_on_commander_downed)
+	garrison_commander.commander_recovered.connect(_on_commander_recovered)
 
 	if hud != null:
 		economy.gold_changed.connect(hud.on_gold_changed)
@@ -133,6 +142,10 @@ func _ready() -> void:
 		tactical_hud.trigger_test_raid_requested.connect(_on_trigger_test_raid)
 		tactical_hud.skip_raid_warning_requested.connect(_on_skip_raid_warning)
 		tactical_hud.repair_all_requested.connect(_on_repair_all_requested)
+		tactical_hud.appoint_or_upgrade_commander_requested.connect(_on_appoint_or_upgrade_commander)
+		tactical_hud.set_expedition_count_requested.connect(_on_set_expedition_count)
+		tactical_hud.recall_expedition_requested.connect(_on_recall_expedition)
+		tactical_hud.sos_retreat_to_camp_requested.connect(_on_sos_retreat_to_camp)
 
 	_init_terrain()
 	if general != null:
@@ -178,7 +191,7 @@ func _spawn_environment_models() -> void:
 	_place_glb("res://assets/models/camp_zone_ring.glb", CAMP_CENTER)
 	var th := _place_glb("res://assets/models/town_hall_lv1.glb", CAMP_CENTER)
 	_building_nodes[1] = th
-	_add_box_collider(th, Vector3(6.0, 4.0, 6.0))
+	_attach_raider_wall_collider(1, th, "town_hall")
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
 	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, _ground_y(0, -170), -170.0))
@@ -256,7 +269,7 @@ func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
 	col.position = Vector3(0, cap.height * 0.5, 0)
 	e.add_child(col)
 	e.collision_layer = 8
-	e.collision_mask = 1
+	e.collision_mask = 1 | 16
 	e.setup(_next_enemy_id, kind, pos)
 	_next_enemy_id += 1
 	var model_path := "res://assets/models/enemy_melee.glb"
@@ -439,30 +452,43 @@ func _physics_process(delta: float) -> void:
 	var det_r := command_center.detect_radius()
 	var lsh_r := command_center.leash_radius()
 	var reg_r := command_center.regen_per_sec()
+	var gar_slot_idx := 0
 
 	for s in _soldier_nodes:
 		var uid := s.unit_state.id
-		var aura := command_center.aura_multipliers_for(uid, s.global_position, unit_pos_map, unit_state_map)
-		s.aura_dmg_mul = float(aura["dmg_mul"])
-		s.aura_speed_mul = float(aura["speed_mul"])
 		var task := command_center.ensure_unit_task(uid)
+		var pool_val := int(task.get("pool", CommandCenter.Pool.GARRISON))
 		var ast := int(task["state"])
 		var pid := int(task["post_id"])
-		if ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
+
+		var aura := command_center.aura_multipliers_for(uid, s.global_position, unit_pos_map, unit_state_map)
+		var dmg_m := float(aura["dmg_mul"])
+		var dr_m := 1.0
+		if pool_val == CommandCenter.Pool.GARRISON:
+			var gaura := garrison_commander.aura_multipliers(s.global_position, CAMP_CENTER)
+			dmg_m *= float(gaura["dmg_mul"])
+			dr_m = float(gaura["dr_mul"])
+		s.aura_dmg_mul = dmg_m
+		s.aura_speed_mul = float(aura["speed_mul"])
+		s.aura_dr_mul = dr_m
+		s.move_speed_mul = garrison_commander.dispatch_speed_mul() if (pool_val == CommandCenter.Pool.GARRISON and ast == CommandCenter.AssignState.RESPOND) else 1.0
+
+		if pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
 			var t := s.unit_state.type
 			var idx: int = idx_by_type.get(t, 0)
 			idx_by_type[t] = idx + 1
 			var slot := ArmyController.formation_slot(t, idx, general.global_position, general.move_heading)
 			s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
-		else:
-			var pcenter := CAMP_CENTER
-			var pslot := CAMP_CENTER
-			if pid > 0 and command_center.posts.has(pid):
-				pcenter = command_center.posts[pid]["pos"]
-				pslot = command_center.post_slot_pos(pid, int(task["slot_idx"]), s.unit_state.type)
-			else:
-				pslot = general.global_position
+		elif pid > 0 and command_center.posts.has(pid):
+			var pcenter: Vector3 = command_center.posts[pid]["pos"]
+			var pslot := command_center.post_slot_pos(pid, int(task["slot_idx"]), s.unit_state.type)
 			s.step_tactical(delta, task, pcenter, pslot, det_r, lsh_r, reg_r, enemy_dicts)
+		elif pool_val == CommandCenter.Pool.GARRISON:
+			var gslot := command_center.garrison_slot_pos(gar_slot_idx, s.unit_state.type, CAMP_CENTER)
+			gar_slot_idx += 1
+			s.step_tactical(delta, task, CAMP_CENTER, gslot, 14.0, 20.0, reg_r, enemy_dicts)
+		else:
+			s.step_tactical(delta, task, general.global_position, general.global_position, det_r, lsh_r, reg_r, enemy_dicts)
 
 	check_camp_entry(general.global_position)
 	construction.update(delta, stockpile)
@@ -470,6 +496,7 @@ func _physics_process(delta: float) -> void:
 	_step_miners(delta)
 	_step_builders(delta, enemy_dicts)
 	_step_raiders(delta, player_dicts)
+	_step_commander(delta, enemy_dicts)
 	_step_tactical_systems(delta, unit_pos_map, unit_state_map)
 	_step_watchtowers(delta)
 	_step_workshops(delta)
@@ -553,6 +580,14 @@ func _gather_player_dicts() -> Array:
 			"hp": s.unit_state.hp,
 			"type": s.unit_state.type,
 		})
+	if garrison_commander.is_active() and _commander_node != null:
+		arr.append({
+			"id": -2,
+			"position": _commander_node.global_position,
+			"radius": 0.6,
+			"hp": garrison_commander.hp,
+			"type": CombatRules.UnitType.INFANTRY,
+		})
 	return arr
 
 
@@ -620,11 +655,19 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 			else:
 				expedition.general_down()
 		return
+	if target_id == -2 and garrison_commander.is_active():
+		garrison_commander.take_damage(amount)
+		if _commander_node != null:
+			_play_hit_fx(_commander_node, CAMP_CENTER)
+			CombatFX.spawn_damage_number(self, _commander_node.global_position, amount, Color(1.0, 0.35, 0.25))
+			CombatFX.update_overhead_hp(_commander_node, garrison_commander.hp, garrison_commander.max_hp)
+		return
 	for s in _soldier_nodes:
 		if s.unit_state.id == target_id:
-			s.unit_state.take_damage(amount)
+			var final_amt := maxi(1, int(round(float(amount) * s.aura_dr_mul)))
+			s.unit_state.take_damage(final_amt)
 			_play_hit_fx(s, s.global_position)
-			CombatFX.spawn_damage_number(self, s.global_position, amount, Color(1.0, 0.25, 0.25))
+			CombatFX.spawn_damage_number(self, s.global_position, final_amt, Color(1.0, 0.25, 0.25))
 			CombatFX.spawn_hit_sparks(self, s.global_position, Color(1.0, 0.3, 0.2))
 			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 			if s.unit_state.is_down():
@@ -1157,16 +1200,22 @@ func _place_guard_post_visual(pos: Vector3) -> Node3D:
 
 
 func _attach_raider_wall_collider(id: int, holder: Node3D, btype: String) -> void:
-	if holder == null or not btype.begins_with("wall_"):
+	if holder == null:
 		return
+	var fp: Vector2i = BaseGrid.SIZES.get(btype, Vector2i(1, 1))
+	var sz := Vector3(float(fp.x) * 1.9, 4.5, float(fp.y) * 1.9)
+	if btype.begins_with("wall_"):
+		sz = Vector3(2.0, 4.5, 1.1)
+	elif btype.begins_with("gate_"):
+		sz = Vector3(3.8, 4.5, 1.3)
 	var sb := StaticBody3D.new()
 	sb.collision_layer = 16
 	sb.collision_mask = 0
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(2.0, 2.8, 0.9)
+	box.size = sz
 	col.shape = box
-	col.position.y = 1.4
+	col.position.y = sz.y * 0.5
 	sb.add_child(col)
 	holder.add_child(sb)
 	_wall_colliders[id] = col
@@ -1176,10 +1225,8 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 	var n: Node3D = null
 	if btype == "wall_wood":
 		n = _place_wall_wood_4(wpos)
-		_attach_raider_wall_collider(id, n, btype)
 	elif btype == "wall_stone":
 		n = _place_wall_stone_4(wpos)
-		_attach_raider_wall_collider(id, n, btype)
 	elif btype == "guard_post":
 		n = _place_guard_post_visual(wpos)
 	else:
@@ -1190,6 +1237,7 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 	if n != null:
 		n.rotation_degrees.y = float(rot)
 		_building_nodes[id] = n
+		_attach_raider_wall_collider(id, n, btype)
 	if btype in ["sawmill", "stoneworks", "smelter"] and not _workshop_workers.has(id):
 		var w_model := "carpenter" if btype == "sawmill" else ("stonemason" if btype == "stoneworks" else "smelter_worker")
 		var recipe := "plank" if btype == "sawmill" else ("stone_block" if btype == "stoneworks" else "iron_ingot")
@@ -2216,6 +2264,9 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				_refresh_lieutenant_badges()
 			if st.has("raid_director") and st["raid_director"] is Dictionary:
 				raid_director.load_save_dict(st["raid_director"])
+			if st.has("garrison_commander") and st["garrison_commander"] is Dictionary:
+				garrison_commander.load_save_dict(st["garrison_commander"])
+			_sync_commander_visuals()
 
 			if hud != null:
 				_sync_hud_resources()
@@ -2255,6 +2306,7 @@ func _auto_save() -> void:
 	st["auto_repair"] = repair_system.auto_repair
 	st["command"] = command_center.to_save_dict()
 	st["raid_director"] = raid_director.to_save_dict()
+	st["garrison_commander"] = garrison_commander.to_save_dict()
 	SaveData.write(st, _save_path)
 
 
@@ -2282,7 +2334,7 @@ func _on_buy_builder() -> void:
 func _spawn_builder_worker() -> void:
 	var sp := CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(2.0, 4.0))
 	sp.y = _ground_y(sp.x, sp.z)
-	var model_path := "res://assets/models/builder.glb" if ResourceLoader.exists("res://assets/models/builder.glb") else "res://assets/models/carpenter.glb"
+	var model_path := "res://assets/models/builder.glb" if ResourceLoader.exists("res://assets/models/builder.glb") else "res://assets/models/woodcutter.glb"
 	var bn := _place_glb(model_path, sp)
 	if bn != null and not ResourceLoader.exists("res://assets/models/builder.glb"):
 		# Distinct golden builder hard-hat so player easily spots Builders on map
@@ -2372,12 +2424,14 @@ func _step_builders(delta: float, enemy_dicts: Array) -> void:
 	for bid in construction.buildings.keys():
 		bpos_map[bid] = _building_world_pos(int(bid))
 	var worker_positions: Array = []
+	var cur_assignments: Array = []
 	for bw in _builders:
 		var n: Node3D = bw["node"]
 		worker_positions.append(n.global_position if n != null else CAMP_CENTER)
+		cur_assignments.append(int(bw.get("target_bid", -1)))
 
 	var raid_act := raid_director.state == RaidDirector.State.ACTIVE
-	var assign := repair_system.assign_builders(construction.buildings, bpos_map, worker_positions, enemy_dicts, raid_act)
+	var assign := repair_system.assign_builders(construction.buildings, bpos_map, worker_positions, enemy_dicts, raid_act, cur_assignments)
 	var on_site_counts: Dictionary = {}
 
 	for bi in range(_builders.size()):
@@ -2405,7 +2459,11 @@ func _step_builders(delta: float, enemy_dicts: Array) -> void:
 		var d_site := Vector2(site_p.x - n.global_position.x, site_p.z - n.global_position.z).length()
 		if d_site <= 2.6:
 			n.position.y = _ground_y(n.global_position.x, n.global_position.z)
-			CombatFX.play_anim(n, "work")
+			var ap := n.find_child("AnimationPlayer", true, false) as AnimationPlayer
+			if ap != null and ap.has_animation("work"):
+				CombatFX.play_anim(n, "work")
+			else:
+				CombatFX.play_anim(n, "chop")
 			on_site_counts[target_bid] = int(on_site_counts.get(target_bid, 0)) + 1
 		else:
 			_follow_worker_waypoints(bw, site_p, 4.8, delta)
@@ -2529,7 +2587,7 @@ func _on_dispatch_support_requested(alert_id: int, count: int, reserve: int, inc
 	for s in _soldier_nodes:
 		upos_map[s.unit_state.id] = s.global_position
 	var picked := command_center.pick_responders(count, reserve, apos, army.get_units(), upos_map, [], include_lt)
-	var sent := command_center.dispatch_to_alert(alert_id, apos, picked)
+	var sent := command_center.dispatch_to_alert(alert_id, apos, picked, true)
 	if sent > 0:
 		sfx.play("advance")
 		if hud != null:
@@ -2570,7 +2628,7 @@ func _on_alert_created(alert: Dictionary) -> void:
 	if auto_sent > 0 and hud != null:
 		hud.set_hint("⭐ Phó chỉ huy đã tự động dẫn %d quân ra nghênh chiến %s!" % [auto_sent, GameCatalog.direction_name(int(alert["direction"]))])
 	if tactical_hud != null:
-		tactical_hud.show_alert_prompt(alert, total_alive, auto_sent == 0)
+		tactical_hud.show_alert_prompt(alert, total_alive, (auto_sent == 0 and not garrison_commander.is_active()))
 
 
 func _on_alert_resolved(alert_id: int) -> void:
@@ -2795,6 +2853,10 @@ func _conclude_active_raid(won: bool) -> void:
 	var alive_frac := float(end_alive) / float(maxi(1, _raid_start_alive))
 	var dmg_frac := clampf(float(_raid_bldg_damage_taken) / float(maxi(1, _raid_start_bldg_hp)), 0.0, 1.0)
 	var reward := raid_director.finish_raid(won, _raid_killed_count, alive_frac, dmg_frac, economy, stockpile, construction)
+	garrison_commander.recover_after_battle()
+	_sync_commander_visuals()
+	if tactical_hud != null:
+		tactical_hud.hide_sos_prompt()
 	_sync_building_damage_visual(1)
 	_sync_hud_resources()
 	if won:
@@ -2819,6 +2881,11 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 	if tactical_hud != null:
 		tactical_hud.update_edge_indicator(get_viewport().get_camera_3d())
 
+	if _sos_flare_timer > 0.0:
+		_sos_flare_timer -= delta
+		if _sos_flare_timer <= 0.0 and _sos_flare_node != null:
+			_sos_flare_node.visible = false
+
 	_tactical_tick_timer += delta
 	if _tactical_tick_timer < 0.25:
 		return
@@ -2827,9 +2894,12 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 
 	var active_raider_dicts: Array = []
 	var raider_pts: Array = []
+	var threats_in_city := false
 	for re in _raiders:
 		if is_instance_valid(re) and not re.unit_state.is_down():
 			var rp := re.global_position
+			if CityZone.contains(rp, 25.0):
+				threats_in_city = true
 			raider_pts.append(rp)
 			active_raider_dicts.append({
 				"id": re.unit_state.id,
@@ -2844,6 +2914,11 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 					alert_system.report_threat(rp, maxi(1, _raiders.size()), Power.enemy_power(re.kind_name) * 2.0, _ally_power_near(ppos), false)
 
 	alert_system.step(step_dt, active_raider_dicts, _ally_power_near)
+
+	garrison_commander.step_recovery(step_dt, threats_in_city)
+	var th_b: Dictionary = construction.buildings.get(1, {})
+	var th_frac := float(th_b.get("hp", 1500)) / float(maxi(1, int(th_b.get("max_hp", 1500))))
+	garrison_commander.step_ai(step_dt, alert_system.active_list(), command_center, army, unit_pos_map, _tower_power_near, th_frac)
 
 	if tactical_hud != null:
 		var post_pts: Array = []
@@ -2868,8 +2943,182 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 			construction.buildings,
 			command_center,
 			army,
-			construction.town_hall_level()
+			construction.town_hall_level(),
+			garrison_commander
 		)
+
+
+func _tower_power_near(pos: Vector3) -> float:
+	var p := 0.0
+	for wt in _watchtowers:
+		var bid := int(wt.get("id", -1))
+		if bid > 0 and construction.buildings.has(bid) and not bool(construction.buildings[bid].get("ruined", false)):
+			if Vector3(wt["pos"]).distance_to(pos) <= 24.0:
+				p += float(Power.TOWER_POWER.get(int(wt.get("level", 1)), 12.0))
+	return p
+
+
+func _sync_commander_visuals() -> void:
+	if not garrison_commander.is_appointed():
+		if _commander_node != null: _commander_node.visible = false
+		if _war_table_node != null: _war_table_node.visible = false
+		return
+	var table_pos := Vector3(3.2, _ground_y(3.2, 3.2), 3.2)
+	var cmd_pos := Vector3(4.5, _ground_y(4.5, 4.2), 4.2)
+	garrison_commander.home_pos = cmd_pos
+	if _war_table_node == null:
+		_war_table_node = _place_glb("res://assets/models/war_table.glb", table_pos)
+	else:
+		_war_table_node.visible = true
+	if _commander_node == null:
+		_commander_node = _place_glb("res://assets/models/garrison_commander.glb", cmd_pos)
+	else:
+		_commander_node.visible = true
+	if _commander_node != null:
+		CombatFX.update_overhead_hp(_commander_node, garrison_commander.hp, garrison_commander.max_hp)
+		if garrison_commander.state == GarrisonCommander.State.DOWN:
+			CombatFX.play_anim(_commander_node, "die")
+		else:
+			CombatFX.play_anim(_commander_node, "idle-loop")
+
+
+func _step_commander(delta: float, enemy_dicts: Array) -> void:
+	if not garrison_commander.is_active() or _commander_node == null:
+		return
+	var lc := garrison_commander.level_cfg()
+	var rng_r := float(lc.get("attack_range", 2.0))
+	var self_r := float(garrison_commander.cfg.get("self_defense_radius", 8.0))
+	var best_e: Dictionary = {}
+	var best_d := self_r
+	for ed in enemy_dicts:
+		if int(ed.get("hp", 0)) <= 0:
+			continue
+		var d := _commander_node.global_position.distance_to(ed.get("position", Vector3.ZERO))
+		if d <= best_d:
+			best_d = d
+			best_e = ed
+	if best_e.is_empty():
+		if _commander_node.global_position.distance_to(garrison_commander.home_pos) > 0.4:
+			var back_d := (garrison_commander.home_pos - _commander_node.global_position).normalized()
+			_commander_node.global_position += back_d * 4.0 * delta
+			CombatFX.play_anim(_commander_node, "walk-loop")
+		else:
+			CombatFX.play_anim(_commander_node, "idle-loop")
+		return
+
+	var epos: Vector3 = best_e["position"]
+	var flat_look := Vector3(epos.x, _commander_node.global_position.y, epos.z)
+	if _commander_node.global_position.distance_squared_to(flat_look) > 0.001:
+		_commander_node.look_at(flat_look, Vector3.UP)
+	if best_d <= rng_r + float(best_e.get("radius", 0.4)):
+		if garrison_commander.attack_cooldown <= 0.0:
+			garrison_commander.attack_cooldown = float(lc.get("cooldown", 1.1))
+			CombatFX.play_anim(_commander_node, "attack", true)
+			var dmg := int(lc.get("damage", 16))
+			var e_node := _find_enemy_by_id(int(best_e["id"]))
+			if e_node != null:
+				e_node.take_damage(dmg)
+				_play_hit_fx(e_node, _commander_node.global_position)
+				CombatFX.spawn_damage_number(self, e_node.global_position, dmg, Color(0.4, 0.85, 1.0))
+				CombatFX.update_overhead_hp(e_node, e_node.unit_state.hp, e_node.unit_state.max_hp)
+				if e_node.unit_state.is_down():
+					e_node.visible = false
+	else:
+		var chase_d := Vector3(epos.x - _commander_node.global_position.x, 0.0, epos.z - _commander_node.global_position.z).normalized()
+		_commander_node.global_position += chase_d * 4.2 * delta
+		_commander_node.position.y = _ground_y(_commander_node.global_position.x, _commander_node.global_position.z)
+		CombatFX.play_anim(_commander_node, "walk-loop")
+
+
+func _on_appoint_or_upgrade_commander() -> void:
+	var built_types: Array = []
+	for bid in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[bid]
+		if not bool(b.get("ruined", false)) and float(b.get("build_left", 0.0)) <= 0.0:
+			built_types.append(str(b.get("type", "")))
+	var res := garrison_commander.appoint_or_upgrade(construction.town_hall_level(), built_types, economy, stockpile)
+	if bool(res["ok"]):
+		_sync_commander_visuals()
+		if _commander_node != null:
+			CombatFX.play_anim(_commander_node, "command", true)
+		sfx.play("advance")
+		_sync_hud_resources()
+		_auto_save()
+	if hud != null:
+		hud.set_hint(str(res["reason"]))
+
+
+func _on_set_expedition_count(unit_type: int, target_count: int) -> void:
+	var cur := command_center.expedition_count_by_type(unit_type, army)
+	if target_count > cur and general != null and general.global_position.distance_to(CAMP_CENTER) > 38.0:
+		if hud != null:
+			hud.set_hint("Hãy quay lại gần thành trì (≤ 38m) để nhận thêm quân Viễn Chinh!")
+		return
+	var final_c := command_center.set_expedition_count(unit_type, target_count, army)
+	sfx.play("hold")
+	if hud != null:
+		hud.set_hint("🧭 Đội Viễn Chinh %s: %d lính (còn lại ở Đồn trú giữ thành)." % [_unit_type_label(unit_type), final_c])
+	_auto_save()
+
+
+func _on_recall_expedition() -> void:
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		command_center.set_expedition_count(ut, 0, army)
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("🏰 Đã gửi toàn bộ Đội Viễn Chinh quay về Đồn trú giữ thành!")
+	_auto_save()
+
+
+func _on_commander_dispatched(_alert_id: int, _unit_ids: Array, reason: String) -> void:
+	if _commander_node != null:
+		CombatFX.play_anim(_commander_node, "command", true)
+	sfx.play("advance")
+	if hud != null:
+		hud.set_hint("🎺 " + reason)
+
+
+func _on_commander_sos_requested(alert: Dictionary, enemy_pow: float, garrison_pow: float) -> void:
+	if _commander_node != null:
+		CombatFX.play_anim(_commander_node, "command", true)
+	var flare_pos := Vector3(4.5, _ground_y(4.5, 4.2), 4.2)
+	if _sos_flare_node == null:
+		_sos_flare_node = _place_glb("res://assets/models/sos_flare.glb", flare_pos)
+	else:
+		_sos_flare_node.visible = true
+	_sos_flare_timer = 18.0
+	sfx.play("retreat")
+	if tactical_hud != null and general != null:
+		var th_b: Dictionary = construction.buildings.get(1, {})
+		tactical_hud.show_sos_prompt(
+			alert,
+			garrison_commander.level,
+			enemy_pow,
+			garrison_pow,
+			general.global_position.distance_to(CAMP_CENTER),
+			int(th_b.get("hp", 1500)),
+			int(th_b.get("max_hp", 1500))
+		)
+
+
+func _on_commander_downed() -> void:
+	_sync_commander_visuals()
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("🚨 ĐỒN TRƯỞNG ĐÃ NGÃ GỤC! Tự động phòng thủ tạm ngưng — Hãy tự điều quân [Tab] hoặc quay về cứu thành!")
+
+
+func _on_commander_recovered() -> void:
+	_sync_commander_visuals()
+	if hud != null:
+		hud.set_hint("🛡️ Đồn Trưởng đã hồi phục sức khỏe và tiếp tục túc trực tại Bàn Sa Bàn!")
+
+
+func _on_sos_retreat_to_camp() -> void:
+	army_controller.set_command(CombatRules.Command.RETREAT)
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("🏇 Đội Viễn Chinh đã chuyển lệnh RÚT LUI — Hãy chạy thẳng về Thành trì giải vây!")
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:

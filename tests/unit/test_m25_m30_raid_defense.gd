@@ -116,7 +116,7 @@ func test_ac46_ac47_pick_responders_and_return_home_state() -> void:
 	assert_eq(int(cmd.ensure_unit_task(units[1].id)["state"]), CommandCenter.AssignState.MOVING_TO_POST, "AC47: Guard responder returns to post")
 	for uid in picked:
 		if uid != units[1].id:
-			assert_eq(int(cmd.ensure_unit_task(uid)["state"]), CommandCenter.AssignState.FOLLOW, "AC47: Free responder returns to FOLLOW")
+			assert_eq(int(cmd.ensure_unit_task(uid)["state"]), CommandCenter.AssignState.GARRISON, "AC47: Free garrison responder returns to GARRISON")
 
 
 func test_ac48_to_ac53_repair_system_and_ruined_walls() -> void:
@@ -264,7 +264,7 @@ func test_delete_guard_post_refunds_50_percent_and_returns_squad() -> void:
 	assert_eq(sp.stored("stone"), 10, "50% stone refunded (+10)")
 	assert_false(cmd.posts.has(pid_city), "Guard post removed from CommandCenter")
 	assert_eq(sq.post_id, -1, "Squad unassigned from deleted post")
-	assert_eq(int(cmd.ensure_unit_task(u1.id)["state"]), CommandCenter.AssignState.FOLLOW, "Squad returns to FOLLOW")
+	assert_eq(int(cmd.ensure_unit_task(u1.id)["state"]), CommandCenter.AssignState.GARRISON, "Squad returns to GARRISON")
 
 	# 2. Outpost guard_post outside CityZone removed via World._on_delete_guard_post_by_pid
 	var w := World.new()
@@ -278,3 +278,33 @@ func test_delete_guard_post_refunds_50_percent_and_returns_squad() -> void:
 	w.army_controller.free()
 	w.sfx.free()
 	w.free()
+
+
+func test_sticky_builder_assignment_prevents_wall_ping_pong() -> void:
+	var rep := RepairSystem.new()
+	var sp := Stockpile.new()
+	var eco := Economy.new(200, 0)
+	var c := Construction.new()
+	sp.add_stored("wood", 100, true)
+
+	var w1 := c.start("wall_wood", Vector2i(2, 2), 0, sp, eco)
+	var w2 := c.start("wall_wood", Vector2i(3, 2), 0, sp, eco)
+	var w3 := c.start("wall_wood", Vector2i(4, 2), 0, sp, eco)
+	c.take_damage(w1, 300)
+	c.take_damage(w2, 300)
+	c.take_damage(w3, 300)
+
+	var bpos := {1: Vector3.ZERO, w1: Vector3(-15, 0, -15), w2: Vector3(-13, 0, -15), w3: Vector3(-11, 0, -15)}
+	var builders := [Vector3(-15, 0, -14)]
+	var a1 := rep.assign_builders(c.buildings, bpos, builders, [], false, [-1])
+	var first_target := int(a1[0])
+	assert_true(first_target in [w1, w2, w3], "Builder picks a ruined wall")
+
+	# Partially repair first_target so its missing_frac drops below the other 2 ruined walls
+	rep.step_building_repair(c.buildings[first_target], 1, 0.5, sp, c)
+	assert_lt(int(c.buildings[first_target]["hp"]), 300)
+	assert_gt(int(c.buildings[first_target]["hp"]), 0)
+
+	# With sticky current_assignments, builder MUST stay on first_target instead of ping-ponging
+	var a2 := rep.assign_builders(c.buildings, bpos, builders, [], false, [first_target])
+	assert_eq(int(a2[0]), first_target, "Builder stays locked on current wall until 100% repaired")

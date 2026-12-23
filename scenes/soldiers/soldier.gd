@@ -18,6 +18,8 @@ var cooldown_remaining: float = 0.0
 var current_target_id: int = -1
 var aura_dmg_mul: float = 1.0
 var aura_speed_mul: float = 1.0
+var aura_dr_mul: float = 1.0
+var move_speed_mul: float = 1.0
 var _disengage_timer: float = 0.0
 var _regen_accum: float = 0.0
 var _stuck_timer: float = 0.0
@@ -232,7 +234,7 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_tele
 		_avoid_timer = maxf(0.0, _avoid_timer - delta)
 	var jump_step := _is_jumpable_step(dir)
 	var steer := dir if jump_step else _steer_around_obstacles(dir)
-	var hvel := steer * move_speed
+	var hvel := steer * (move_speed * move_speed_mul)
 	velocity.x = hvel.x
 	velocity.z = hvel.z
 	if is_inside_tree():

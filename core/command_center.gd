@@ -3,12 +3,14 @@ extends RefCounted
 
 signal changed
 
-enum AssignState { FOLLOW, MOVING_TO_POST, GUARD, ENGAGE, RESPOND }
+enum Pool { GARRISON, GUARD_SQUAD, EXPEDITION }
+enum AssignState { FOLLOW, GARRISON, MOVING_TO_POST, GUARD, ENGAGE, RESPOND }
 
 var squads: Dictionary = {}            # squad_id -> Squad
 var posts: Dictionary = {}             # post_id -> {"id": int, "pos": Vector3, "rot": int, "building_id": int}
 var lieutenants: Array[int] = []       # unit_ids
-var unit_tasks: Dictionary = {}        # unit_id -> {"squad_id": int, "state": int, "home_state": int, "post_id": int, "alert_id": int, "alert_pos": Vector3, "slot_idx": int}
+var expedition_ids: Array[int] = []    # unit_ids following General
+var unit_tasks: Dictionary = {}        # unit_id -> {"pool": int, "squad_id": int, "state": int, "home_state": int, "post_id": int, "alert_id": int, "alert_pos": Vector3, "slot_idx": int, "manual_override": bool}
 
 var _next_squad_id: int = 1
 var _next_post_id: int = 1
@@ -44,21 +46,97 @@ func max_lieutenants(hall_level: int) -> int:
 
 func ensure_unit_task(uid: int) -> Dictionary:
 	if not unit_tasks.has(uid):
+		var in_exp := uid in expedition_ids
 		unit_tasks[uid] = {
+			"pool": Pool.EXPEDITION if in_exp else Pool.GARRISON,
 			"squad_id": -1,
-			"state": AssignState.FOLLOW,
-			"home_state": AssignState.FOLLOW,
+			"state": AssignState.FOLLOW if in_exp else AssignState.GARRISON,
+			"home_state": AssignState.FOLLOW if in_exp else AssignState.GARRISON,
 			"post_id": -1,
 			"alert_id": -1,
 			"alert_pos": Vector3.ZERO,
 			"slot_idx": 0,
+			"manual_override": false,
 		}
 	return unit_tasks[uid]
 
 
 func is_free_follower(uid: int) -> bool:
 	var t := ensure_unit_task(uid)
-	return int(t["squad_id"]) < 0 and int(t["state"]) == AssignState.FOLLOW
+	return int(t["pool"]) == Pool.EXPEDITION and int(t["squad_id"]) < 0
+
+
+func is_garrison(uid: int) -> bool:
+	var t := ensure_unit_task(uid)
+	return int(t["pool"]) == Pool.GARRISON and int(t["squad_id"]) < 0
+
+
+func garrison_count_by_type(unit_type: int, army: Army) -> int:
+	if army == null:
+		return 0
+	var c := 0
+	for u in army.get_units():
+		if u.type == unit_type and is_garrison(u.id):
+			c += 1
+	return c
+
+
+func expedition_count_by_type(unit_type: int, army: Army) -> int:
+	if army == null:
+		return 0
+	var c := 0
+	for u in army.get_units():
+		if u.type == unit_type and is_free_follower(u.id):
+			c += 1
+	return c
+
+
+func set_expedition_count(unit_type: int, target_count: int, army: Army) -> int:
+	if army == null:
+		return 0
+	var cur_exp: Array[int] = []
+	var cur_gar: Array[int] = []
+	for u in army.get_units():
+		if u.type != unit_type or u.is_down():
+			continue
+		var t := ensure_unit_task(u.id)
+		if int(t["pool"]) == Pool.GUARD_SQUAD or int(t["squad_id"]) > 0:
+			continue
+		if int(t["pool"]) == Pool.EXPEDITION:
+			cur_exp.append(u.id)
+		else:
+			cur_gar.append(u.id)
+
+	var want := clampi(target_count, 0, cur_exp.size() + cur_gar.size())
+	while cur_exp.size() < want and not cur_gar.is_empty():
+		var uid: int = cur_gar.pop_front()
+		if not (uid in expedition_ids):
+			expedition_ids.append(uid)
+		var t := ensure_unit_task(uid)
+		t["pool"] = Pool.EXPEDITION
+		t["home_state"] = AssignState.FOLLOW
+		t["state"] = AssignState.FOLLOW
+		t["manual_override"] = false
+		cur_exp.append(uid)
+
+	while cur_exp.size() > want:
+		var uid: int = cur_exp.pop_back()
+		expedition_ids.erase(uid)
+		var t := ensure_unit_task(uid)
+		t["pool"] = Pool.GARRISON
+		t["home_state"] = AssignState.GARRISON
+		if int(t["state"]) != AssignState.RESPOND:
+			t["state"] = AssignState.GARRISON
+		t["manual_override"] = false
+
+	changed.emit()
+	return cur_exp.size()
+
+
+func garrison_slot_pos(slot_idx: int, unit_type: int, hall_pos: Vector3 = Vector3.ZERO) -> Vector3:
+	var angle := float(slot_idx % 12) * (TAU / 12.0)
+	var ring := 8.5 if unit_type == CombatRules.UnitType.ARCHER else (11.5 + float(slot_idx / 12) * 2.2)
+	return hall_pos + Vector3(cos(angle) * ring, 0.0, sin(angle) * ring)
 
 
 func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: int = -1) -> int:
@@ -91,9 +169,10 @@ func remove_post(post_id: int) -> void:
 			for uid in sq.member_ids:
 				var ut := ensure_unit_task(uid)
 				ut["post_id"] = -1
-				ut["home_state"] = AssignState.FOLLOW
+				ut["pool"] = Pool.GARRISON
+				ut["home_state"] = AssignState.GARRISON
 				if int(ut["state"]) != AssignState.ENGAGE and int(ut["state"]) != AssignState.RESPOND:
-					ut["state"] = AssignState.FOLLOW
+					ut["state"] = AssignState.GARRISON
 	changed.emit()
 
 
@@ -145,6 +224,8 @@ func create_squad(unit_ids: Array, p_name: String = "", p_post_id: int = -1) -> 
 		if prev_sid > 0 and squads.has(prev_sid):
 			var old_sq: Squad = squads[prev_sid]
 			old_sq.remove_member(uid)
+		expedition_ids.erase(uid)
+		prev_t["pool"] = Pool.GUARD_SQUAD
 		sq.add_member(uid)
 		if uid in lieutenants and sq.leader_id < 0:
 			sq.leader_id = uid
@@ -165,6 +246,7 @@ func assign_squad_to_post(squad_id: int, post_id: int) -> bool:
 	var idx := 0
 	for uid in sq.member_ids:
 		var t := ensure_unit_task(uid)
+		t["pool"] = Pool.GUARD_SQUAD
 		t["squad_id"] = squad_id
 		t["post_id"] = post_id
 		t["slot_idx"] = idx
@@ -192,11 +274,13 @@ func disband_squad(squad_id: int) -> void:
 	var sq: Squad = squads[squad_id]
 	for uid in sq.member_ids:
 		var t := ensure_unit_task(uid)
+		t["pool"] = Pool.GARRISON
 		t["squad_id"] = -1
 		t["post_id"] = -1
 		t["alert_id"] = -1
-		t["home_state"] = AssignState.FOLLOW
-		t["state"] = AssignState.FOLLOW
+		t["home_state"] = AssignState.GARRISON
+		t["state"] = AssignState.GARRISON
+		t["manual_override"] = false
 	squads.erase(squad_id)
 	changed.emit()
 
@@ -330,7 +414,7 @@ func pick_responders(
 	return out
 
 
-func dispatch_to_alert(alert_id: int, alert_pos: Vector3, unit_ids: Array) -> int:
+func dispatch_to_alert(alert_id: int, alert_pos: Vector3, unit_ids: Array, is_manual: bool = false) -> int:
 	var sent := 0
 	for raw_id in unit_ids:
 		var uid := int(raw_id)
@@ -338,12 +422,16 @@ func dispatch_to_alert(alert_id: int, alert_pos: Vector3, unit_ids: Array) -> in
 		if int(t["state"]) != AssignState.RESPOND:
 			var cur_st := int(t["state"])
 			if cur_st == AssignState.MOVING_TO_POST or cur_st == AssignState.GUARD or cur_st == AssignState.ENGAGE:
-				t["home_state"] = AssignState.GUARD if int(t["post_id"]) > 0 else AssignState.FOLLOW
-			else:
+				t["home_state"] = AssignState.GUARD if int(t["post_id"]) > 0 else AssignState.GARRISON
+			elif int(t["pool"]) == Pool.EXPEDITION:
 				t["home_state"] = AssignState.FOLLOW
+			else:
+				t["home_state"] = AssignState.GARRISON
 		t["state"] = AssignState.RESPOND
 		t["alert_id"] = alert_id
 		t["alert_pos"] = alert_pos
+		if is_manual:
+			t["manual_override"] = true
 		sent += 1
 	if sent > 0:
 		changed.emit()
@@ -356,10 +444,13 @@ func on_alert_resolved(alert_id: int) -> void:
 		var t: Dictionary = unit_tasks[uid]
 		if int(t["state"]) == AssignState.RESPOND and int(t["alert_id"]) == alert_id:
 			t["alert_id"] = -1
+			t["manual_override"] = false
 			if int(t["home_state"]) == AssignState.GUARD and int(t["post_id"]) > 0 and posts.has(int(t["post_id"])):
 				t["state"] = AssignState.MOVING_TO_POST
-			else:
+			elif int(t["pool"]) == Pool.EXPEDITION:
 				t["state"] = AssignState.FOLLOW
+			else:
+				t["state"] = AssignState.GARRISON
 			any_changed = true
 	if any_changed:
 		changed.emit()
@@ -416,6 +507,7 @@ func to_save_dict() -> Dictionary:
 		})
 	return {
 		"lieutenants": lieutenants.duplicate(),
+		"expedition_ids": expedition_ids.duplicate(),
 		"squads": sq_list,
 		"posts": post_list,
 	}
@@ -425,6 +517,7 @@ func load_save_dict(d: Dictionary, army: Army) -> void:
 	squads.clear()
 	posts.clear()
 	lieutenants.clear()
+	expedition_ids.clear()
 	unit_tasks.clear()
 	_next_squad_id = 1
 	_next_post_id = 1
@@ -441,6 +534,12 @@ func load_save_dict(d: Dictionary, army: Army) -> void:
 		for u in army.get_units():
 			u_by_id[u.id] = u
 			u.set_lieutenant(false)
+
+	for ev in d.get("expedition_ids", []):
+		var eid := int(ev)
+		if u_by_id.has(eid) and not (eid in expedition_ids):
+			expedition_ids.append(eid)
+			ensure_unit_task(eid)
 
 	for ltv in d.get("lieutenants", []):
 		var lid := int(ltv)

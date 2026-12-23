@@ -47,6 +47,10 @@ const SHOP_DESCRIPTIONS := {
 
 const LIEUTENANT_INFO := "⭐ PHÓ CHỈ HUY (150 Vàng • Yêu cầu lính Cấp ≥ 2 • Tối đa 1/2/3 theo cấp Nhà chính):\n• Bản thân Phó chỉ huy được +50% Máu tối đa & mang cờ chỉ huy.\n• Hào quang 12m: Tăng +10% Sát thương và +10% Tốc độ đánh cho đồng đội cùng Đội.\n• Tự động dẫn đội ra đánh chặn cảnh báo gần trạm (≤ 40m) và giữ vững trận địa không tự rút lui."
 
+const GARRISON_COMMANDER_INFO := "🛡️ ĐỒN TRƯỞNG (PHÓ DOANH TRẠI — Túc trực 24/7 tại Nhà chính):\n• Tự động phát hiện quái tấn công và điều động Quân Đồn Trú ra đánh chặn ngay cả khi Tướng đi xa!\n• Cấp 1 (300V+30Ván+20ĐáK): Trễ phản ứng 10s • Điều tối đa 50% quân • 1 hướng.\n• Cấp 2 (Cần Nhà chính C2+Lò luyện | 600V+60Ván+50ĐáK+30Thỏi): Trễ 5.5s • Điều 80% • 2 hướng • +10% tốc chạy & giảm 10% sát thương nhận trong 45m.\n• Cấp 3 (Cần Nhà chính C3+Lò rèn | 1200V+100Ván+80ĐáK+70Thỏi): Trễ 2.5s • Điều 100% • 3 hướng • +15% Công & giảm 15% sát thương nhận."
+
+const EXPEDITION_SPLIT_INFO := "🧭 BIÊN CHẾ QUÂN ĐỘI (ĐỒN TRÚ ↔ ĐỘI VIỄN CHINH):\n• Mặc định mọi lính mới tuyển đều ở lại ĐỒN TRÚ giữ thành (không tự đi theo bạn).\n• Hãy dùng nút [-] [+] bên dưới để trích số lượng quân lập ĐỘI VIỄN CHINH đi theo bạn chinh phạt. Đồn Trưởng luôn ở lại thành 24/7."
+
 const SQUAD_AND_POST_INFO := "🛡️ ĐỘI CANH GÁC & TRẠM GÁC:\n• Lập Đội từ quân tự do rồi gán vào Trạm gác (đặt trong thành hoặc ngoài thành tới 90m) để chặn đường quái từ xa.\n• Lính ở trạm tự phát hiện quái trong 22m, truy kích tối đa 30m rồi quay về đội hình và tự hồi 1% máu/giây.\n• Khi có Cảnh báo quái tấn công [Tab], bạn có thể điều quân hỗ trợ; dẹp xong quái lính tự quay về chỗ cũ."
 
 const REPAIR_INFO := "🔧 SỬA CHỮA TỰ ĐỘNG [G]:\n• Công trình bị quái đánh về 0 Máu sẽ Đổ nát (ngừng hoạt động, tường mất chắn đường) nhưng KHÔNG mất vĩnh viễn.\n• Bật Tự động sửa + thuê Thợ xây: thợ tự ưu tiên sửa Nhà chính → Cổng/Tháp → Tường → Xưởng (tốn 50% vật liệu gốc, trừ dần theo tiến độ)."
@@ -69,9 +73,10 @@ const RULES_GUIDE_TEXT := """📖 CẨM NANG LUẬT CHƠI & PHÒNG THỦ THÀNH 
 • Có Cảnh báo sớm 60 giây kèm hướng tấn công. Độ khó đợt quái tự động cân bằng theo sức mạnh quân đội & công trình của bạn.
 • Thua tập kích KHÔNG bị Game Over: chỉ mất 20% tài nguyên trong kho, Nhà chính còn 25% máu và đợt kế tiếp quái sẽ yếu đi để bạn phục hồi.
 
-4. ĐIỀU BINH, TRẠM GÁC & PHÓ CHỈ HUY [Phím T]
-• Đặt Trạm gác ở các ngả đường ngoài thành (tới 90m) và lập Đội canh gác (3–10 lính) để chặn đánh quái từ xa.
-• Bổ nhiệm Phó chỉ huy (lính Cấp ≥ 2, 150 Vàng): +50% máu bản thân, buff hào quang +10% Công & +10% Tốc đánh cho đội trong 12m, tự động nghênh chiến.
+4. ĐIỀU BINH, ĐỒN TRƯỞNG & ĐỘI VIỄN CHINH [Phím T]
+• Mặc định toàn bộ lính mới tuyển đều ở lại ĐỒN TRÚ giữ thành. Mở Bảng Chỉ Huy [T] để trích quân sang ĐỘI VIỄN CHINH đi theo Tướng chinh phạt.
+• Bổ nhiệm ĐỒN TRƯỞNG (Phó Doanh Trại) đứng tại Bàn Sa Bàn cạnh Nhà chính: tự động điều quân đồn trú đánh chặn theo cấp độ & độ trễ phản ứng (10s / 5.5s / 2.5s). Khi quái quá mạnh, Đồn Trưởng sẽ phát Cầu Viện Khẩn Cấp (kèm cột pháo sáng) để bạn quyết định tự đem quân chạy về giải vây!
+• Đặt Trạm gác ở các ngả đường ngoài thành (tới 90m) và bầu Phó chỉ huy (Cấp ≥ 2, 150 Vàng) để buff +10% Công & Tốc đánh trong 12m.
 • Khi màn hình báo động Đỏ [Phím Tab]: chọn nhanh số quân cử đi chi viện (25% / 50% / Tất cả), dẹp xong quái quân tự rút về vị trí cũ!
 
 5. ĐỔ NÁT & THỢ XÂY TỰ ĐỘNG SỬA CHỮA [Phím G]
