@@ -127,3 +127,25 @@ func test_select_all_same_type_batch_upgrade_and_batch_store_to_bag() -> void:
 		if wf != null:
 			wf.store_buffer(backup_bytes)
 			wf.close()
+
+
+func test_hud_compact_dropdown_menu_and_bag_modal_opens_cleanly() -> void:
+	var hud := HUD.new()
+	add_child_autofree(hud)
+	var inv := BuildingInventory.new()
+	inv.store_building("wall_wood", 1, {"wood": 5})
+	hud.refresh_inventory_ui(inv)
+
+	assert_not_null(hud._menu_btn, "Single compact feature menu button exists")
+	assert_not_null(hud._menu_dropdown, "Feature dropdown panel exists")
+	assert_false(hud._menu_dropdown.visible, "Dropdown starts collapsed")
+	assert_true("(🎒1)" in hud._menu_btn.text, "Menu button shows bag count badge")
+
+	hud.toggle_feature_menu()
+	assert_true(hud._menu_dropdown.visible, "Clicking menu icon opens vertical dropdown")
+
+	# Regression test: toggle_bag MUST keep _bag_panel and _bag_backdrop visible!
+	hud.toggle_bag()
+	assert_true(hud.is_bag_open(), "Bag modal opens and stays visible")
+	assert_true(hud._bag_backdrop.visible, "Bag backdrop stays visible")
+	assert_false(hud._menu_dropdown.visible, "Opening bag collapses feature dropdown")

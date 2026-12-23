@@ -433,6 +433,8 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _just_pressed_key(KEY_ESCAPE):
 		if hud != null and hud.is_shop_open():
 			hud.close_shop()
+		elif hud != null and hud._menu_dropdown != null and hud._menu_dropdown.visible:
+			hud.close_feature_menu()
 		elif tactical_hud != null and tactical_hud.is_any_modal_open():
 			tactical_hud.close_all_modals()
 		elif _territory_mode:

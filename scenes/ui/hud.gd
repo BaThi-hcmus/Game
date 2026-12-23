@@ -53,6 +53,8 @@ var _shop_panel: PanelContainer
 var _boss_box: VBoxContainer
 var _boss_bar: ProgressBar
 var _boss_label: Label
+var _menu_btn: Button
+var _menu_dropdown: PanelContainer
 var _edit_btn: Button
 var _territory_btn: Button
 var _bag_btn: Button
@@ -86,82 +88,129 @@ func _ready() -> void:
 	stats_panel.add_child(_info_label)
 	add_child(stats_panel)
 
-	# 2. Top Action Buttons Row
-	var btn_bar := HBoxContainer.new()
-	btn_bar.position = Vector2(16, 146)
-	btn_bar.add_theme_constant_override("separation", 8)
-	btn_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 2. Compact Top-Left Feature Menu Icon + Vertical Dropdown
+	_menu_btn = Button.new()
+	_menu_btn.position = Vector2(16, 146)
+	_menu_btn.text = "☰ Tính năng ▾"
+	_menu_btn.tooltip_text = "Mở danh sách tính năng: Cửa hàng, Chỉnh sửa, Mở rộng đất, Túi đồ, Chỉ huy..."
+	UITheme.style_button(_menu_btn, Color(0.16, 0.24, 0.36, 0.96), Color(0.62, 0.78, 0.98, 0.95), 15, 38.0)
+	_menu_btn.pressed.connect(toggle_feature_menu)
+	add_child(_menu_btn)
+
+	_menu_dropdown = PanelContainer.new()
+	_menu_dropdown.position = Vector2(16, 190)
+	_menu_dropdown.custom_minimum_size = Vector2(248, 0)
+	_menu_dropdown.visible = false
+	_menu_dropdown.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.08, 0.11, 0.17, 0.98), Color(0.55, 0.72, 0.95, 0.95), 10, 8))
+
+	var menu_vb := VBoxContainer.new()
+	menu_vb.add_theme_constant_override("separation", 6)
 
 	var shop_btn := Button.new()
 	shop_btn.text = "🛒 Cửa hàng [B]"
-	UITheme.style_button(shop_btn, Color(0.22, 0.34, 0.22), Color(0.55, 0.80, 0.45), 15, 38.0)
-	shop_btn.pressed.connect(toggle_shop)
-	btn_bar.add_child(shop_btn)
+	shop_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	shop_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(shop_btn, Color(0.22, 0.34, 0.22), Color(0.55, 0.80, 0.45), 15, 36.0)
+	shop_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_shop()
+	)
+	menu_vb.add_child(shop_btn)
 
 	_edit_btn = Button.new()
 	_edit_btn.text = "🛠️ Chỉnh sửa"
-	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 15, 38.0)
-	_edit_btn.pressed.connect(func(): toggle_edit_mode_pressed.emit())
-	btn_bar.add_child(_edit_btn)
+	_edit_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_edit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 15, 36.0)
+	_edit_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_edit_mode_pressed.emit()
+	)
+	menu_vb.add_child(_edit_btn)
 
 	_territory_btn = Button.new()
 	_territory_btn.text = "🗺️ Mở rộng đất [L]"
+	_territory_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_territory_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_territory_btn.tooltip_text = "Chọn mua thêm vùng lãnh thổ 20×20m bất kỳ và tự động san phẳng mặt đất để xây dựng"
-	UITheme.style_button(_territory_btn, Color(0.18, 0.32, 0.24), Color(0.45, 0.85, 0.58), 15, 38.0)
+	UITheme.style_button(_territory_btn, Color(0.18, 0.32, 0.24), Color(0.45, 0.85, 0.58), 15, 36.0)
 	_territory_btn.pressed.connect(func():
+		close_feature_menu()
 		close_shop()
 		close_bag()
 		toggle_territory_mode_pressed.emit()
 	)
-	btn_bar.add_child(_territory_btn)
+	menu_vb.add_child(_territory_btn)
 
 	_bag_btn = Button.new()
 	_bag_btn.text = "🎒 Túi đồ (0) [I]"
+	_bag_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_bag_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bag_btn.tooltip_text = "Mở Túi đồ cá nhân chứa các công trình đã cất để đặt lại miễn phí"
-	UITheme.style_button(_bag_btn, Color(0.28, 0.20, 0.38), Color(0.74, 0.56, 0.96), 15, 38.0)
+	UITheme.style_button(_bag_btn, Color(0.28, 0.20, 0.38), Color(0.74, 0.56, 0.96), 15, 36.0)
 	_bag_btn.pressed.connect(func():
-		close_shop()
+		close_feature_menu()
 		toggle_inventory_pressed.emit()
 	)
-	btn_bar.add_child(_bag_btn)
+	menu_vb.add_child(_bag_btn)
 
 	var cmd_btn := Button.new()
 	cmd_btn.text = "🎖️ Chỉ huy [T]"
+	cmd_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	cmd_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cmd_btn.tooltip_text = "Lập Đội canh gác, bổ nhiệm Phó chỉ huy và điều quân phòng thủ"
-	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 15, 38.0)
+	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 15, 36.0)
 	cmd_btn.pressed.connect(func():
+		close_feature_menu()
 		close_shop()
+		close_bag()
 		toggle_command_pressed.emit()
 	)
-	btn_bar.add_child(cmd_btn)
+	menu_vb.add_child(cmd_btn)
 
 	_auto_repair_btn = Button.new()
 	_auto_repair_btn.text = "🔧 Tự sửa: BẬT [G]"
+	_auto_repair_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_auto_repair_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_auto_repair_btn.tooltip_text = "Bật/tắt chế độ Thợ xây tự động đi sửa các công trình hư hại/đổ nát"
-	UITheme.style_button(_auto_repair_btn, Color(0.18, 0.30, 0.34), Color(0.45, 0.78, 0.82), 15, 38.0)
-	_auto_repair_btn.pressed.connect(func(): toggle_auto_repair_pressed.emit())
-	btn_bar.add_child(_auto_repair_btn)
+	UITheme.style_button(_auto_repair_btn, Color(0.18, 0.30, 0.34), Color(0.45, 0.78, 0.82), 15, 36.0)
+	_auto_repair_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_auto_repair_pressed.emit()
+	)
+	menu_vb.add_child(_auto_repair_btn)
 
 	_alarm_btn = Button.new()
 	_alarm_btn.text = "🔔 Trú ẩn: TẮT [V]"
+	_alarm_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_alarm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_alarm_btn.tooltip_text = "Rung chuông gọi toàn bộ Tiều phu, Thợ mỏ, Thợ xưởng chạy vào Hầm Trú Ẩn"
-	UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
-	_alarm_btn.pressed.connect(func(): toggle_shelter_alarm_pressed.emit())
-	btn_bar.add_child(_alarm_btn)
+	UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 36.0)
+	_alarm_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_shelter_alarm_pressed.emit()
+	)
+	menu_vb.add_child(_alarm_btn)
 
 	var rules_btn := Button.new()
 	rules_btn.text = "📖 Luật chơi [H]"
-	UITheme.style_button(rules_btn, Color(0.30, 0.22, 0.36), Color(0.75, 0.58, 0.88), 15, 38.0)
+	rules_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	rules_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(rules_btn, Color(0.30, 0.22, 0.36), Color(0.75, 0.58, 0.88), 15, 36.0)
 	rules_btn.pressed.connect(func():
+		close_feature_menu()
 		close_shop()
+		close_bag()
 		toggle_rules_pressed.emit()
 	)
-	btn_bar.add_child(rules_btn)
-	add_child(btn_bar)
+	menu_vb.add_child(rules_btn)
 
-	# 3. Hint Toast Pill
+	_menu_dropdown.add_child(menu_vb)
+	add_child(_menu_dropdown)
+
+	# 3. Hint Toast Pill (next to the single menu icon so it never covers the dropdown)
 	_hint_panel = PanelContainer.new()
-	_hint_panel.position = Vector2(16, 192)
+	_hint_panel.position = Vector2(210, 146)
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_panel.add_theme_stylebox_override("panel", UITheme.make_hud_style(Color(0.08, 0.12, 0.18, 0.92), Color(0.78, 0.65, 0.32, 0.85)))
 	_hint_panel.visible = false
@@ -553,6 +602,16 @@ func _build_bag_modal() -> void:
 	add_child(_bag_panel)
 
 
+func toggle_feature_menu() -> void:
+	if _menu_dropdown != null:
+		_menu_dropdown.visible = not _menu_dropdown.visible
+
+
+func close_feature_menu() -> void:
+	if _menu_dropdown != null:
+		_menu_dropdown.visible = false
+
+
 func is_bag_open() -> bool:
 	return _bag_panel != null and _bag_panel.visible
 
@@ -567,12 +626,16 @@ func close_bag() -> void:
 func toggle_bag() -> void:
 	if _bag_panel != null:
 		var next_vis := not _bag_panel.visible
+		if next_vis:
+			if _shop_panel != null:
+				_shop_panel.visible = false
+			if _shop_backdrop != null:
+				_shop_backdrop.visible = false
+			close_feature_menu()
+			shop_opened.emit()
 		_bag_panel.visible = next_vis
 		if _bag_backdrop != null:
 			_bag_backdrop.visible = next_vis
-		if next_vis:
-			close_shop()
-			shop_opened.emit()
 
 
 func refresh_inventory_ui(inv: BuildingInventory) -> void:
@@ -581,6 +644,8 @@ func refresh_inventory_ui(inv: BuildingInventory) -> void:
 	var tot := inv.total_items()
 	if _bag_btn != null:
 		_bag_btn.text = "🎒 Túi đồ (%d) [I]" % tot
+	if _menu_btn != null:
+		_menu_btn.text = ("☰ Tính năng (🎒%d) ▾" % tot) if tot > 0 else "☰ Tính năng ▾"
 	if _bag_list_vbox == null:
 		return
 	_clear_bag_previews()
@@ -663,11 +728,13 @@ func close_shop() -> void:
 func toggle_shop() -> void:
 	if _shop_panel != null:
 		var next_vis := not _shop_panel.visible
+		if next_vis:
+			close_bag()
+			close_feature_menu()
+			shop_opened.emit()
 		_shop_panel.visible = next_vis
 		if _shop_backdrop != null:
 			_shop_backdrop.visible = next_vis
-		if next_vis:
-			shop_opened.emit()
 
 
 func set_auto_repair_ui(enabled: bool) -> void:
