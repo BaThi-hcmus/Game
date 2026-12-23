@@ -77,7 +77,8 @@ func _spawn_environment_models() -> void:
 	_place_glb("res://assets/models/camp_tent.glb", Vector3(-6.5, 0, -4.5))
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
-	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -82.0))
+	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, 0, -120.0))
+	_spawn_rich_world_props()
 	var ground_mesh := get_node_or_null("Ground/MeshInstance3D")
 	if ground_mesh != null:
 		ground_mesh.visible = false
@@ -122,10 +123,10 @@ func _create_soldier(u: UnitState) -> void:
 
 
 func _spawn_camps() -> void:
-	_create_camp(Vector3(0, 0, -32), 8, 0, false)
-	_create_camp(Vector3(-36, 0, -52), 10, 6, false)
-	_create_camp(Vector3(36, 0, -52), 14, 10, false)
-	_create_camp(Vector3(0, 0, -82), 6, 4, true)
+	_create_camp(Vector3(0, 0, -48), 8, 0, false)
+	_create_camp(Vector3(-50, 0, -75), 10, 6, false)
+	_create_camp(Vector3(50, 0, -85), 14, 10, false)
+	_create_camp(Vector3(0, 0, -120), 6, 4, true)
 
 
 func _create_camp(center: Vector3, melee_count: int, ranged_count: int, has_boss: bool) -> void:
@@ -175,20 +176,18 @@ func _spawn_chests() -> void:
 
 
 func _spawn_resource_nodes() -> void:
-	for i in range(30):
-		var angle := float(i) * TAU / 30.0
-		var r := 24.0 + float(i % 3) * 4.0
-		var pos := Vector3(cos(angle) * r, 0, sin(angle) * r)
-		var n := _place_glb("res://assets/models/resource_tree.glb", pos)
-		_resource_nodes.append({"type": "wood", "pos": pos, "remaining": 40, "node": n})
-	for i in range(16):
-		var pos := Vector3(-28.0 + float(i % 4) * 5.0, 0, -36.0 - float(i / 4) * 5.0)
-		var n := _place_glb("res://assets/models/resource_rock.glb", pos)
-		_resource_nodes.append({"type": "stone", "pos": pos, "remaining": 40, "node": n})
-	for i in range(10):
-		var pos := Vector3(22.0 + float(i % 3) * 5.0, 0, -64.0 - float(i / 3) * 5.0)
-		var n := _place_glb("res://assets/models/resource_iron.glb", pos)
-		_resource_nodes.append({"type": "iron_ore", "pos": pos, "remaining": 30, "node": n})
+	var tgen := TerrainGen.new({}, 20261223)
+	var layout := ResourceLayout.generate(20261223, tgen, {})
+	for item in layout:
+		var pos: Vector3 = item["pos"]
+		pos.y = 0.0
+		var model_path := "res://assets/models/resource_tree.glb"
+		if item["type"] == "stone":
+			model_path = "res://assets/models/resource_rock.glb"
+		elif item["type"] == "iron_ore":
+			model_path = "res://assets/models/resource_iron.glb"
+		var n := _place_glb(model_path, pos)
+		_resource_nodes.append({"type": item["type"], "pos": pos, "remaining": item["remaining"], "node": n})
 
 
 func _physics_process(delta: float) -> void:
@@ -717,6 +716,71 @@ func _place_wall_wood_4(pos: Vector3) -> Node3D:
 		if p != null:
 			p.position = Vector3(ox, 0, 0)
 	return holder
+
+
+func _spawn_rich_world_props() -> void:
+	# Sky & Fog
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	sky.sky_material = ProceduralSkyMaterial.new()
+	e.sky = sky
+	e.fog_enabled = true
+	e.fog_density = 0.0025
+	env.environment = e
+	add_child(env)
+
+	# Village props inside Stronghold
+	_place_glb("res://assets/models/house_small.glb", Vector3(-12, 0, -12))
+	_place_glb("res://assets/models/house_small.glb", Vector3(12, 0, -12))
+	_place_glb("res://assets/models/well.glb", Vector3(-8, 0, 8))
+	_place_glb("res://assets/models/market_stall.glb", Vector3(8, 0, 8))
+	_place_glb("res://assets/models/torch_post.glb", Vector3(-4, 0, -16))
+	_place_glb("res://assets/models/torch_post.glb", Vector3(4, 0, -16))
+	_place_glb("res://assets/models/hay_bale.glb", Vector3(11, 0, 5))
+	_place_glb("res://assets/models/barrel.glb", Vector3(9, 0, 6))
+	_place_glb("res://assets/models/crate.glb", Vector3(10, 0, 6))
+	_place_glb("res://assets/models/cart.glb", Vector3(-11, 0, 5))
+	_place_glb("res://assets/models/training_dummy.glb", Vector3(-14, 0, 0))
+	_place_glb("res://assets/models/weapon_rack.glb", Vector3(-14, 0, -3))
+	_place_glb("res://assets/models/signpost.glb", Vector3(2, 0, -21))
+	_place_glb("res://assets/models/bridge_wood.glb", Vector3(-55, 0, -30))
+
+	# Environment scatter
+	for i in range(25):
+		var p := Vector3(randf_range(-100, 100), 0, randf_range(-110, 35))
+		if CityZone.distance_to_edge(p) < 8.0: continue
+		_place_glb("res://assets/models/tree_pine.glb", p)
+		_place_glb("res://assets/models/deco_grass.glb", p + Vector3(1.5, 0, 1.0))
+	for i in range(12):
+		var p := Vector3(randf_range(-80, 80), 0, randf_range(-100, 20))
+		if CityZone.distance_to_edge(p) < 8.0: continue
+		_place_glb("res://assets/models/deco_flowers.glb", p)
+		_place_glb("res://assets/models/deco_bush.glb", p + Vector3(2, 0, 0))
+	for i in range(8):
+		_place_glb("res://assets/models/rock_big.glb", Vector3(randf_range(-90, 90), 0, randf_range(-120, -25)))
+		_place_glb("res://assets/models/rock_cluster.glb", Vector3(randf_range(-90, 90), 0, randf_range(-120, -25)))
+		_place_glb("res://assets/models/deco_log.glb", Vector3(randf_range(-70, 70), 0, randf_range(-80, 20)))
+		_place_glb("res://assets/models/deco_stump.glb", Vector3(randf_range(-70, 70), 0, randf_range(-80, 20)))
+		_place_glb("res://assets/models/reeds.glb", Vector3(-75 + cos(i) * 18, 0, -30 + sin(i) * 18))
+
+	# Border cliffs & distant mountains
+	for bx in range(-120, 121, 20):
+		_place_glb("res://assets/models/cliff_segment.glb", Vector3(bx, 0, -150))
+	_place_glb("res://assets/models/mountain_peak.glb", Vector3(-110, 0, -155))
+	_place_glb("res://assets/models/mountain_peak.glb", Vector3(110, 0, -155))
+
+	# Enemy camp & boss lair props
+	for cp in [Vector3(0, 0, -48), Vector3(-50, 0, -75), Vector3(50, 0, -85)]:
+		_place_glb("res://assets/models/enemy_tent.glb", cp + Vector3(4, 0, -3))
+		_place_glb("res://assets/models/skull_pole.glb", cp + Vector3(-4, 0, 2))
+		_place_glb("res://assets/models/bone_pile.glb", cp + Vector3(2, 0, 3))
+		_place_glb("res://assets/models/spike_fence.glb", cp + Vector3(0, 0, 5))
+	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, 0, -120))
+	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, 0, -120))
+	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, 0, -115))
+	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, 0, -115))
 
 
 func _attach_glb(parent: Node3D, path: String) -> Node3D:

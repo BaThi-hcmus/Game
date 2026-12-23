@@ -1,0 +1,23 @@
+{
+  "seed": 20261223,
+  "map": {"x_min": -140, "x_max": 140, "z_min": -160, "z_max": 60, "border": 10},
+  "city": {"half_size": 20},
+  "camps": {
+    "camp_1": {"center": [0, -48]},
+    "camp_2": {"center": [-50, -75]},
+    "camp_3": {"center": [50, -85]},
+    "boss_lair": {"center": [0, -120], "plateau_height": 3, "plateau_radius": 16, "ramp": 14}
+  },
+  "chests": {"chest_1": [-30, -40], "chest_2": [65, -60]},
+  "lakes": [
+    {"center": [-75, -30], "radius": 18, "depth": 2.5},
+    {"center": [80, -110], "radius": 14, "depth": 2.5}
+  ],
+  "paths": [
+    [[0, -20], [0, -45]],
+    [[0, -48], [-25, -62], [-50, -75]],
+    [[0, -48], [25, -68], [50, -85]],
+    [[0, -48], [0, -90], [0, -120]]
+  ],
+  "scatter": {"tree_forest": 0.9, "tree_open": 0.15, "rock": 0.1, "rock_hills": 0.5, "grass": 8.0}
+}
