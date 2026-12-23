@@ -125,13 +125,42 @@ func queue_all_damaged(buildings: Dictionary) -> int:
 	return cnt
 
 
+func missing_material_for_building(b: Dictionary, stockpile: Stockpile) -> String:
+	if stockpile == null:
+		return ""
+	var max_hp := maxi(1, int(b.get("max_hp", 500)))
+	var cur_hp := clampi(int(b.get("hp", max_hp)), 0, max_hp)
+	if cur_hp >= max_hp:
+		return ""
+	var btype := str(b.get("type", ""))
+	var lvl := maxi(1, int(b.get("level", 1)))
+	var start_hp := int(b.get("repair_start_hp", cur_hp))
+	var cur_prog := float(b.get("repair_progress", 0.0))
+	var paid_map: Dictionary = b.get("repair_paid", {})
+	var total_cost := repair_cost_for(btype, lvl, start_hp, max_hp, 0.5)
+	var next_milestone := minf(1.0, (floorf(cur_prog * 20.0) + 1.0) / 20.0)
+	for res_id in total_cost.keys():
+		var rk := str(res_id)
+		var tot := int(total_cost[res_id])
+		var already_paid := int(paid_map.get(rk, 0))
+		if already_paid >= tot:
+			continue
+		if already_paid == 0 and stockpile.stored(rk) < 1:
+			return rk
+		var target_paid := int(ceil(float(tot) * next_milestone - 0.0001))
+		if target_paid > already_paid and stockpile.stored(rk) < (target_paid - already_paid):
+			return rk
+	return ""
+
+
 func assign_builders(
 	buildings: Dictionary,
 	building_positions: Dictionary,
 	builder_positions: Array,
 	enemies: Array,
 	raid_active: bool = false,
-	current_assignments: Array = []
+	current_assignments: Array = [],
+	stockpile: Stockpile = null
 ) -> Dictionary:
 	var assignments: Dictionary = {}
 	for bi in range(builder_positions.size()):
@@ -160,6 +189,8 @@ func assign_builders(
 		var bpos: Vector3 = building_positions.get(bid, Vector3.ZERO)
 		var check_r := danger_r if (not raid_active or is_manual) else safe_auto_r
 		if not is_site_safe(bpos, enemies, check_r):
+			continue
+		if stockpile != null and missing_material_for_building(b, stockpile) != "":
 			continue
 		var sc := priority_score(b, bpos)
 		var tier := 2 if is_manual else (1 if int(bid) == 1 else 0)
@@ -323,17 +354,30 @@ func quick_repair(id: int, construction: Construction, stockpile: Stockpile) -> 
 	return true
 
 
-func estimate_summary(buildings: Dictionary, total_builders: int) -> Dictionary:
+func estimate_summary(buildings: Dictionary, total_builders: int, stockpile: Stockpile = null) -> Dictionary:
 	var count := 0
 	var total_work := 0.0
+	var blocked_btype := ""
+	var missing_res := ""
 	for bid in buildings.keys():
 		var b: Dictionary = buildings[bid]
 		var hp := int(b.get("hp", 0))
 		var mhp := int(b.get("max_hp", 0))
 		if hp < mhp and float(b.get("build_left", 0.0)) <= 0.0:
 			count += 1
-			total_work += work_total_for(str(b.get("type", "")), int(b.get("level", 1)), hp, mhp)
+			var miss := missing_material_for_building(b, stockpile)
+			if miss != "":
+				if blocked_btype == "" or int(bid) == 1:
+					blocked_btype = str(b.get("type", ""))
+					missing_res = miss
+			else:
+				total_work += work_total_for(str(b.get("type", "")), int(b.get("level", 1)), hp, mhp)
 	var est_sec := 0.0
-	if count > 0 and total_builders > 0:
+	if total_work > 0.0 and total_builders > 0:
 		est_sec = total_work / maxf(1.0, rate_for_workers(total_builders))
-	return {"damaged_count": count, "eta_sec": est_sec}
+	return {
+		"damaged_count": count,
+		"eta_sec": est_sec,
+		"blocked_btype": blocked_btype,
+		"missing_res": missing_res,
+	}

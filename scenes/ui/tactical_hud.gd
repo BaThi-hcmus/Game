@@ -806,7 +806,8 @@ func refresh_tactical_state(
 	cmd: CommandCenter,
 	army: Army,
 	hall_level: int,
-	garrison_cmd: GarrisonCommander = null
+	garrison_cmd: GarrisonCommander = null,
+	stockpile: Stockpile = null
 ) -> void:
 	var raid_line := "🛡️ Thành trì bình yên (Đợt kế: #%d)" % raid.next_wave
 	if raid.state == RaidDirector.State.WARNING:
@@ -821,13 +822,22 @@ func refresh_tactical_state(
 	elif raid.state == RaidDirector.State.COOLDOWN:
 		raid_line = "🛡️ Đã đẩy lùi quái (Đợt #%d sau %.0fs)" % [raid.next_wave, raid.cooldown_left]
 
-	var rep_est := repair_sys.estimate_summary(buildings, builder_count)
+	var rep_est := repair_sys.estimate_summary(buildings, builder_count, stockpile)
 	var dmg_cnt := int(rep_est["damaged_count"])
 	var eta := float(rep_est["eta_sec"])
+	var miss_res := str(rep_est.get("missing_res", ""))
+	var blk_btype := str(rep_est.get("blocked_btype", ""))
 	var rep_mode := "BẬT" if repair_sys.auto_repair else "TẮT"
 	var rep_line := "🔧 Tự sửa [G]: %s • Thợ xây: %d/%d" % [rep_mode, builder_count, max_builders]
 	if dmg_cnt > 0:
-		rep_line += "\n🏚️ Cần sửa: %d công trình%s" % [dmg_cnt, (" (~%.0fs)" % eta) if builder_count > 0 else " (Chưa có Thợ xây!)"]
+		var eta_txt := ""
+		if builder_count <= 0:
+			eta_txt = " (Chưa có Thợ xây!)"
+		elif eta > 0.0:
+			eta_txt = " (~%.0fs)" % eta
+		rep_line += "\n🏚️ Cần sửa: %d công trình%s" % [dmg_cnt, eta_txt]
+		if miss_res != "":
+			rep_line += "\n⚠️ Tạm dừng sửa %s: Thiếu %s!" % [GameCatalog.building_name(blk_btype), GameCatalog.resource_name(miss_res)]
 
 	if _status_label != null:
 		_status_label.text = raid_line + "\n" + rep_line

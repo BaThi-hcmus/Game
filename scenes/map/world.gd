@@ -94,6 +94,7 @@ func _ready() -> void:
 	raid_director.raid_group_due.connect(_on_raid_group_due)
 	raid_director.raid_ended.connect(_on_raid_ended)
 	repair_system.building_repaired.connect(_on_building_repaired)
+	repair_system.material_shortage.connect(_on_repair_material_shortage)
 	alert_system.alert_created.connect(_on_alert_created)
 	alert_system.alert_resolved.connect(_on_alert_resolved)
 	garrison_commander.troops_dispatched.connect(_on_commander_dispatched)
@@ -1523,7 +1524,7 @@ func _has_building_type(btype: String) -> bool:
 func _on_craft_pressed(recipe: String, count: int) -> void:
 	var req_b := "sawmill" if recipe == "plank" else ("stoneworks" if recipe == "stone_block" else "smelter")
 	if not _has_building_type(req_b):
-		if hud != null: hud.set_hint("Cần xây %s trước!" % req_b)
+		if hud != null: hud.set_hint("Cần xây %s trước!" % GameCatalog.building_name(req_b))
 		return
 	var ws: Workshop = _workshops[recipe]
 	if ws.enqueue(recipe, count, stockpile):
@@ -2395,23 +2396,26 @@ func _on_buy_builder() -> void:
 
 
 func _spawn_builder_worker() -> void:
-	var sp := CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(2.0, 4.0))
+	var bi := _builders.size()
+	var sp := CAMP_CENTER + Vector3(float((bi % 4) - 1.5) * 1.4, 0, 3.2 + float(int(bi / 4)) * 1.35)
 	sp.y = _ground_y(sp.x, sp.z)
-	var model_path := "res://assets/models/builder.glb" if ResourceLoader.exists("res://assets/models/builder.glb") else "res://assets/models/woodcutter.glb"
+	var has_builder_glb := ResourceLoader.exists("res://assets/models/builder.glb")
+	var model_path := "res://assets/models/builder.glb" if has_builder_glb else "res://assets/models/woodcutter.glb"
 	var bn := _place_glb(model_path, sp)
-	if bn != null and not ResourceLoader.exists("res://assets/models/builder.glb"):
-		# Distinct golden builder hard-hat so player easily spots Builders on map
-		var hat := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.24
-		sm.height = 0.24
-		sm.is_hemisphere = true
-		hat.mesh = sm
-		hat.position = Vector3(0, 1.48, 0)
-		var hmat := StandardMaterial3D.new()
-		hmat.albedo_color = Color(1.0, 0.82, 0.12)
-		hat.material_override = hmat
-		bn.add_child(hat)
+	if bn != null:
+		if not has_builder_glb:
+			var hat := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.24
+			sm.height = 0.24
+			sm.is_hemisphere = true
+			hat.mesh = sm
+			hat.position = Vector3(0, 1.48, 0)
+			var hmat := StandardMaterial3D.new()
+			hmat.albedo_color = Color(1.0, 0.82, 0.12)
+			hat.material_override = hmat
+			bn.add_child(hat)
+		CombatFX.play_anim(bn, "idle")
 	_builders.append({"node": bn, "target_bid": -1, "path": [], "path_i": 0})
 
 
@@ -2472,10 +2476,24 @@ func _sync_building_damage_visual(bid: int) -> void:
 			_rubble_nodes[bid].visible = false
 
 
+var _last_shortage_hint_ms: int = 0
+
+func _on_repair_material_shortage(bid: int, res_id: String) -> void:
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _last_shortage_hint_ms < 8000:
+		return
+	_last_shortage_hint_ms = now_ms
+	var btype := str(construction.buildings.get(bid, {}).get("type", ""))
+	if hud != null:
+		hud.set_hint("⚠️ Tạm dừng sửa %s: Kho hết %s!" % [GameCatalog.building_name(btype), GameCatalog.resource_name(res_id)])
+
+
 func _on_building_repaired(bid: int) -> void:
 	_recalc_warehouse_count()
 	_sync_building_damage_visual(bid)
 	sfx.play("hold")
+	if hud != null and bid == 1:
+		hud.set_hint("🏰 Đã sửa xong Nhà chính (100%% Máu)!")
 	if _edit_mode and _selected_bid == bid:
 		_refresh_selected_edit_bar()
 
@@ -2494,8 +2512,8 @@ func _step_builders(delta: float, enemy_dicts: Array) -> void:
 		cur_assignments.append(int(bw.get("target_bid", -1)))
 
 	var raid_act := raid_director.state == RaidDirector.State.ACTIVE
-	var assign := repair_system.assign_builders(construction.buildings, bpos_map, worker_positions, enemy_dicts, raid_act, cur_assignments)
-	var on_site_counts: Dictionary = {}
+	var assign := repair_system.assign_builders(construction.buildings, bpos_map, worker_positions, enemy_dicts, raid_act, cur_assignments, stockpile)
+	var on_site_builders: Dictionary = {}
 
 	for bi in range(_builders.size()):
 		var bw: Dictionary = _builders[bi]
@@ -2508,9 +2526,9 @@ func _step_builders(delta: float, enemy_dicts: Array) -> void:
 			bw["path"] = []
 			bw["path_i"] = 0
 		if target_bid <= 0 or not construction.buildings.has(target_bid):
-			var home_p := CAMP_CENTER + Vector3(float((bi % 4) - 1.5) * 1.4, 0, 3.2)
+			var home_p := CAMP_CENTER + Vector3(float((bi % 4) - 1.5) * 1.4, 0, 3.2 + float(int(bi / 4)) * 1.35)
 			var hd := Vector2(home_p.x - n.global_position.x, home_p.z - n.global_position.z).length()
-			if hd > 1.8:
+			if hd > 0.65:
 				_follow_worker_waypoints(bw, home_p, 4.6, delta)
 				CombatFX.play_anim(n, "walk")
 			else:
@@ -2522,22 +2540,36 @@ func _step_builders(delta: float, enemy_dicts: Array) -> void:
 		var d_site := Vector2(site_p.x - n.global_position.x, site_p.z - n.global_position.z).length()
 		if d_site <= 2.6:
 			n.position.y = _ground_y(n.global_position.x, n.global_position.z)
-			var ap := n.find_child("AnimationPlayer", true, false) as AnimationPlayer
-			if ap != null and ap.has_animation("work"):
-				CombatFX.play_anim(n, "work")
-			else:
-				CombatFX.play_anim(n, "chop")
-			on_site_counts[target_bid] = int(on_site_counts.get(target_bid, 0)) + 1
+			if d_site > 0.05 and n.is_inside_tree():
+				var face_p := Vector3(site_p.x, n.global_position.y, site_p.z)
+				if n.global_position.distance_squared_to(face_p) > 0.002:
+					n.look_at(face_p, Vector3.UP)
+			if not on_site_builders.has(target_bid):
+				on_site_builders[target_bid] = []
+			(on_site_builders[target_bid] as Array).append(n)
 		else:
 			_follow_worker_waypoints(bw, site_p, 4.8, delta)
 			CombatFX.play_anim(n, "walk")
 
-	for bid in on_site_counts.keys():
+	for bid in on_site_builders.keys():
+		var b_nodes: Array = on_site_builders[bid]
+		var waiting_mat := false
 		if construction.buildings.has(bid):
 			var b: Dictionary = construction.buildings[bid]
-			repair_system.step_building_repair(b, int(on_site_counts[bid]), delta, stockpile, construction)
+			var rep_res := repair_system.step_building_repair(b, b_nodes.size(), delta, stockpile, construction)
+			waiting_mat = bool(rep_res.get("waiting_material", false))
 			_sync_building_damage_visual(int(bid))
 			_sync_hud_resources()
+		for n_item in b_nodes:
+			var n: Node3D = n_item
+			if waiting_mat:
+				CombatFX.play_anim(n, "idle")
+			else:
+				var ap := n.find_child("AnimationPlayer", true, false) as AnimationPlayer
+				if ap != null and ap.has_animation("work"):
+					CombatFX.play_anim(n, "work")
+				else:
+					CombatFX.play_anim(n, "chop")
 
 
 func _refresh_lieutenant_badges() -> void:
@@ -2858,7 +2890,8 @@ func _refresh_tactical_hud_now() -> void:
 		command_center,
 		army,
 		construction.town_hall_level(),
-		garrison_commander
+		garrison_commander,
+		stockpile
 	)
 
 
@@ -3078,7 +3111,8 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 			command_center,
 			army,
 			construction.town_hall_level(),
-			garrison_commander
+			garrison_commander,
+			stockpile
 		)
 
 

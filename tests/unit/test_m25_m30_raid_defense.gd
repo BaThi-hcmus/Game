@@ -308,3 +308,84 @@ func test_sticky_builder_assignment_prevents_wall_ping_pong() -> void:
 	# With sticky current_assignments, builder MUST stay on first_target instead of ping-ponging
 	var a2 := rep.assign_builders(c.buildings, bpos, builders, [], false, [first_target])
 	assert_eq(int(a2[0]), first_target, "Builder stays locked on current wall until 100% repaired")
+
+
+func test_builder_glb_model_anims_and_preserves_saved_builders() -> void:
+	assert_true(ResourceLoader.exists("res://assets/models/builder.glb"), "builder.glb exists in assets/models")
+	var sc := load("res://assets/models/builder.glb") as PackedScene
+	assert_not_null(sc, "builder.glb loads as PackedScene")
+	var inst := sc.instantiate() as Node3D
+	add_child_autofree(inst)
+	var ap := inst.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	assert_not_null(ap, "builder.glb has AnimationPlayer")
+	assert_true(ap.has_animation("idle"), "builder.glb has idle animation")
+	assert_true(ap.has_animation("walk"), "builder.glb has walk animation")
+	assert_true(ap.has_animation("work"), "builder.glb has work animation")
+
+	# Verify World spawns & preserves all saved builders using builder.glb in staggered slots
+	var real_save := "user://save_thi.json"
+	var backup_txt := ""
+	if FileAccess.file_exists(real_save):
+		backup_txt = FileAccess.open(real_save, FileAccess.READ).get_as_text()
+
+	var w := load("res://scenes/map/world.tscn").instantiate() as World
+	add_child_autofree(w)
+	if backup_txt != "":
+		assert_eq(w._builders.size(), int(JSON.parse_string(backup_txt).get("workers", {}).get("builder", 0)), "All existing saved builders preserved")
+	else:
+		for _i in range(6):
+			w._spawn_builder_worker()
+		assert_eq(w._builders.size(), 6, "6 builders spawned")
+	assert_gt(w._builders.size(), 0, "At least 1 builder present")
+	var bn0: Node3D = w._builders[0]["node"]
+	assert_not_null(bn0.get_node_or_null("builder"), "Builder visual uses dedicated builder.glb mesh root")
+
+	if backup_txt != "":
+		var wf := FileAccess.open(real_save, FileAccess.WRITE)
+		wf.store_string(backup_txt)
+		wf.close()
+
+
+func test_town_hall_lv3_repair_pauses_when_missing_stone_block_and_completes_when_supplied() -> void:
+	var rep := RepairSystem.new()
+	var sp := Stockpile.new()
+	var eco := Economy.new(2000, 0)
+	var c := Construction.new()
+	sp.add_stored("wood", 500, true)
+	sp.add_stored("plank", 500, true)
+	sp.add_stored("iron_ingot", 500, true)
+	# Upgrade Town Hall to Lv3, then set stone_block to 0 and damage Town Hall to 3184/4000
+	sp.add_stored("stone_block", 100, true)
+	assert_true(c.upgrade(1, sp, eco))
+	assert_true(c.upgrade(1, sp, eco))
+	sp.spend({"stone_block": sp.stored("stone_block")})
+	assert_eq(sp.stored("stone_block"), 0)
+
+	c.buildings[1]["hp"] = 3184
+	var w_wood := c.start("wall_wood", Vector2i(2, 2), 0, sp, eco)
+	c.take_damage(w_wood, 150)
+
+	var bpos := {1: Vector3.ZERO, w_wood: Vector3(-12, 0, -12)}
+	var builders := [Vector3(0, 0, 3), Vector3(1, 0, 3), Vector3(2, 0, 3), Vector3(3, 0, 3), Vector3(4, 0, 3), Vector3(5, 0, 3)]
+
+	# 1. With stone_block == 0, Town Hall Lv3 reports missing "stone_block", builders do NOT fake-hammer Town Hall and instead repair affordable wood wall!
+	assert_eq(rep.missing_material_for_building(c.buildings[1], sp), "stone_block", "Detects missing stone_block on Town Hall Lv3")
+	var est := rep.estimate_summary(c.buildings, 6, sp)
+	assert_eq(str(est["missing_res"]), "stone_block", "Summary reports missing stone_block")
+	var assign_blocked := rep.assign_builders(c.buildings, bpos, builders, [], false, [], sp)
+	for bi in assign_blocked.keys():
+		assert_ne(int(assign_blocked[bi]), 1, "No builder fake-hammers Town Hall while stone_block == 0")
+
+	# 2. Once stone_block is supplied, builders immediately prioritize & repair Town Hall Lv3 to 4000/4000!
+	sp.add_stored("stone_block", 25, true)
+	assert_eq(rep.missing_material_for_building(c.buildings[1], sp), "", "Town Hall Lv3 now affordable")
+	var assign_ready := rep.assign_builders(c.buildings, bpos, builders, [], false, [], sp)
+	var on_th := 0
+	for bi in assign_ready.keys():
+		if int(assign_ready[bi]) == 1:
+			on_th += 1
+	assert_eq(on_th, 6, "All 6 builders rally to repair Town Hall Lv3")
+
+	for _step in range(25):
+		rep.step_building_repair(c.buildings[1], 6, 0.5, sp, c)
+	assert_eq(int(c.buildings[1]["hp"]), 4000, "Town Hall Lv3 fully repaired to 4000/4000 HP")

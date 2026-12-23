@@ -83,6 +83,19 @@ const RULES_GUIDE_TEXT := """📖 CẨM NANG LUẬT CHƠI & PHÒNG THỦ THÀNH 
 • Thuê Thợ xây trong Cửa hàng [B] → Khai thác. Khi bật Tự động sửa [G], Thợ xây tự cầm búa đi sửa các công trình hư hại/đổ nát theo thứ tự ưu tiên phòng thủ."""
 
 
+const RESOURCE_NAMES := {
+	"wood": "Gỗ",
+	"stone": "Đá",
+	"iron_ore": "Quặng sắt",
+	"plank": "Ván gỗ",
+	"stone_block": "Đá khối",
+	"iron_ingot": "Thỏi sắt",
+}
+
+static func resource_name(res_id: String) -> String:
+	return RESOURCE_NAMES.get(res_id, res_id)
+
+
 static func building_name(btype: String) -> String:
 	return BUILDING_NAMES.get(btype, btype)
 
