@@ -33,6 +33,10 @@ var _placing_type: String = ""
 var _placing_rot: int = 0
 var _ghost_node: Node3D = null
 var _tgen: TerrainGen = null
+var _day_night: DayNight = DayNight.new()
+var _sky_mat: ProceduralSkyMaterial = null
+var _sun_light: DirectionalLight3D = null
+var _clouds: Array[MeshInstance3D] = []
 var _next_enemy_id: int = 100
 
 
@@ -264,6 +268,7 @@ func _physics_process(delta: float) -> void:
 	_step_woodcutters(delta)
 	_step_miners(delta)
 	_step_watchtowers(delta)
+	_step_sky_and_clouds(delta)
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
 	var t := Time.get_ticks_msec() * 0.015
@@ -739,16 +744,36 @@ func _place_wall_wood_4(pos: Vector3) -> Node3D:
 
 func _spawn_rich_world_props() -> void:
 	# Sky & Fog
+	_sun_light = get_node_or_null("DirectionalLight3D")
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	sky.sky_material = ProceduralSkyMaterial.new()
+	_sky_mat = ProceduralSkyMaterial.new()
+	sky.sky_material = _sky_mat
 	e.sky = sky
 	e.fog_enabled = true
-	e.fog_density = 0.0025
+	e.fog_density = 0.0018
+	e.fog_sky_affect = 0.2
+	e.fog_light_color = Color(0.68, 0.84, 0.98)
 	env.environment = e
 	add_child(env)
+	_step_sky_and_clouds(0.0)
+
+	# Minecraft-style blocky clouds
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.96, 0.98, 1.0, 0.9)
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in range(18):
+		var c := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(randf_range(12.0, 26.0), 1.6, randf_range(8.0, 16.0))
+		c.mesh = bm
+		c.material_override = cmat
+		c.position = Vector3(randf_range(-130, 130), randf_range(36, 42), randf_range(-150, 50))
+		add_child(c)
+		_clouds.append(c)
 
 	# River & Road props
 	var br := _place_glb("res://assets/models/bridge_stone.glb", Vector3(0, 0.0, -30))
@@ -818,6 +843,26 @@ func _spawn_rich_world_props() -> void:
 	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -120), -120))
 	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -115), -115))
 	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -115), -115))
+
+
+func _step_sky_and_clouds(delta: float) -> void:
+	_day_night.advance(delta)
+	var elev := DayNight.sun_elevation_deg(_day_night.t)
+	var nf := DayNight.night_factor(_day_night.t)
+	if _sun_light != null:
+		_sun_light.rotation_degrees.x = -elev
+		_sun_light.light_energy = DayNight.light_energy(_day_night.t)
+	if _sky_mat != null:
+		var day_top := Color(0.32, 0.62, 0.95)
+		var night_top := Color(0.04, 0.06, 0.16)
+		var day_hor := Color(0.68, 0.84, 0.98)
+		var night_hor := Color(0.10, 0.12, 0.25)
+		_sky_mat.sky_top_color = day_top.lerp(night_top, nf)
+		_sky_mat.sky_horizon_color = day_hor.lerp(night_hor, nf)
+	for c in _clouds:
+		c.position.x += 2.0 * delta
+		if c.position.x > 150.0:
+			c.position.x = -150.0
 
 
 func _add_box_collider(_parent: Node3D, _size: Vector3) -> void:
