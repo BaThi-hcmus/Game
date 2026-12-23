@@ -2,6 +2,7 @@ class_name EnemyCamp
 extends Node3D
 
 signal enemy_down(id: int, gold: int)
+signal boss_down(id: int)
 
 const AGGRO_RADIUS := 10.0
 
@@ -20,8 +21,11 @@ func _on_enemy_hit(_enemy_id: int) -> void:
 	alert_all()
 
 
-func _on_enemy_down(id: int, gold: int, _is_boss: bool) -> void:
-	enemy_down.emit(id, gold)
+func _on_enemy_down(id: int, gold: int, is_boss_enemy: bool) -> void:
+	if is_boss_enemy:
+		boss_down.emit(id)
+	else:
+		enemy_down.emit(id, gold)
 
 
 func alert_all() -> void:
@@ -35,10 +39,12 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 	for e in enemies:
 		if e.unit_state.is_down() or e.state != Enemy.State.GUARD:
 			continue
+		var ep := e.global_position if e.is_inside_tree() else e.position
+		var aggro_r := e.attack_range if e.is_perched else AGGRO_RADIUS
 		for u in player_units:
 			if u.get("hp", 0) <= 0:
 				continue
-			if e.global_position.distance_to(u.get("position", Vector3.ZERO)) <= AGGRO_RADIUS:
+			if ep.distance_to(u.get("position", Vector3.ZERO)) <= aggro_r:
 				triggered = true
 				break
 		if triggered:

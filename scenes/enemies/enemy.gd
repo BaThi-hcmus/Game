@@ -17,6 +17,7 @@ var move_speed: float = 4.0
 var body_radius: float = 0.4
 var gold_drop: int = 10
 var is_boss: bool = false
+var is_perched: bool = false
 var gate_pos: Vector3 = Vector3.ZERO
 var has_gate: bool = false
 
@@ -24,6 +25,7 @@ var cooldown_remaining: float = 0.0
 var _retarget_timer: float = 0.0
 var _target_unit: Dictionary = {}
 var _avoid_sign: float = 1.0
+var _avoid_timer: float = 0.0
 
 
 func setup(p_id: int, kind: String, p_home: Vector3) -> void:
@@ -70,13 +72,21 @@ func take_damage(amount: int) -> void:
 
 
 func start_return() -> void:
+	if is_perched:
+		unit_state.restore()
+		state = State.GUARD
+		_target_unit = {}
+		return
 	state = State.RETURN
 	_target_unit = {}
 
 
 func reset_to_home() -> void:
 	unit_state.restore()
-	global_position = home_pos
+	if is_inside_tree():
+		global_position = home_pos
+	else:
+		position = home_pos
 	state = State.GUARD
 	cooldown_remaining = 0.0
 	_target_unit = {}
@@ -89,36 +99,69 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 
 	if cooldown_remaining > 0.0:
 		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
+	if _avoid_timer > 0.0:
+		_avoid_timer = maxf(0.0, _avoid_timer - delta)
+
+	var cur_pos := global_position if is_inside_tree() else position
+
+	if is_perched:
+		if is_inside_tree():
+			global_position = home_pos
+		else:
+			position = home_pos
+		velocity = Vector3.ZERO
+		if state == State.GUARD:
+			return
+		_retarget_timer += delta
+		if _retarget_timer >= 0.5 or _target_unit.is_empty():
+			_retarget_timer = 0.0
+			_target_unit = _pick_nearest_player_unit(player_units)
+		if _target_unit.is_empty():
+			state = State.GUARD
+			return
+		var ptpos: Vector3 = _target_unit.get("position", Vector3.ZERO)
+		var ptradius: float = _target_unit.get("radius", 0.4)
+		var pttype: int = _target_unit.get("type", CombatRules.UnitType.NONE)
+		var ptid: int = _target_unit.get("id", -1)
+		if home_pos.distance_to(ptpos) > 30.0:
+			state = State.GUARD
+			_target_unit = {}
+			return
+		var flat_look := Vector3(ptpos.x, home_pos.y, ptpos.z)
+		if is_inside_tree() and home_pos.distance_squared_to(flat_look) > 0.001:
+			look_at(flat_look, Vector3.UP)
+		if CombatRules.in_range(home_pos, ptpos, ptradius, attack_range):
+			state = State.ATTACK
+			if cooldown_remaining <= 0.0:
+				cooldown_remaining = cooldown
+				var pdmg := CombatRules.damage(base_damage, 1, unit_state.type, pttype)
+				attacked.emit(ptid, pdmg)
+		else:
+			state = State.CHASE
+		return
 
 	if state == State.RETURN:
 		var dest := home_pos
-		if has_gate and global_position.z > gate_pos.z + 1.0:
+		if has_gate and cur_pos.z > gate_pos.z + 1.0:
 			dest = gate_pos
-		var diff := Vector3(dest.x - global_position.x, 0.0, dest.z - global_position.z)
+		var diff := Vector3(dest.x - cur_pos.x, 0.0, dest.z - cur_pos.z)
 		if diff.length() <= 0.4 and dest == home_pos:
-			global_position = home_pos
+			if is_inside_tree():
+				global_position = home_pos
+			else:
+				position = home_pos
 			unit_state.restore()
 			state = State.GUARD
 			velocity = Vector3.ZERO
 		else:
-			var steer := _steer_around_obstacles(diff.normalized())
-			var hvel := steer * move_speed
-			velocity.x = hvel.x
-			velocity.z = hvel.z
-			if not is_on_floor():
-				velocity.y -= 20.0 * delta
-			elif is_on_wall() and steer == diff.normalized():
-				velocity.y = 8.5
-			if is_inside_tree():
-				look_at(global_position + hvel.normalized(), Vector3.UP)
-			move_and_slide()
+			_apply_ground_move(diff.normalized(), delta)
 		return
 
 	if state == State.GUARD:
 		velocity = Vector3.ZERO
 		return
 
-	if global_position.distance_to(home_pos) > 30.0:
+	if cur_pos.distance_to(home_pos) > 30.0:
 		start_return()
 		return
 
@@ -136,7 +179,7 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 	var ttype: int = _target_unit.get("type", CombatRules.UnitType.NONE)
 	var tid: int = _target_unit.get("id", -1)
 
-	if CombatRules.in_range(global_position, tpos, tradius, attack_range):
+	if CombatRules.in_range(cur_pos, tpos, tradius, attack_range):
 		state = State.ATTACK
 		velocity = Vector3.ZERO
 		if cooldown_remaining <= 0.0:
@@ -146,49 +189,77 @@ func step(delta: float, player_units: Array, camp_center: Vector3 = Vector3.ZERO
 	else:
 		state = State.CHASE
 		var chase_dest := tpos
-		if has_gate and global_position.z < gate_pos.z - 0.5 and tpos.z > gate_pos.z + 1.0:
+		if has_gate and cur_pos.z < gate_pos.z - 0.5 and tpos.z > gate_pos.z + 1.0:
 			chase_dest = gate_pos
-		var diff := Vector3(chase_dest.x - global_position.x, 0.0, chase_dest.z - global_position.z)
-		var next_pos := global_position + diff.normalized() * move_speed * delta
-		if next_pos.distance_to(camp_center) < camp_radius:
+		var diff := Vector3(chase_dest.x - cur_pos.x, 0.0, chase_dest.z - cur_pos.z)
+		if diff.length_squared() < 0.0001:
+			velocity = Vector3.ZERO
+			return
+		var dir := diff.normalized()
+		var next_pos := cur_pos + dir * move_speed * delta
+		var in_safe_zone := CityZone.contains(next_pos, camp_radius) if camp_radius >= CityZone.HALF_SIZE else (next_pos.distance_to(camp_center) < camp_radius)
+		if in_safe_zone:
 			velocity = Vector3.ZERO
 		else:
-			var steer := _steer_around_obstacles(diff.normalized())
-			var hvel := steer * move_speed
-			velocity.x = hvel.x
-			velocity.z = hvel.z
-			if not is_on_floor():
-				velocity.y -= 20.0 * delta
-			elif is_on_wall() and steer == diff.normalized():
-				velocity.y = 8.5
-			if is_inside_tree():
-				look_at(global_position + hvel.normalized(), Vector3.UP)
-			move_and_slide()
+			_apply_ground_move(dir, delta)
+
+
+func _apply_ground_move(dir: Vector3, delta: float) -> void:
+	if dir.length_squared() < 0.0001:
+		velocity = Vector3.ZERO
+		return
+	var jump_step := _is_jumpable_step(dir)
+	var steer := dir if jump_step else _steer_around_obstacles(dir)
+	var hvel := steer * move_speed
+	velocity.x = hvel.x
+	velocity.z = hvel.z
+	if not is_on_floor():
+		velocity.y -= 20.0 * delta
+	elif jump_step or (is_on_wall() and steer == dir):
+		velocity.y = 9.0
+	var flat_vel := Vector3(hvel.x, 0.0, hvel.z)
+	if is_inside_tree() and flat_vel.length_squared() > 0.0001:
+		look_at(global_position + flat_vel.normalized(), Vector3.UP)
+	move_and_slide()
+
+
+func _is_jumpable_step(dir: Vector3) -> bool:
+	if not is_inside_tree() or dir.length_squared() < 0.0001:
+		return false
+	var low_xf := global_transform
+	low_xf.origin.y += 0.35
+	if not test_move(low_xf, dir * 0.95):
+		return false
+	var high_xf := global_transform
+	high_xf.origin.y += 1.55
+	return not test_move(high_xf, dir * 1.5)
 
 
 func _steer_around_obstacles(dir: Vector3) -> Vector3:
 	if not is_inside_tree() or dir.length_squared() < 0.0001:
 		return dir
-	var probe_xf := global_transform
-	probe_xf.origin.y += 0.9
-	if not test_move(probe_xf, dir * 1.3):
+	var high_xf := global_transform
+	high_xf.origin.y += 1.55
+	if not test_move(high_xf, dir * 1.6):
 		return dir
-	for a in [40.0, 75.0, 110.0]:
+	for a in [30.0, 60.0, 90.0, 120.0, 150.0]:
 		for s in [_avoid_sign, -_avoid_sign]:
 			var cand := dir.rotated(Vector3.UP, deg_to_rad(a * s))
-			if not test_move(probe_xf, cand * 1.3):
+			if not test_move(high_xf, cand * 2.0):
 				_avoid_sign = s
+				_avoid_timer = 1.0
 				return cand
 	return dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
 
 
 func _pick_nearest_player_unit(player_units: Array) -> Dictionary:
+	var cur_pos := global_position if is_inside_tree() else position
 	var best: Dictionary = {}
 	var best_dist: float = INF
 	for u in player_units:
 		if u.get("hp", 0) <= 0:
 			continue
-		var d: float = global_position.distance_to(u.get("position", Vector3.ZERO))
+		var d: float = cur_pos.distance_to(u.get("position", Vector3.ZERO))
 		if d < best_dist:
 			best_dist = d
 			best = u

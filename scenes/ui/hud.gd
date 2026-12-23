@@ -13,6 +13,9 @@ signal edit_move_pressed
 signal edit_upgrade_pressed
 signal edit_delete_pressed
 signal craft_pressed(recipe: String, count: int)
+signal upgrade_unit_pressed(unit_type: int)
+signal upgrade_weapon_pressed(unit_type: int)
+signal upgrade_armor_pressed(unit_type: int)
 
 var banked_gold: int = 100
 var pending_gold: int = 0
@@ -26,6 +29,7 @@ var iron_stored: int = 0
 var plank_stored: int = 0
 var block_stored: int = 0
 var ingot_stored: int = 0
+var storage_cap: int = 200
 
 var _info_label: Label
 var _hint_label: Label
@@ -122,6 +126,23 @@ func _ready() -> void:
 	_add_btn(tab_craft, "Luyện 5 Thỏi sắt (10 Quặng+5 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 5))
 	tabs.add_child(tab_craft)
 
+	# Tab 5: Rèn & Quân (Nâng cấp lính, vũ khí, giáp)
+	var tab_upg_scroll := ScrollContainer.new()
+	tab_upg_scroll.name = "Rèn & Quân"
+	var tab_upg := VBoxContainer.new()
+	tab_upg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_add_btn(tab_upg, "Nâng cấp Bộ binh (200/500 Vàng)", "soldier_infantry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.INFANTRY))
+	_add_btn(tab_upg, "Nâng cấp Cung thủ (200/500 Vàng)", "soldier_archer", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.ARCHER))
+	_add_btn(tab_upg, "Nâng cấp Kỵ binh (200/500 Vàng)", "soldier_cavalry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.CAVALRY))
+	_add_btn(tab_upg, "Rèn Vũ khí Bộ binh (+10% công)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.INFANTRY))
+	_add_btn(tab_upg, "Rèn Vũ khí Cung thủ (+10% công)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.ARCHER))
+	_add_btn(tab_upg, "Rèn Vũ khí Kỵ binh (+10% công)", "forge", func(): upgrade_weapon_pressed.emit(CombatRules.UnitType.CAVALRY))
+	_add_btn(tab_upg, "Rèn Giáp Bộ binh (+10% máu)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.INFANTRY))
+	_add_btn(tab_upg, "Rèn Giáp Cung thủ (+10% máu)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.ARCHER))
+	_add_btn(tab_upg, "Rèn Giáp Kỵ binh (+10% máu)", "armory", func(): upgrade_armor_pressed.emit(CombatRules.UnitType.CAVALRY))
+	tab_upg_scroll.add_child(tab_upg)
+	tabs.add_child(tab_upg_scroll)
+
 	_shop_panel.add_child(tabs)
 	add_child(_shop_panel)
 
@@ -187,9 +208,10 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 	sv.size = Vector2i(64, 64)
 	var cam := Camera3D.new()
 	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory"]
-	cam.position = Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6)
+	var cam_pos := Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6)
+	var cam_target := Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0)
+	cam.look_at_from_position(cam_pos, cam_target, Vector3.UP)
 	sv.add_child(cam)
-	cam.look_at(Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0), Vector3.UP)
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-45, 45, 0)
 	sv.add_child(light)
@@ -235,10 +257,10 @@ func on_general_hp_changed(hp: int, max_hp: int) -> void:
 
 
 func on_army_changed(army: Army) -> void:
-	army_summary = "⚔️ %d/%d   🏹 %d/%d   🐴 %d/%d" % [
-		army.standing_count(CombatRules.UnitType.INFANTRY), army.count(CombatRules.UnitType.INFANTRY),
-		army.standing_count(CombatRules.UnitType.ARCHER), army.count(CombatRules.UnitType.ARCHER),
-		army.standing_count(CombatRules.UnitType.CAVALRY), army.count(CombatRules.UnitType.CAVALRY),
+	army_summary = "⚔️ %d/%d (C%d)   🏹 %d/%d (C%d)   🐴 %d/%d (C%d)" % [
+		army.standing_count(CombatRules.UnitType.INFANTRY), army.count(CombatRules.UnitType.INFANTRY), army.level_of(CombatRules.UnitType.INFANTRY),
+		army.standing_count(CombatRules.UnitType.ARCHER), army.count(CombatRules.UnitType.ARCHER), army.level_of(CombatRules.UnitType.ARCHER),
+		army.standing_count(CombatRules.UnitType.CAVALRY), army.count(CombatRules.UnitType.CAVALRY), army.level_of(CombatRules.UnitType.CAVALRY),
 	]
 	_refresh()
 
@@ -275,8 +297,8 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "❤️ %d/%d   🪙 %d (+%d)\n🪵 %d   🪨 %d   ⛏️ %d  |  🪵Ván %d   🧱ĐáK %d   ⛓️Thỏi %d\n%s\n🚩 %s [1-Tiến | 2-Thủ | 3-Rút]" % [
-		general_hp, general_max_hp, banked_gold, pending_gold,
+	_info_label.text = "❤️ %d/%d   🪙 %d (+%d)   📦Kho %d\n🪵 %d   🪨 %d   ⛏️ %d  |  🪵Ván %d   🧱ĐáK %d   ⛓️Thỏi %d\n%s\n🚩 %s [1-Tiến | 2-Thủ | 3-Rút]" % [
+		general_hp, general_max_hp, banked_gold, pending_gold, storage_cap,
 		wood_stored, stone_stored, iron_stored,
 		plank_stored, block_stored, ingot_stored,
 		army_summary, command_text

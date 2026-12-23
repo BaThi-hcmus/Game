@@ -40,7 +40,7 @@ func setup(p_state: UnitState) -> void:
 			cooldown = 1.2
 			attack_range = 1.8
 			move_speed = 7.0
-	_stuck_anchor = global_position
+	_stuck_anchor = global_position if is_inside_tree() else position
 
 
 func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, enemies: Array, general_down: bool = false) -> void:
@@ -98,7 +98,7 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 		_stuck_timer = 0.0
 		if cooldown_remaining <= 0.0:
 			cooldown_remaining = cooldown
-			var dmg := CombatRules.damage(base_damage, unit_state.level, unit_state.type, etype)
+			var dmg := CombatRules.damage(base_damage, unit_state.level, unit_state.type, etype, unit_state.weapon_level)
 			attacked.emit(target_id, dmg)
 	else:
 		if command == CombatRules.Command.ADVANCE:
@@ -112,22 +112,24 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
 	if diff.length() <= 0.15:
 		velocity = Vector3.ZERO
 		_stuck_timer = 0.0
-		_stuck_anchor = global_position
+		_stuck_anchor = global_position if is_inside_tree() else position
 		return
 
 	var dir := diff.normalized()
 	if _avoid_timer > 0.0:
 		_avoid_timer = maxf(0.0, _avoid_timer - delta)
-	var steer := _steer_around_obstacles(dir)
+	var jump_step := _is_jumpable_step(dir)
+	var steer := dir if jump_step else _steer_around_obstacles(dir)
 	var hvel := steer * move_speed
 	velocity.x = hvel.x
 	velocity.z = hvel.z
 	if not is_on_floor():
 		velocity.y -= 20.0 * delta
-	elif is_on_wall() and steer == dir:
-		velocity.y = 8.5
-	if is_inside_tree():
-		look_at(global_position + hvel.normalized(), Vector3.UP)
+	elif jump_step or (is_on_wall() and steer == dir):
+		velocity.y = 9.0
+	var flat_vel := Vector3(hvel.x, 0.0, hvel.z)
+	if is_inside_tree() and flat_vel.length_squared() > 0.0001:
+		look_at(global_position + flat_vel.normalized(), Vector3.UP)
 	move_and_slide()
 
 	_stuck_timer += delta
@@ -135,24 +137,35 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3) -> void:
 		if global_position.distance_to(_stuck_anchor) < STUCK_MIN_DIST and global_position.distance_to(general_pos) > 10.0:
 			global_position = general_pos + Vector3(1.0, 0.5, 1.0)
 		_stuck_timer = 0.0
-		_stuck_anchor = global_position
+		_stuck_anchor = global_position if is_inside_tree() else position
+
+
+func _is_jumpable_step(dir: Vector3) -> bool:
+	if not is_inside_tree() or dir.length_squared() < 0.0001:
+		return false
+	var low_xf := global_transform
+	low_xf.origin.y += 0.35
+	if not test_move(low_xf, dir * 0.95):
+		return false
+	var high_xf := global_transform
+	high_xf.origin.y += 1.55
+	return not test_move(high_xf, dir * 1.5)
 
 
 func _steer_around_obstacles(dir: Vector3) -> Vector3:
-	if not is_inside_tree():
+	if not is_inside_tree() or dir.length_squared() < 0.0001:
 		return dir
-	# Raise slightly to ignore 0.5m steppable curbs; detect >0.9m tall walls/blocks
-	var probe_xf := global_transform
-	probe_xf.origin.y += 0.9
-	if not test_move(probe_xf, dir * 1.3):
+	var high_xf := global_transform
+	high_xf.origin.y += 1.55
+	if not test_move(high_xf, dir * 1.6):
 		return dir
 
-	var angles := [40.0, 75.0, 110.0]
+	var angles := [30.0, 60.0, 90.0, 120.0, 150.0]
 	for a in angles:
 		for s in [_avoid_sign, -_avoid_sign]:
 			var cand := dir.rotated(Vector3.UP, deg_to_rad(a * s))
-			if not test_move(probe_xf, cand * 1.3):
+			if not test_move(high_xf, cand * 2.0):
 				_avoid_sign = s
-				_avoid_timer = 0.6
+				_avoid_timer = 1.0
 				return cand
 	return dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))

@@ -9,6 +9,7 @@ var army: Army = Army.new()
 var expedition: Expedition
 var stockpile: Stockpile = Stockpile.new()
 var construction: Construction = Construction.new()
+var equipment: Equipment = Equipment.new()
 var harvest: Harvest = Harvest.new()
 var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
@@ -46,6 +47,8 @@ var _moving_bid: int = -1
 var _drag_wall_start: Vector2i = Vector2i(-1, -1)
 var _prev_edit_keys: Dictionary = {}
 var _tgen: TerrainGen = null
+var _wcfg: Dictionary = {}
+var _worker_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _day_night: DayNight = DayNight.new()
 var _sky_mat: ProceduralSkyMaterial = null
 var _sun_light: DirectionalLight3D = null
@@ -56,6 +59,7 @@ var _save_path: String = ""
 
 
 func _ready() -> void:
+	_worker_rng.seed = 20261223
 	add_child(army_controller)
 	add_child(sfx)
 	expedition = Expedition.new(economy, army)
@@ -80,14 +84,19 @@ func _ready() -> void:
 		hud.edit_upgrade_pressed.connect(_on_edit_upgrade)
 		hud.edit_delete_pressed.connect(_on_edit_delete)
 		hud.craft_pressed.connect(_on_craft_pressed)
+		hud.upgrade_unit_pressed.connect(_on_upgrade_unit_pressed)
+		hud.upgrade_weapon_pressed.connect(_on_upgrade_weapon_pressed)
+		hud.upgrade_armor_pressed.connect(_on_upgrade_armor_pressed)
 
+	_init_terrain()
 	if general != null:
-		general.position = Vector3(0, 0.2, 6.0)
+		general.position = Vector3(0, _ground_y(0, 6.0) + 0.2, 6.0)
+	_spawn_camps()
 	_spawn_environment_models()
 	_spawn_initial_army()
-	_spawn_camps()
 	_spawn_chests()
 	_spawn_resource_nodes()
+	_recalc_warehouse_count()
 
 	if hud != null:
 		hud.on_gold_changed(economy.banked, economy.pending)
@@ -98,6 +107,21 @@ func _ready() -> void:
 	if not AccountManager.login("thi", "huynhbathi2006@")["ok"]:
 		AccountManager.register("thi", "huynhbathi2006@")
 	_on_authenticated("thi", AccountManager.save_path_for("thi"))
+
+
+func _init_terrain() -> void:
+	var ground_node := get_node_or_null("Ground")
+	if ground_node != null:
+		ground_node.queue_free()
+	_wcfg = {}
+	if FileAccess.file_exists("res://config/world.json"):
+		var parsed: Variant = JSON.parse_string(FileAccess.open("res://config/world.json", FileAccess.READ).get_as_text())
+		if parsed is Dictionary:
+			_wcfg = parsed
+	_tgen = TerrainGen.new(_wcfg, int(_wcfg.get("seed", 20261223)))
+	var tview := TerrainView.new()
+	add_child(tview)
+	tview.build(_tgen)
 
 
 func _spawn_environment_models() -> void:
@@ -114,17 +138,6 @@ func _spawn_environment_models() -> void:
 	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, _ground_y(0, -170), -170.0))
 	_build_monster_fortresses()
 	_spawn_rich_world_props()
-	var ground_node := get_node_or_null("Ground")
-	if ground_node != null:
-		ground_node.queue_free()
-	var wcfg := {}
-	if FileAccess.file_exists("res://config/world.json"):
-		wcfg = JSON.parse_string(FileAccess.open("res://config/world.json", FileAccess.READ).get_as_text())
-	var tgen := TerrainGen.new(wcfg, int(wcfg.get("seed", 20261223)))
-	_tgen = tgen
-	var tview := TerrainView.new()
-	add_child(tview)
-	tview.build(tgen)
 
 
 func _spawn_initial_army() -> void:
@@ -172,6 +185,7 @@ func _create_camp(center: Vector3, melee_count: int, ranged_count: int, has_boss
 	camp.is_boss_camp = has_boss
 	add_child(camp)
 	camp.enemy_down.connect(_on_enemy_down)
+	camp.boss_down.connect(_on_boss_down)
 	if not has_boss:
 		_place_glb("res://assets/models/monster_totem.glb", Vector3(center.x, _ground_y(center.x, center.z), center.z))
 	if has_boss:
@@ -212,20 +226,38 @@ func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
 func _ground_y(x: float, z: float) -> float:
 	if _tgen == null:
 		return 0.0
-	return roundf(_tgen.height_at(x, z))
+	return roundf(_tgen.height_at(x, z) * 2.0) * 0.5
 
 
 func _spawn_chests() -> void:
 	var p1 := Vector3(-45, _ground_y(-45, -50), -50)
 	var p2 := Vector3(95, _ground_y(95, -70), -70)
-	_chests["chest_1"] = {"pos": p1, "node": _place_glb("res://assets/models/treasure_chest.glb", p1)}
-	_add_box_collider(_chests["chest_1"]["node"], Vector3(1.0, 1.0, 1.0))
-	_chests["chest_2"] = {"pos": p2, "node": _place_glb("res://assets/models/treasure_chest.glb", p2)}
-	_add_box_collider(_chests["chest_2"]["node"], Vector3(1.0, 1.0, 1.0))
+	for pair in [["chest_1", p1], ["chest_2", p2]]:
+		var cid: String = pair[0]
+		var cpos: Vector3 = pair[1]
+		var closed_n := _place_glb("res://assets/models/treasure_chest.glb", cpos)
+		var open_n := _place_glb("res://assets/models/treasure_chest_open.glb", cpos)
+		if open_n != null:
+			open_n.visible = false
+		_add_box_collider(closed_n, Vector3(1.0, 1.0, 1.0))
+		_chests[cid] = {"pos": cpos, "node": closed_n, "closed_node": closed_n, "open_node": open_n}
+
+
+func _update_chest_visuals() -> void:
+	for cid in _chests.keys():
+		var info: Dictionary = _chests[cid]
+		var is_open: bool = (cid in expedition.chests_opened) or (cid in expedition._session_chests)
+		var closed_n: Node3D = info.get("closed_node")
+		var open_n: Node3D = info.get("open_node")
+		if closed_n != null:
+			closed_n.visible = not is_open
+		if open_n != null:
+			open_n.visible = is_open
 
 
 func _spawn_resource_nodes() -> void:
-	var layout := ResourceLayout.generate(20261223, _tgen, {})
+	var seed_val := int(_wcfg.get("seed", 20261223))
+	var layout := ResourceLayout.generate(seed_val, _tgen, _wcfg)
 	for item in layout:
 		var pos: Vector3 = item["pos"]
 		pos.y = _ground_y(pos.x, pos.z)
@@ -320,7 +352,7 @@ func _physics_process(delta: float) -> void:
 	var boss_max := 1500
 	var show_boss := false
 	for camp in _camps:
-		camp.step(delta, player_dicts, CAMP_CENTER, CAMP_RADIUS)
+		camp.step(delta, player_dicts, CAMP_CENTER, CityZone.HALF_SIZE)
 		for e in camp.enemies:
 			if e.is_boss and not e.unit_state.is_down() and general.global_position.distance_to(e.global_position) <= 35.0:
 				boss_hp = e.unit_state.hp
@@ -338,6 +370,7 @@ func _physics_process(delta: float) -> void:
 		s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
 
 	check_camp_entry(general.global_position)
+	construction.update(delta, stockpile)
 	_step_woodcutters(delta)
 	_step_miners(delta)
 	_step_watchtowers(delta)
@@ -432,8 +465,9 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 	for camp in _camps:
 		for e in camp.enemies:
 			if not e.unit_state.is_down() and e.unit_state.type == CombatRules.UnitType.ARCHER and e.state == Enemy.State.ATTACK:
-				if e.global_position.distance_to(target_pos) <= e.attack_range + 1.0:
+				if e.global_position.distance_to(target_pos) <= e.attack_range + 2.0:
 					_spawn_arrow(e.global_position, target_pos)
+					sfx.play("bow")
 					break
 
 	if target_id == 0 and general != null:
@@ -464,12 +498,23 @@ func _on_enemy_down(_id: int, gold: int) -> void:
 	economy.add_pending(gold)
 
 
+func _on_boss_down(_id: int) -> void:
+	if general != null and general.unit_state.is_down():
+		return
+	expedition.boss_killed()
+	sfx.play("gold")
+	_sync_hud_resources()
+	_auto_save()
+
+
 func _try_open_nearby_chest() -> void:
 	for cid in _chests.keys():
-		if general.global_position.distance_to(_chests[cid]["pos"]) <= 2.0:
-			if expedition.open_chest(cid) and hud != null:
+		if general.global_position.distance_to(_chests[cid]["pos"]) <= 2.5:
+			if expedition.open_chest(cid):
+				_update_chest_visuals()
 				sfx.play("gold")
-				hud.set_hint("Đã mở rương!")
+				if hud != null:
+					hud.set_hint("Đã mở rương (+%d Vàng chờ cất)!" % int(Expedition.CHEST_GOLD.get(cid, 100)))
 			return
 
 
@@ -486,59 +531,103 @@ func _on_returned_to_camp() -> void:
 	army.restore_all()
 	for s in _soldier_nodes:
 		if not s.visible:
-			s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(-2.5, 2.5))
+			s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0.2, randf_range(-2.5, 2.5))
 		s.visible = true
+		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 	for camp in _camps:
 		if not camp.is_boss_camp or not expedition.boss_defeated:
 			camp.respawn_all()
 		for e in camp.enemies:
 			e.visible = not e.unit_state.is_down()
+	_update_chest_visuals()
+	_sync_hud_resources()
 	_auto_save()
 
 
 func _on_defeated() -> void:
 	if general != null:
-		general.global_position = CAMP_CENTER
+		general.global_position = Vector3(0, _ground_y(0, 6.0) + 0.2, 6.0)
 		general.unit_state.restore()
 		if hud != null:
 			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+			hud.set_hint("Đã thất bại! Rút về thành trì, mất chiến lợi phẩm chưa cất.")
+	army.restore_all()
+	for s in _soldier_nodes:
+		s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0.2, randf_range(1.0, 4.0))
+		s.visible = true
+		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 	for camp in _camps:
-		camp.respawn_all()
+		if not camp.is_boss_camp or not expedition.boss_defeated:
+			camp.respawn_all()
+		for e in camp.enemies:
+			e.visible = not e.unit_state.is_down()
+	_update_chest_visuals()
+	_sync_hud_resources()
+	_auto_save()
 
 
 func _on_victory() -> void:
 	if hud != null:
-		hud.set_hint("CHIẾN THẮNG! Đã hạ trùm!")
+		hud.set_hint("🏆 CHIẾN THẮNG! Đã tiêu diệt Chúa Quỷ (+500 Vàng)!")
 
 
 func check_camp_entry(general_pos: Vector3) -> void:
-	var in_camp := general_pos.distance_to(CAMP_CENTER) <= CAMP_RADIUS
+	var in_camp := CityZone.contains(general_pos)
 	if in_camp and not was_in_camp:
 		stockpile.bank_pending()
 		army.restore_all()
 		for s in _soldier_nodes:
 			if not s.visible:
-				s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0, randf_range(-2.5, 2.5))
+				s.global_position = CAMP_CENTER + Vector3(randf_range(-2.5, 2.5), 0.2, randf_range(-2.5, 2.5))
 			s.visible = true
+			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 		if not battle_tracker.in_battle():
 			expedition.return_to_camp()
 	was_in_camp = in_camp
 
 
+func _get_dropoff_pos(btype: String, ref_pos: Vector3 = Vector3.ZERO) -> Vector3:
+	var best_pos := CAMP_CENTER
+	var found := false
+	var best_d := INF
+	for bid in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[bid]
+		if b.get("type", "") == btype and not bool(b.get("ruined", false)):
+			var bp := _placement_world_pos(btype, b["cell"], int(b["rot"]))
+			var d := bp.distance_to(ref_pos)
+			if not found or d < best_d:
+				best_d = d
+				best_pos = bp
+				found = true
+	return best_pos
+
+
+func _make_worker_dict(n: Node3D, default_res: String) -> Dictionary:
+	return {
+		"node": n,
+		"state": "TO_NODE",
+		"timer": 0.0,
+		"carry": 0,
+		"res": default_res,
+		"target_idx": -1,
+		"path": [],
+		"path_i": 0,
+	}
+
+
 func _on_buy_sawmill() -> void:
-	if _has_sawmill:
-		if hud != null: hud.set_hint("Đã có Nhà máy gỗ!")
-		return
-	if economy.banked < 60:
-		if hud != null: hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
+	if _has_building_type("sawmill"):
+		if hud != null: hud.set_hint("Đã có Xưởng cưa!")
 		return
 	_on_select_building("sawmill")
 
 
 func _on_buy_woodcutter() -> void:
 	if economy.spend(30):
-		var wc := _place_glb("res://assets/models/woodcutter.glb", _sawmill_pos + Vector3(0, 0, 2))
-		_woodcutters.append({"node": wc, "state": "TO_TREE", "timer": 0.0, "carry": 0})
+		var spawn_p := _get_dropoff_pos("sawmill") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
+		spawn_p.y = _ground_y(spawn_p.x, spawn_p.z)
+		var wc := _place_glb("res://assets/models/woodcutter.glb", spawn_p)
+		_woodcutters.append(_make_worker_dict(wc, "wood"))
 		sfx.play("gold")
 		if hud != null: hud.set_hint("Đã thuê thêm 1 Tiều phu!")
 		_auto_save()
@@ -546,89 +635,147 @@ func _on_buy_woodcutter() -> void:
 		hud.set_hint("Thiếu vàng (cần 30 Vàng)!")
 
 
-func _steer_worker_step(n: Node3D, dir: Vector3, speed: float, delta: float) -> void:
+func _follow_worker_waypoints(w: Dictionary, final_dest: Vector3, speed: float, delta: float) -> void:
+	var n: Node3D = w.get("node")
+	if n == null:
+		return
+	var path: Array = w.get("path", [])
+	var need_repath := path.is_empty()
+	if not need_repath:
+		var last_p: Vector3 = path[path.size() - 1]
+		if Vector2(last_p.x - final_dest.x, last_p.z - final_dest.z).length() > 2.0:
+			need_repath = true
+	if need_repath:
+		var new_path := WorkerAI.find_terrain_path(n.global_position, final_dest, _tgen)
+		w["path"] = new_path
+		w["path_i"] = 0
+		path = new_path
+
+	var idx: int = clampi(int(w.get("path_i", 0)), 0, maxi(0, path.size() - 1))
+	while idx < path.size() - 1:
+		var wp_check: Vector3 = path[idx]
+		if Vector2(wp_check.x - n.global_position.x, wp_check.z - n.global_position.z).length() <= 1.3:
+			idx += 1
+		else:
+			break
+	w["path_i"] = idx
+	var wp: Vector3 = path[idx] if not path.is_empty() else final_dest
+	var diff := Vector3(wp.x - n.global_position.x, 0.0, wp.z - n.global_position.z)
+	if diff.length_squared() < 0.0001:
+		n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+		return
+	var dir := diff.normalized()
 	var cur_y := _ground_y(n.global_position.x, n.global_position.z)
 	var chosen := dir
-	var probe := n.global_position + dir * 1.5
-	if _ground_y(probe.x, probe.z) - cur_y > 1.2:
-		for deg in [45.0, -45.0, 90.0, -90.0]:
+	var probe := n.global_position + dir * 1.6
+	if _ground_y(probe.x, probe.z) - cur_y > WorkerAI.MAX_CLIMB:
+		var found_dir := false
+		for deg in [35.0, -35.0, 70.0, -70.0, 105.0, -105.0, 140.0, -140.0]:
 			var cand := dir.rotated(Vector3.UP, deg_to_rad(deg))
-			var cp := n.global_position + cand * 1.5
-			if _ground_y(cp.x, cp.z) - cur_y <= 1.2:
+			var cp := n.global_position + cand * 1.8
+			if _ground_y(cp.x, cp.z) - cur_y <= WorkerAI.MAX_CLIMB:
 				chosen = cand
+				found_dir = true
 				break
-	n.look_at(n.global_position + chosen, Vector3.UP)
+		if not found_dir:
+			# Force repath around blocked cliff
+			w["path"] = WorkerAI.find_terrain_path(n.global_position, final_dest, _tgen)
+			w["path_i"] = 0
+	var flat_chosen := Vector3(chosen.x, 0.0, chosen.z)
+	if n.is_inside_tree() and flat_chosen.length_squared() > 0.0001:
+		n.look_at(n.global_position + flat_chosen.normalized(), Vector3.UP)
 	n.global_position += chosen * speed * delta
+	n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 
 
 func _step_woodcutters(delta: float) -> void:
-	var t := Time.get_ticks_msec() * 0.015
+	var assigned_counts: Dictionary = {}
+	for wc in _woodcutters:
+		if wc.get("state", "TO_NODE") in ["TO_NODE", "TO_TREE"]:
+			var tidx: int = int(wc.get("target_idx", -1))
+			if tidx >= 0 and tidx < _resource_nodes.size() and int(_resource_nodes[tidx]["remaining"]) > 0:
+				assigned_counts[tidx] = int(assigned_counts.get(tidx, 0)) + 1
+
 	for wc in _woodcutters:
 		var n: Node3D = wc["node"]
-		if n == null: continue
-		if wc["state"] == "TO_TREE":
-			var target_rn: Dictionary = {}
-			for rn in _resource_nodes:
-				if rn["type"] == "wood" and rn["remaining"] > 0:
-					target_rn = rn
-					break
-			if target_rn.is_empty():
-				n.position.y = 0.0
+		if n == null:
+			continue
+		var st_name: String = str(wc.get("state", "TO_NODE"))
+		if st_name == "TO_TREE":
+			st_name = "TO_NODE"
+			wc["state"] = "TO_NODE"
+		elif st_name == "TO_MILL":
+			st_name = "TO_DROP"
+			wc["state"] = "TO_DROP"
+
+		var drop_pos := _get_dropoff_pos("sawmill", n.global_position)
+		if st_name == "TO_NODE":
+			var tidx: int = int(wc.get("target_idx", -1))
+			if tidx < 0 or tidx >= _resource_nodes.size() or int(_resource_nodes[tidx]["remaining"]) <= 0 or _resource_nodes[tidx]["type"] != "wood":
+				tidx = WorkerAI.pick_resource_index("woodcutter", n.global_position, drop_pos, _resource_nodes, assigned_counts, stockpile, {}, _worker_rng)
+				wc["target_idx"] = tidx
+				wc["path"] = []
+				wc["path_i"] = 0
+				if tidx >= 0:
+					assigned_counts[tidx] = int(assigned_counts.get(tidx, 0)) + 1
+			if tidx < 0:
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "idle")
 				continue
+			var target_rn: Dictionary = _resource_nodes[tidx]
 			var target_pos: Vector3 = target_rn["pos"]
-			var diff := target_pos - n.global_position
-			diff.y = 0
-			if diff.length() <= 1.5:
+			var diff := Vector3(target_pos.x - n.global_position.x, 0.0, target_pos.z - n.global_position.z)
+			if diff.length() <= 1.6:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				CombatFX.play_anim(n, "chop")
 				var tree_node: Node3D = target_rn.get("node")
-				if tree_node != null and target_rn["remaining"] > 0:
+				if tree_node != null and int(target_rn["remaining"]) > 0:
 					tree_node.rotation.z = sin(Time.get_ticks_msec() * 0.035) * 0.08
-				wc["timer"] += delta
-				if wc["timer"] >= 2.0:
+				wc["timer"] = float(wc["timer"]) + delta
+				if float(wc["timer"]) >= 2.0:
 					wc["timer"] = 0.0
 					if tree_node != null:
 						tree_node.rotation.z = 0.0
-					wc["carry"] = mini(5, target_rn["remaining"])
-					target_rn["remaining"] -= wc["carry"]
-					if target_rn["remaining"] <= 0:
+					var harvest_amt := mini(5, int(target_rn["remaining"]))
+					wc["carry"] = harvest_amt
+					target_rn["remaining"] = int(target_rn["remaining"]) - harvest_amt
+					if int(target_rn["remaining"]) <= 0:
 						_deplete_resource_node(target_rn)
-					wc["state"] = "TO_MILL"
+					wc["target_idx"] = -1
+					wc["path"] = []
+					wc["path_i"] = 0
+					wc["state"] = "TO_DROP"
 			else:
-				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				_follow_worker_waypoints(wc, target_pos, 4.5, delta)
 				CombatFX.play_anim(n, "walk")
-		elif wc["state"] == "TO_MILL":
-			var diff := _sawmill_pos - n.global_position
-			diff.y = 0
-			if diff.length() <= 1.5:
+		elif st_name == "TO_DROP":
+			var diff := Vector3(drop_pos.x - n.global_position.x, 0.0, drop_pos.z - n.global_position.z)
+			if diff.length() <= 1.6:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
-				stockpile.add_stored("wood", wc["carry"])
+				stockpile.add_stored("wood", int(wc["carry"]))
 				wc["carry"] = 0
-				wc["state"] = "TO_TREE"
-				if hud != null:
-					hud.wood_stored = stockpile.stored("wood")
-					hud._refresh()
+				wc["path"] = []
+				wc["path_i"] = 0
+				wc["state"] = "TO_NODE"
+				_sync_hud_resources()
 			else:
-				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				_follow_worker_waypoints(wc, drop_pos, 4.5, delta)
 				CombatFX.play_anim(n, "carry_walk")
 
 
 func _on_buy_ore_storage() -> void:
-	if _has_ore_storage:
-		if hud != null: hud.set_hint("Đã có Kho quặng & đá!")
+	if _has_building_type("stoneworks"):
+		if hud != null: hud.set_hint("Đã có Xưởng đá!")
 		return
-	if economy.banked < 60:
-		if hud != null: hud.set_hint("Thiếu vàng (cần 60 Vàng)!")
-		return
-	_on_select_building("ore_storage")
+	_on_select_building("stoneworks")
 
 
 func _on_buy_miner() -> void:
 	if economy.spend(35):
-		var m := _place_glb("res://assets/models/miner.glb", _ore_storage_pos + Vector3(0, 0, 2))
-		_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
+		var spawn_p := _get_dropoff_pos("stoneworks") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
+		spawn_p.y = _ground_y(spawn_p.x, spawn_p.z)
+		var m := _place_glb("res://assets/models/miner.glb", spawn_p)
+		_miners.append(_make_worker_dict(m, "stone"))
 		sfx.play("gold")
 		if hud != null: hud.set_hint("Đã thuê thêm 1 Thợ mỏ!")
 		_auto_save()
@@ -637,53 +784,78 @@ func _on_buy_miner() -> void:
 
 
 func _step_miners(delta: float) -> void:
-	var t := Time.get_ticks_msec() * 0.015
+	var assigned_counts: Dictionary = {}
+	var assigned_types: Dictionary = {"stone": 0, "iron_ore": 0}
+	for m in _miners:
+		if m.get("state", "TO_NODE") in ["TO_NODE", "TO_ORE"]:
+			var tidx: int = int(m.get("target_idx", -1))
+			if tidx >= 0 and tidx < _resource_nodes.size() and int(_resource_nodes[tidx]["remaining"]) > 0:
+				assigned_counts[tidx] = int(assigned_counts.get(tidx, 0)) + 1
+				var rtype: String = str(_resource_nodes[tidx]["type"])
+				assigned_types[rtype] = int(assigned_types.get(rtype, 0)) + 1
+
 	for m in _miners:
 		var n: Node3D = m["node"]
-		if n == null: continue
-		if m["state"] == "TO_ORE":
-			var target_rn: Dictionary = {}
-			for rn in _resource_nodes:
-				if (rn["type"] == "stone" or rn["type"] == "iron_ore") and rn["remaining"] > 0:
-					target_rn = rn
-					break
-			if target_rn.is_empty():
-				n.position.y = 0.0
+		if n == null:
+			continue
+		var st_name: String = str(m.get("state", "TO_NODE"))
+		if st_name == "TO_ORE":
+			st_name = "TO_NODE"
+			m["state"] = "TO_NODE"
+		elif st_name == "TO_STORAGE":
+			st_name = "TO_DROP"
+			m["state"] = "TO_DROP"
+
+		var drop_pos := _get_dropoff_pos("stoneworks", n.global_position)
+		if st_name == "TO_NODE":
+			var tidx: int = int(m.get("target_idx", -1))
+			if tidx < 0 or tidx >= _resource_nodes.size() or int(_resource_nodes[tidx]["remaining"]) <= 0 or not (_resource_nodes[tidx]["type"] in ["stone", "iron_ore"]):
+				tidx = WorkerAI.pick_resource_index("miner", n.global_position, drop_pos, _resource_nodes, assigned_counts, stockpile, assigned_types, _worker_rng)
+				m["target_idx"] = tidx
+				m["path"] = []
+				m["path_i"] = 0
+				if tidx >= 0:
+					assigned_counts[tidx] = int(assigned_counts.get(tidx, 0)) + 1
+					var picked_type: String = str(_resource_nodes[tidx]["type"])
+					assigned_types[picked_type] = int(assigned_types.get(picked_type, 0)) + 1
+			if tidx < 0:
+				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				CombatFX.play_anim(n, "idle")
 				continue
+			var target_rn: Dictionary = _resource_nodes[tidx]
 			var target_pos: Vector3 = target_rn["pos"]
-			var diff := target_pos - n.global_position
-			diff.y = 0
-			if diff.length() <= 1.5:
+			var diff := Vector3(target_pos.x - n.global_position.x, 0.0, target_pos.z - n.global_position.z)
+			if diff.length() <= 1.6:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				CombatFX.play_anim(n, "mine")
-				m["timer"] += delta
-				if m["timer"] >= 2.5:
+				m["timer"] = float(m["timer"]) + delta
+				if float(m["timer"]) >= 2.5:
 					m["timer"] = 0.0
-					m["carry"] = mini(5, target_rn["remaining"])
-					m["res"] = target_rn["type"]
-					target_rn["remaining"] -= m["carry"]
-					if target_rn["remaining"] <= 0:
+					var harvest_amt := mini(5, int(target_rn["remaining"]))
+					m["carry"] = harvest_amt
+					m["res"] = str(target_rn["type"])
+					target_rn["remaining"] = int(target_rn["remaining"]) - harvest_amt
+					if int(target_rn["remaining"]) <= 0:
 						_deplete_resource_node(target_rn)
-					m["state"] = "TO_STORAGE"
+					m["target_idx"] = -1
+					m["path"] = []
+					m["path_i"] = 0
+					m["state"] = "TO_DROP"
 			else:
-				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				_follow_worker_waypoints(m, target_pos, 4.5, delta)
 				CombatFX.play_anim(n, "walk")
-		elif m["state"] == "TO_STORAGE":
-			var diff := _ore_storage_pos - n.global_position
-			diff.y = 0
-			if diff.length() <= 1.5:
+		elif st_name == "TO_DROP":
+			var diff := Vector3(drop_pos.x - n.global_position.x, 0.0, drop_pos.z - n.global_position.z)
+			if diff.length() <= 1.6:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
-				stockpile.add_stored(m["res"], m["carry"])
+				stockpile.add_stored(str(m["res"]), int(m["carry"]))
 				m["carry"] = 0
-				m["state"] = "TO_ORE"
-				if hud != null:
-					hud.stone_stored = stockpile.stored("stone")
-					hud.iron_stored = stockpile.stored("iron_ore")
-					hud._refresh()
+				m["path"] = []
+				m["path_i"] = 0
+				m["state"] = "TO_NODE"
+				_sync_hud_resources()
 			else:
-				_steer_worker_step(n, diff.normalized(), 4.5, delta)
-				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
+				_follow_worker_waypoints(m, drop_pos, 4.5, delta)
 				CombatFX.play_anim(n, "carry_walk")
 
 
@@ -831,10 +1003,23 @@ func _confirm_drag_walls(a: Vector2i, b: Vector2i) -> void:
 	_cancel_place_building()
 
 
+func _recalc_warehouse_count() -> void:
+	var c: int = 0
+	for bid in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[bid]
+		if b.get("type", "") == "warehouse" and not bool(b.get("ruined", false)):
+			c += 1
+	stockpile.warehouse_count = c
+	if hud != null:
+		hud.storage_cap = stockpile.capacity()
+		hud._refresh()
+
+
 func _confirm_place_building() -> void:
 	var cell := _hovered_grid_cell()
 	var id := construction.start(_placing_type, cell, _placing_rot, stockpile, economy)
 	if id > 0:
+		construction.buildings[id]["build_left"] = 0.0
 		var wpos := _placement_world_pos(_placing_type, cell, _placing_rot)
 		if _placing_type == "sawmill":
 			_sawmill_pos = wpos
@@ -843,6 +1028,7 @@ func _confirm_place_building() -> void:
 		_spawn_building_visual(id, _placing_type, wpos, _placing_rot, 1)
 		if _placing_type == "watchtower":
 			_watchtowers.append({"id": id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": 1})
+		_recalc_warehouse_count()
 		sfx.play("gold")
 		_sync_hud_resources()
 		if hud != null: hud.set_hint("Đã đặt công trình!")
@@ -854,6 +1040,7 @@ func _confirm_place_building() -> void:
 
 func _sync_hud_resources() -> void:
 	if hud == null: return
+	hud.storage_cap = stockpile.capacity()
 	hud.wood_stored = stockpile.stored("wood")
 	hud.stone_stored = stockpile.stored("stone")
 	hud.iron_stored = stockpile.stored("iron_ore")
@@ -861,6 +1048,96 @@ func _sync_hud_resources() -> void:
 	hud.block_stored = stockpile.stored("stone_block")
 	hud.ingot_stored = stockpile.stored("iron_ingot")
 	hud.on_gold_changed(economy.banked, economy.pending)
+
+
+func _highest_building_level(btype: String) -> int:
+	var best: int = 0
+	for id in construction.buildings.keys():
+		var b: Dictionary = construction.buildings[id]
+		if b.get("type", "") == btype and not bool(b.get("ruined", false)):
+			best = maxi(best, int(b.get("level", 1)))
+	return best
+
+
+func _unit_type_label(unit_type: int) -> String:
+	match unit_type:
+		CombatRules.UnitType.INFANTRY:
+			return "Bộ binh"
+		CombatRules.UnitType.ARCHER:
+			return "Cung thủ"
+		CombatRules.UnitType.CAVALRY:
+			return "Kỵ binh"
+	return "Quân"
+
+
+func _on_upgrade_unit_pressed(unit_type: int) -> void:
+	var label := _unit_type_label(unit_type)
+	var cur := army.level_of(unit_type)
+	if cur >= Army.MAX_LEVEL:
+		if hud != null: hud.set_hint("%s đã đạt cấp tối đa (Cấp 3)!" % label)
+		return
+	var cost := Barracks.upgrade_cost(cur)
+	if Barracks.upgrade(unit_type, economy, army):
+		for s in _soldier_nodes:
+			if s.unit_state.type == unit_type:
+				CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+		sfx.play("advance")
+		_sync_hud_resources()
+		if hud != null:
+			hud.on_army_changed(army)
+			hud.set_hint("Đã nâng %s lên Cấp %d!" % [label, army.level_of(unit_type)])
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Cần %d Vàng để nâng %s lên Cấp %d!" % [cost, label, cur + 1])
+
+
+func _on_upgrade_weapon_pressed(unit_type: int) -> void:
+	var label := _unit_type_label(unit_type)
+	var cur: int = int(equipment.weapon_levels.get(unit_type, 0))
+	if cur >= 3:
+		if hud != null: hud.set_hint("Vũ khí %s đã đạt cấp tối đa (Cấp 3)!" % label)
+		return
+	var nxt := cur + 1
+	var forge_lvl := _highest_building_level("forge")
+	if forge_lvl < nxt:
+		if hud != null: hud.set_hint("Cần xây/nâng Lò rèn Cấp %d trước!" % nxt)
+		return
+	if equipment.upgrade_weapon(unit_type, forge_lvl, stockpile, economy):
+		army.apply_equipment(unit_type, int(equipment.weapon_levels[unit_type]), int(equipment.armor_levels[unit_type]))
+		sfx.play("advance")
+		_sync_hud_resources()
+		if hud != null:
+			hud.set_hint("Đã rèn Vũ khí %s lên Cấp %d (+%d%% công)!" % [label, nxt, nxt * 10])
+		_auto_save()
+	elif hud != null:
+		var c: Dictionary = Equipment.WEAPON_COSTS[nxt]
+		hud.set_hint("Cần %d Thỏi sắt, %d Ván, %d Vàng!" % [int(c["iron_ingot"]), int(c["plank"]), int(c["gold"])])
+
+
+func _on_upgrade_armor_pressed(unit_type: int) -> void:
+	var label := _unit_type_label(unit_type)
+	var cur: int = int(equipment.armor_levels.get(unit_type, 0))
+	if cur >= 3:
+		if hud != null: hud.set_hint("Giáp %s đã đạt cấp tối đa (Cấp 3)!" % label)
+		return
+	var nxt := cur + 1
+	var armory_lvl := _highest_building_level("armory")
+	if armory_lvl < nxt:
+		if hud != null: hud.set_hint("Cần xây/nâng Xưởng giáp Cấp %d trước!" % nxt)
+		return
+	if equipment.upgrade_armor(unit_type, armory_lvl, stockpile, economy):
+		army.apply_equipment(unit_type, int(equipment.weapon_levels[unit_type]), int(equipment.armor_levels[unit_type]))
+		for s in _soldier_nodes:
+			if s.unit_state.type == unit_type:
+				CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+		sfx.play("advance")
+		_sync_hud_resources()
+		if hud != null:
+			hud.set_hint("Đã rèn Giáp %s lên Cấp %d (+%d%% máu)!" % [label, nxt, nxt * 10])
+		_auto_save()
+	elif hud != null:
+		var c: Dictionary = Equipment.ARMOR_COSTS[nxt]
+		hud.set_hint("Cần %d Thỏi sắt, %d Đá khối, %d Vàng!" % [int(c["iron_ingot"]), int(c["stone_block"]), int(c["gold"])])
 
 
 func _has_building_type(btype: String) -> bool:
@@ -1039,6 +1316,9 @@ func _on_edit_upgrade() -> void:
 			_building_nodes[_selected_bid].queue_free()
 		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
 		_spawn_building_visual(_selected_bid, b["type"], wpos, b["rot"], b["level"])
+		for wt in _watchtowers:
+			if int(wt.get("id", -1)) == _selected_bid:
+				wt["level"] = int(b["level"])
 		sfx.play("advance")
 		_sync_hud_resources()
 		if hud != null:
@@ -1064,6 +1344,7 @@ func _on_edit_delete() -> void:
 		for i in range(_watchtowers.size() - 1, -1, -1):
 			if _watchtowers[i].get("id", -1) == _selected_bid:
 				_watchtowers.remove_at(i)
+		_recalc_warehouse_count()
 		_selected_bid = -1
 		sfx.play("retreat")
 		_sync_hud_resources()
@@ -1074,26 +1355,36 @@ func _on_edit_delete() -> void:
 
 
 func _step_watchtowers(delta: float) -> void:
+	if _watchtowers.is_empty():
+		return
+	var enemy_dicts := _gather_enemy_dicts()
 	for wt in _watchtowers:
-		wt["cooldown"] = maxf(0.0, wt["cooldown"] - delta)
-		if wt["cooldown"] > 0.0:
+		wt["cooldown"] = maxf(0.0, float(wt["cooldown"]) - delta)
+		if float(wt["cooldown"]) > 0.0:
+			continue
+		var st: Dictionary = Tower.stats(int(wt.get("level", 1)))
+		var wpos: Vector3 = wt["pos"]
+		var tid := Tower.pick_target(wpos, float(st["range"]), enemy_dicts)
+		if tid < 0:
 			continue
 		var best_e: Enemy = null
-		var best_dist: float = 14.0
 		for camp in _camps:
 			for e in camp.enemies:
-				if e.unit_state.is_down() or e.state == Enemy.State.RETURN:
-					continue
-				var d: float = wt["pos"].distance_to(e.global_position)
-				if d <= best_dist:
-					best_dist = d
+				if e.unit_state.id == tid and not e.unit_state.is_down():
 					best_e = e
+					break
+			if best_e != null:
+				break
 		if best_e != null:
-			wt["cooldown"] = 1.5
-			_spawn_arrow(wt["pos"] + Vector3(0, 2.5, 0), best_e.global_position)
+			var dmg_val := int(st["damage"])
+			wt["cooldown"] = float(st["cooldown"])
+			_spawn_arrow(wpos + Vector3(0, 2.5, 0), best_e.global_position)
 			sfx.play("bow")
-			best_e.take_damage(12)
-			_play_hit_fx(best_e, wt["pos"])
+			best_e.take_damage(dmg_val)
+			_play_hit_fx(best_e, wpos)
+			CombatFX.spawn_damage_number(self, best_e.global_position, dmg_val, Color(0.85, 0.95, 1.0))
+			CombatFX.spawn_hit_sparks(self, best_e.global_position, Color(0.9, 0.95, 1.0))
+			CombatFX.update_overhead_hp(best_e, best_e.unit_state.hp, best_e.unit_state.max_hp)
 			if best_e.unit_state.is_down():
 				best_e.visible = false
 
@@ -1182,8 +1473,9 @@ func _place_tower_archer(pos: Vector3, tower_model: String, camp_idx: int) -> vo
 		e.add_child(col)
 		e.collision_layer = 8
 		e.collision_mask = 1
-		e.setup(_next_enemy_id, "RANGED", pos + Vector3(0, 4.5, 0))
-		e.attack_range = 15.0
+		e.is_perched = true
+		e.setup(_next_enemy_id, "RANGED", pos + Vector3(0, 4.8, 0))
+		e.attack_range = 16.0
 		_next_enemy_id += 1
 		_attach_glb(e, "res://assets/models/enemy_ranged.glb")
 		e.attacked.connect(_on_enemy_attacked)
@@ -1367,22 +1659,57 @@ func _on_authenticated(username: String, save_path: String) -> void:
 			economy.banked = int(st.get("gold", 100))
 			var stk: Dictionary = st.get("stock", {})
 			for id in Stockpile.IDS:
+				stockpile._stored[id] = 0
 				stockpile.add_stored(id, int(stk.get(id, 0)), true)
 			expedition.boss_defeated = bool(st.get("boss_defeated", false))
+			expedition.chests_opened.clear()
+			for cid_v in st.get("chests_opened", []):
+				expedition.chests_opened.append(str(cid_v))
+			_update_chest_visuals()
+			if expedition.boss_defeated:
+				for camp in _camps:
+					if camp.is_boss_camp:
+						for e in camp.enemies:
+							e.unit_state.hp = 0
+							e.visible = false
 
-			# Restore extra soldiers
+			# Restore unit levels, equipment, and extra soldiers
 			var u_map: Dictionary = st.get("units", {})
-			var extra_inf := maxi(0, int(u_map.get("infantry", {}).get("count", 5)) - army.count(CombatRules.UnitType.INFANTRY))
-			var extra_arc := maxi(0, int(u_map.get("archer", {}).get("count", 3)) - army.count(CombatRules.UnitType.ARCHER))
-			var extra_cav := maxi(0, int(u_map.get("cavalry", {}).get("count", 0)) - army.count(CombatRules.UnitType.CAVALRY))
-			for i in range(extra_inf): _create_soldier(army.add_unit(CombatRules.UnitType.INFANTRY))
-			for i in range(extra_arc): _create_soldier(army.add_unit(CombatRules.UnitType.ARCHER))
-			for i in range(extra_cav): _create_soldier(army.add_unit(CombatRules.UnitType.CAVALRY))
+			var type_keys := [
+				["infantry", CombatRules.UnitType.INFANTRY, 5],
+				["archer", CombatRules.UnitType.ARCHER, 3],
+				["cavalry", CombatRules.UnitType.CAVALRY, 0],
+			]
+			for tk in type_keys:
+				var k_str: String = tk[0]
+				var utype: int = int(tk[1])
+				var def_cnt: int = int(tk[2])
+				var uinfo: Dictionary = u_map.get(k_str, {})
+				var saved_lvl := clampi(int(uinfo.get("level", 1)), 1, 3)
+				var saved_wp := clampi(int(uinfo.get("weapon", 0)), 0, 3)
+				var saved_ar := clampi(int(uinfo.get("armor", 0)), 0, 3)
+				equipment.weapon_levels[utype] = saved_wp
+				equipment.armor_levels[utype] = saved_ar
+				army.set_type_level(utype, saved_lvl)
+				army.apply_equipment(utype, saved_wp, saved_ar)
+				var extra_cnt := maxi(0, int(uinfo.get("count", def_cnt)) - army.count(utype))
+				for i in range(extra_cnt):
+					_create_soldier(army.add_unit(utype))
 
 			# Restore buildings
 			for b in st.get("buildings", []):
 				var bt: String = b.get("type", "")
-				if bt != "" and bt != "town_hall":
+				if bt == "town_hall":
+					var th_lvl := clampi(int(b.get("level", 1)), 1, 3)
+					construction.buildings[1]["level"] = th_lvl
+					construction.buildings[1]["max_hp"] = int(Construction.MAX_HP["town_hall"].get(th_lvl, 1500))
+					construction.buildings[1]["hp"] = int(construction.buildings[1]["max_hp"])
+					construction.buildings[1]["paid"] = b.get("paid", {})
+					if th_lvl > 1:
+						if _building_nodes.has(1) and is_instance_valid(_building_nodes[1]):
+							_building_nodes[1].queue_free()
+						_spawn_building_visual(1, "town_hall", CAMP_CENTER, 0, th_lvl)
+				elif bt != "":
 					var cell := Vector2i(int(b["cell"][0]), int(b["cell"][1]))
 					var rot := int(b.get("rot", 0))
 					var bid := construction.grid.can_place(bt, cell, rot)
@@ -1393,22 +1720,29 @@ func _on_authenticated(username: String, save_path: String) -> void:
 						var saved_paid: Dictionary = b.get("paid", {})
 						if saved_paid.is_empty():
 							saved_paid = default_paid
+						var blvl := int(b.get("level", 1))
+						var bmhp := int(Construction.MAX_HP.get(bt, {}).get(blvl, 500))
 						construction.grid.place(new_id, bt, cell, rot)
-						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": int(b.get("level", 1)), "hp": 500, "max_hp": 500, "ruined": false, "build_left": 0.0, "paid": saved_paid}
+						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": blvl, "hp": bmhp, "max_hp": bmhp, "ruined": false, "build_left": 0.0, "paid": saved_paid}
 						var wpos := _placement_world_pos(bt, cell, rot)
 						if bt == "sawmill": _sawmill_pos = wpos
 						elif bt == "stoneworks": _ore_storage_pos = wpos
-						_spawn_building_visual(new_id, bt, wpos, rot, int(b.get("level", 1)))
-						if bt == "watchtower": _watchtowers.append({"id": new_id, "pos": wpos, "cooldown": 0.0, "level": int(b.get("level", 1))})
+						_spawn_building_visual(new_id, bt, wpos, rot, blvl)
+						if bt == "watchtower": _watchtowers.append({"id": new_id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": blvl})
+			_recalc_warehouse_count()
 
 			# Restore workers
 			var wk: Dictionary = st.get("workers", {})
 			for i in range(int(wk.get("woodcutter", 0))):
-				var wc := _place_glb("res://assets/models/woodcutter.glb", _sawmill_pos + Vector3(0, 0, 2))
-				_woodcutters.append({"node": wc, "state": "TO_TREE", "timer": 0.0, "carry": 0})
+				var wsp := _get_dropoff_pos("sawmill") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
+				wsp.y = _ground_y(wsp.x, wsp.z)
+				var wc := _place_glb("res://assets/models/woodcutter.glb", wsp)
+				_woodcutters.append(_make_worker_dict(wc, "wood"))
 			for i in range(int(wk.get("miner", 0))):
-				var m := _place_glb("res://assets/models/miner.glb", _ore_storage_pos + Vector3(0, 0, 2))
-				_miners.append({"node": m, "state": "TO_ORE", "timer": 0.0, "carry": 0, "res": "stone"})
+				var msp := _get_dropoff_pos("stoneworks") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
+				msp.y = _ground_y(msp.x, msp.z)
+				var m := _place_glb("res://assets/models/miner.glb", msp)
+				_miners.append(_make_worker_dict(m, "stone"))
 
 			if hud != null:
 				_sync_hud_resources()
@@ -1429,9 +1763,9 @@ func _auto_save() -> void:
 	st["boss_defeated"] = expedition.boss_defeated
 	st["chests_opened"] = expedition.chests_opened
 	st["units"] = {
-		"infantry": {"count": army.count(CombatRules.UnitType.INFANTRY), "level": army.level_of(CombatRules.UnitType.INFANTRY), "weapon": 0, "armor": 0},
-		"archer": {"count": army.count(CombatRules.UnitType.ARCHER), "level": army.level_of(CombatRules.UnitType.ARCHER), "weapon": 0, "armor": 0},
-		"cavalry": {"count": army.count(CombatRules.UnitType.CAVALRY), "level": army.level_of(CombatRules.UnitType.CAVALRY), "weapon": 0, "armor": 0},
+		"infantry": {"count": army.count(CombatRules.UnitType.INFANTRY), "level": army.level_of(CombatRules.UnitType.INFANTRY), "weapon": army.weapon_of(CombatRules.UnitType.INFANTRY), "armor": army.armor_of(CombatRules.UnitType.INFANTRY)},
+		"archer": {"count": army.count(CombatRules.UnitType.ARCHER), "level": army.level_of(CombatRules.UnitType.ARCHER), "weapon": army.weapon_of(CombatRules.UnitType.ARCHER), "armor": army.armor_of(CombatRules.UnitType.ARCHER)},
+		"cavalry": {"count": army.count(CombatRules.UnitType.CAVALRY), "level": army.level_of(CombatRules.UnitType.CAVALRY), "weapon": army.weapon_of(CombatRules.UnitType.CAVALRY), "armor": army.armor_of(CombatRules.UnitType.CAVALRY)},
 	}
 	for id in Stockpile.IDS:
 		st["stock"][id] = stockpile.stored(id)
@@ -1462,9 +1796,12 @@ func _spawn_arrow(from_pos: Vector3, to_pos: Vector3) -> void:
 	var arrow := _place_glb("res://assets/models/arrow.glb", from_pos + Vector3(0, 1.0, 0))
 	if arrow == null:
 		return
-	arrow.look_at(to_pos + Vector3(0, 1.0, 0), Vector3.UP)
+	var dest := to_pos + Vector3(0, 1.0, 0)
+	var adir := dest - arrow.position
+	if arrow.is_inside_tree() and adir.length_squared() > 0.001 and absf(adir.normalized().y) < 0.99:
+		arrow.look_at(dest, Vector3.UP)
 	var tw := create_tween()
-	tw.tween_property(arrow, "position", to_pos + Vector3(0, 1.0, 0), 0.18)
+	tw.tween_property(arrow, "position", dest, 0.18)
 	tw.tween_callback(arrow.queue_free)
 
 
