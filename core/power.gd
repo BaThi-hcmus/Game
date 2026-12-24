@@ -19,7 +19,7 @@ const TOWER_POWER := {
 const ENEMY_POWER := {
 	"MELEE": 6.0,
 	"RANGED": 5.0,
-	"BRUTE": 22.0,
+	"BRUTE": 32.0,
 	"SIEGE": 18.0,
 }
 

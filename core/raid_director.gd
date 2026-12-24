@@ -62,12 +62,13 @@ func compute_raid_budget(garrison_power: float, total_power: float, wave: int = 
 	var w := next_wave if wave <= 0 else wave
 	if is_major_wave(w):
 		return compute_budget(maxf(garrison_power, total_power), w)
-	var min_b := float(cfg.get("min_budget", 30.0))
+	var min_b := float(cfg.get("min_budget", 24.0))
 	var mercy := float(cfg.get("mercy_mul", 0.6)) if mercy_active else 1.0
-	var normal_ratio := clampf(0.45 + 0.05 * float(maxi(1, w) - 1), 0.45, 0.70)
+	# Normal raids are harassments scaled strictly so an appointed GarrisonCommander can handle them without a full wipe
+	var normal_ratio := clampf(0.32 + 0.012 * float(maxi(1, w) - 1), 0.32, 0.48)
 	var home_p := maxf(45.0, garrison_power)
-	var raw := home_p * normal_ratio * difficulty_mul * adapt_mul * mercy
-	return clampf(maxf(min_b, raw), min_b, home_p * 0.85 * difficulty_mul * 1.3)
+	var raw := home_p * normal_ratio * difficulty_mul * clampf(adapt_mul, 0.7, 1.15) * mercy
+	return clampf(maxf(min_b, raw), min_b, home_p * 0.52 * difficulty_mul)
 
 
 func compute_budget(player_power: float, wave: int = -1) -> float:
@@ -133,7 +134,9 @@ func compose(budget: float, wave: int = -1) -> Dictionary:
 	return counts
 
 
-func direction_count_for_wave(wave: int) -> int:
+func direction_count_for_wave(wave: int, force_normal: bool = false) -> int:
+	if force_normal or not is_major_wave(wave):
+		return 1 if wave <= 8 else 2
 	if wave <= 5:
 		return 1
 	elif wave <= 11:
@@ -152,13 +155,16 @@ func pick_directions(count: int) -> Array[int]:
 	return out
 
 
-func plan_groups(player_power: float, wave: int = -1, prechosen_dirs: Array[int] = []) -> Array[Dictionary]:
+func plan_groups(player_power: float, wave: int = -1, prechosen_dirs: Array[int] = [], explicit_budget: float = -1.0) -> Array[Dictionary]:
 	var w := next_wave if wave <= 0 else wave
-	var total_b := compute_budget(player_power, w)
+	var total_b := explicit_budget if explicit_budget > 0.0 else compute_budget(player_power, w)
 	last_budget = total_b
-	var dcount := direction_count_for_wave(w)
+	var dcount := direction_count_for_wave(w, explicit_budget > 0.0 and not is_major_wave(w))
 	var dirs: Array[int] = prechosen_dirs.duplicate() if not prechosen_dirs.is_empty() else pick_directions(dcount)
 	planned_directions = dirs.duplicate()
+
+	var total_cap := max_enemies_for_wave(w)
+	var per_group_cap := maxi(4, int(ceil(float(total_cap) / float(maxi(1, dirs.size())))))
 
 	var groups: Array[Dictionary] = []
 	for i in range(dirs.size()):
@@ -168,12 +174,16 @@ func plan_groups(player_power: float, wave: int = -1, prechosen_dirs: Array[int]
 		elif dirs.size() >= 3:
 			share = 0.55 if i == 0 else (0.45 / float(dirs.size() - 1))
 		var g_budget := maxf(12.0, total_b * share)
+		var g_counts := compose(g_budget, w)
+		while (int(g_counts["MELEE"]) + int(g_counts["RANGED"]) + int(g_counts["BRUTE"])) > per_group_cap and int(g_counts["MELEE"]) >= 5:
+			g_counts["MELEE"] = int(g_counts["MELEE"]) - 5
+			g_counts["BRUTE"] = int(g_counts["BRUTE"]) + 1
 		groups.append({
 			"index": i,
 			"direction": dirs[i],
 			"delay": float(i) * 20.0,
 			"budget": g_budget,
-			"counts": compose(g_budget, w),
+			"counts": g_counts,
 			"spawned": false,
 		})
 	planned_groups = groups
@@ -184,7 +194,7 @@ func trigger_warning(player_power: float, custom_warning_sec: float = -1.0, garr
 	if state == State.ACTIVE or state == State.WARNING:
 		return
 	current_is_major = is_major_wave(next_wave)
-	var dcount := direction_count_for_wave(next_wave)
+	var dcount := direction_count_for_wave(next_wave, not current_is_major)
 	planned_directions = pick_directions(dcount)
 	var home_p := player_power if garrison_power < 0.0 else garrison_power
 	last_budget = compute_raid_budget(home_p, player_power, next_wave)
@@ -195,12 +205,12 @@ func trigger_warning(player_power: float, custom_warning_sec: float = -1.0, garr
 
 
 func start_active(player_power: float, garrison_power: float = -1.0) -> Array[Dictionary]:
-	if planned_directions.is_empty():
-		planned_directions = pick_directions(direction_count_for_wave(next_wave))
 	current_is_major = is_major_wave(next_wave)
+	if planned_directions.is_empty():
+		planned_directions = pick_directions(direction_count_for_wave(next_wave, not current_is_major))
 	var home_p := player_power if garrison_power < 0.0 else garrison_power
-	var eff_p := player_power if current_is_major else (compute_raid_budget(home_p, player_power, next_wave) / maxf(0.01, ratio_for_wave(next_wave) * difficulty_mul * adapt_mul * (float(cfg.get("mercy_mul", 0.6)) if mercy_active else 1.0)))
-	plan_groups(eff_p, next_wave, planned_directions)
+	var budget := compute_raid_budget(home_p, player_power, next_wave)
+	plan_groups(player_power, next_wave, planned_directions, budget)
 	state = State.ACTIVE
 	active_elapsed = 0.0
 	raid_started.emit(next_wave, planned_groups, current_is_major)

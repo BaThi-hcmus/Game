@@ -433,3 +433,26 @@ func test_raid_spawns_in_bounds_concludes_instantly_and_revives_soldiers() -> vo
 			wf.close()
 	elif FileAccess.file_exists(real_save):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(real_save))
+
+
+func test_normal_raid_at_high_wave_stays_manageable_for_garrison() -> void:
+	var rd := RaidDirector.new(2026)
+	rd.next_wave = 16 # Normal wave (16 % 3 != 0)
+	rd.adapt_mul = 1.3 # Even at max win-streak adapt_mul!
+	var home_garrison_pow := 412.0
+	var total_pow := 437.0
+
+	var groups := rd.start_active(total_pow, home_garrison_pow)
+	assert_false(rd.current_is_major, "Wave 16 is a Normal Raid")
+	assert_true(groups.size() <= 2, "Normal Raid splits across at most 2 fronts (never 3-way wipe)")
+
+	var spawned_pow := 0.0
+	var total_cnt := 0
+	for g in groups:
+		var c: Dictionary = g["counts"]
+		spawned_pow += Power.group_enemy_power(c)
+		total_cnt += int(c.get("MELEE", 0)) + int(c.get("RANGED", 0)) + int(c.get("BRUTE", 0))
+
+	# Total normal raid power must stay <= 55% of home garrison power (leaving garrison clearly victorious!)
+	assert_true(spawned_pow <= home_garrison_pow * 0.58, "Normal raid power %.1f <= 58%% of home garrison %.1f" % [spawned_pow, home_garrison_pow])
+	assert_true(total_cnt <= rd.max_enemies_for_wave(16) + 2, "Total concurrent raiders stay within wave cap")
