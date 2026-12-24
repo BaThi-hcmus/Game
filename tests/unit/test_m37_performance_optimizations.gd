@@ -511,6 +511,36 @@ func test_ac93_demand_rate_worker_dispatch_and_indoor_resting() -> void:
 	assert_false((b0["node"] as Node3D).visible, "RESTING builder is hidden")
 
 
+func test_rotated_drag_walls_preserve_user_rotation() -> void:
+	var w := _spawn_test_world()
+	w.stockpile.add_stored("wood", 100, true)
+
+	# Simulate stale _placing_rot = 90 from earlier move/edit, then select wall_wood
+	w._placing_rot = 90
+	w._on_select_building("wall_wood")
+	assert_eq(w._placing_rot, 0, "Selecting a new building resets _placing_rot to 0 to match ghost")
+	assert_not_null(w._ghost_node, "Ghost node created")
+	assert_almost_eq(w._ghost_node.rotation_degrees.y, 0.0, 0.01, "Ghost visual matches 0 deg")
+
+	# User presses R to rotate to 90 deg, then drags 4 walls
+	w._placing_rot = 90
+	w._ghost_node.rotation_degrees.y = 90.0
+	var before_ids := w.construction.buildings.keys()
+	w._confirm_drag_walls(Vector2i(2, 2), Vector2i(2, 5))
+
+	var new_ids: Array = []
+	for bid in w.construction.buildings.keys():
+		if not (bid in before_ids):
+			new_ids.append(bid)
+	assert_eq(new_ids.size(), 4, "4 dragged walls placed")
+	for bid in new_ids:
+		assert_eq(int(w.construction.buildings[bid]["rot"]), 90, "Placed wall keeps rot=90")
+		var bnode: Node3D = w._building_nodes.get(bid)
+		assert_not_null(bnode, "Wall visual spawned")
+		assert_almost_eq(bnode.rotation_degrees.y, 90.0, 0.01, "Wall visual keeps 90 deg rotation")
+
+
+
 
 
 

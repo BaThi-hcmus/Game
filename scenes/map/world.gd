@@ -471,18 +471,20 @@ func _physics_process(delta: float) -> void:
 			_cancel_move_building()
 		elif _edit_mode:
 			_on_toggle_edit_mode()
-	elif _just_pressed_key(KEY_R):
-		if _placing_type != "":
-			_placing_rot = 90 if _placing_rot == 0 else 0
-			if _ghost_node != null: _ghost_node.rotation_degrees.y = float(_placing_rot)
-		elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
-			_on_edit_rotate()
 	elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
 		if _just_pressed_key(KEY_A): _on_edit_select_all_same()
 		elif _just_pressed_key(KEY_K): _on_edit_store_to_inventory()
 		elif _just_pressed_key(KEY_M): _on_edit_move()
 		elif _just_pressed_key(KEY_U): _on_edit_upgrade()
 		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
+
+	if _just_pressed_key(KEY_R):
+		if _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
+			_placing_rot = 90 if _placing_rot == 0 else 0
+			if _ghost_node != null:
+				_ghost_node.rotation_degrees.y = float(_placing_rot)
+		elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
+			_on_edit_rotate()
 
 	# Tactical, Territory & Bag hotkeys
 	if _just_pressed_key(KEY_L):
@@ -1437,21 +1439,23 @@ func _on_select_building(b_type: String) -> void:
 func _create_placement_ghost(b_type: String, lvl: int = 1) -> void:
 	if b_type == "wall_wood":
 		_ghost_node = _place_wall_wood_4(Vector3.ZERO)
-		return
 	elif b_type == "wall_stone":
 		_ghost_node = _place_wall_stone_4(Vector3.ZERO)
-		return
 	elif b_type == "guard_post":
 		_ghost_node = _place_guard_post_visual(Vector3.ZERO)
-		return
-	var model_name := ("watchtower_lv%d" % clampi(lvl, 1, 3)) if b_type == "watchtower" else b_type
-	_ghost_node = _place_glb("res://assets/models/%s.glb" % model_name, Vector3.ZERO)
+	else:
+		var model_name := ("watchtower_lv%d" % clampi(lvl, 1, 3)) if b_type == "watchtower" else b_type
+		_ghost_node = _place_glb("res://assets/models/%s.glb" % model_name, Vector3.ZERO)
+	if _ghost_node != null:
+		_ghost_node.rotation_degrees.y = float(_placing_rot)
 
 
 func _cancel_place_building() -> void:
 	_placing_type = ""
 	_placing_from_inventory = false
 	_placing_inv_level = 1
+	_placing_rot = 0
+	_drag_wall_start = Vector2i(-9999, -9999)
 	if _ghost_node != null:
 		_ghost_node.queue_free()
 		_ghost_node = null
