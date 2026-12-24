@@ -83,6 +83,11 @@ func test_select_all_same_type_batch_upgrade_and_batch_store_to_bag() -> void:
 	w._on_edit_select_all_same()
 	assert_eq(w._selected_bids.size(), 5, "Select All Same Type selected all 5 wood walls")
 
+	# 1b. Batch Rotate [R] -> all 5 selected wood walls rotate +90 degrees together!
+	w._on_edit_rotate()
+	for wid in wall_ids:
+		assert_eq(int(w.construction.buildings[wid]["rot"]), 90, "Wall %d batch-rotated to 90 deg" % wid)
+
 	# 2. Batch Upgrade -> all 5 wood walls upgrade to stone walls in ONE action!
 	var blocks_before := w.stockpile.stored("stone_block")
 	w._on_edit_upgrade()

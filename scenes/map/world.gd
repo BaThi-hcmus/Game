@@ -1855,7 +1855,7 @@ func _refresh_selected_edit_bar() -> void:
 	var is_multi := _selected_bids.size() > 1
 	if is_multi:
 		var title_m := "☑️ Đang chọn hàng loạt: %d × %s (Cấp %d)" % [_selected_bids.size(), GameCatalog.building_name(bt), blvl]
-		var desc_m := "Thao tác nhanh cho toàn bộ %d công trình đã chọn: [⬆️ Nâng cấp (U)] • [🎒 Cất vào túi (K)] • [🗑️ Xóa (X)]" % _selected_bids.size()
+		var desc_m := "Thao tác nhanh cho toàn bộ %d công trình đã chọn: [🔄 Xoay (R)] • [⬆️ Nâng cấp (U)] • [🎒 Cất vào túi (K)] • [🗑️ Xóa (X)]" % _selected_bids.size()
 		hud.set_edit_mode_ui(true, title_m, desc_m, same_cnt, true)
 		return
 	var hp := int(b.get("hp", 500))
@@ -1875,14 +1875,25 @@ func _on_edit_rotate() -> void:
 		sfx.play("hold")
 		_auto_save()
 		return
-	if _selected_bid <= 1: return
-	if construction.rotate_building(_selected_bid):
-		var b: Dictionary = construction.buildings[_selected_bid]
-		var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
-		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
-			_building_nodes[_selected_bid].position = wpos
-			_building_nodes[_selected_bid].rotation_degrees.y = float(b["rot"])
+	if _selected_bid <= 1 and _selected_bids.size() <= 1:
+		return
+	var targets := _selected_bids.duplicate() if _selected_bids.size() > 1 else [_selected_bid]
+	var rotated_cnt := 0
+	for bid in targets:
+		if bid <= 1 or not construction.buildings.has(bid):
+			continue
+		if construction.rotate_building(bid):
+			var b: Dictionary = construction.buildings[bid]
+			var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
+			if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+				_building_nodes[bid].position = wpos
+				_building_nodes[bid].rotation_degrees.y = float(b["rot"])
+			rotated_cnt += 1
+	if rotated_cnt > 0:
+		_sync_selection_highlights()
 		sfx.play("hold")
+		if targets.size() > 1 and hud != null:
+			hud.set_hint("🔄 Đã xoay hàng loạt %d/%d công trình!" % [rotated_cnt, targets.size()])
 		_auto_save()
 	elif hud != null:
 		hud.set_hint("Không thể xoay ở vị trí này!")
