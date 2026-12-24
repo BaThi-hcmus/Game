@@ -30,6 +30,7 @@ signal toggle_auto_repair_pressed
 signal toggle_shelter_alarm_pressed
 signal toggle_rules_pressed
 signal audio_volume_changed(bgm_vol: float, sfx_vol: float)
+signal graphics_preset_changed(preset: String)
 signal shop_opened
 
 var banked_gold: int = 100
@@ -63,6 +64,8 @@ var _auto_repair_btn: Button
 var _alarm_btn: Button
 var _bgm_vol_lbl: Label
 var _sfx_vol_lbl: Label
+var _gfx_btn: Button
+var _gfx_preset: String = "medium"
 var _bgm_vol_val: float = 0.85
 var _sfx_vol_val: float = 0.90
 var _edit_bar: PanelContainer
@@ -75,6 +78,8 @@ var _bag_list_vbox: VBoxContainer
 var _bag_empty_label: Label
 var _preview_viewports: Array[SubViewport] = []
 var _bag_preview_viewports: Array[SubViewport] = []
+static var _thumb_cache: Dictionary = {}
+var _thumb_waiters: Dictionary = {}
 
 
 func _ready() -> void:
@@ -241,6 +246,15 @@ func _ready() -> void:
 	sp_btn.pressed.connect(func(): _nudge_volume(0.0, 0.15))
 	sfx_row.add_child(sm_btn); sfx_row.add_child(sp_btn)
 	menu_vb.add_child(sfx_row)
+
+	_gfx_btn = Button.new()
+	_gfx_btn.text = "⚡ Đồ họa: Vừa"
+	_gfx_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_gfx_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_gfx_btn.tooltip_text = "Chuyển đổi mức đồ họa (Cao / Vừa / Mượt) để tối ưu FPS."
+	UITheme.style_button(_gfx_btn, Color(0.18, 0.28, 0.38), Color(0.55, 0.78, 0.96), 14, 34.0)
+	_gfx_btn.pressed.connect(_cycle_graphics_preset)
+	menu_vb.add_child(_gfx_btn)
 
 	_menu_dropdown.add_child(menu_vb)
 	add_child(_menu_dropdown)
@@ -462,32 +476,7 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 
 	var thumb_frame := PanelContainer.new()
 	thumb_frame.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.08, 0.11, 0.16, 1.0), Color(0.45, 0.56, 0.72, 0.8), 4, 4))
-	var svc := SubViewportContainer.new()
-	svc.custom_minimum_size = Vector2(76, 76)
-	svc.stretch = true
-	var sv := SubViewport.new()
-	sv.own_world_3d = true
-	sv.transparent_bg = true
-	sv.size = Vector2i(76, 76)
-	var cam := Camera3D.new()
-	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "gate_wood", "gate_stone", "smelter", "forge", "armory", "town_hall_lv2", "builder_hut", "shelter"]
-	var cam_pos := Vector3(0.0, 2.5, 9.8) if model_name == "shelter" else (Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6))
-	var cam_target := Vector3(0, 1.4, 0) if model_name == "shelter" else (Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0))
-	cam.look_at_from_position(cam_pos, cam_target, Vector3.UP)
-	sv.add_child(cam)
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-45, 45, 0)
-	sv.add_child(light)
-	var path := "res://assets/models/%s.glb" % model_name
-	if ResourceLoader.exists(path):
-		var sc := load(path) as PackedScene
-		if sc != null:
-			var inst := sc.instantiate() as Node3D
-			inst.rotation_degrees.y = 180.0
-			sv.add_child(inst)
-	svc.add_child(sv)
-	_preview_viewports.append(sv)
-	thumb_frame.add_child(svc)
+	_attach_model_thumbnail(thumb_frame, model_name)
 	row.add_child(thumb_frame)
 
 	var col := VBoxContainer.new()
@@ -551,14 +540,98 @@ func on_army_changed(army: Army) -> void:
 
 
 func _exit_tree() -> void:
+	_thumb_waiters.clear()
 	for sv in _preview_viewports:
 		if is_instance_valid(sv):
 			for c in sv.get_children():
 				sv.remove_child(c)
 				c.free()
 			sv.world_3d = null
+			sv.queue_free()
 	_preview_viewports.clear()
 	_clear_bag_previews()
+
+
+func _attach_model_thumbnail(thumb_frame: Control, model_name: String) -> void:
+	var tr := TextureRect.new()
+	tr.name = "ThumbTexture"
+	tr.custom_minimum_size = Vector2(76, 76)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	thumb_frame.add_child(tr)
+
+	if _thumb_cache.has(model_name):
+		tr.texture = _thumb_cache[model_name]
+		return
+
+	if DisplayServer.get_name() == "headless":
+		var dummy_img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		dummy_img.fill(Color(0.25, 0.35, 0.48, 0.35))
+		var dummy_tex := ImageTexture.create_from_image(dummy_img)
+		_thumb_cache[model_name] = dummy_tex
+		tr.texture = dummy_tex
+		return
+
+	var already_baking := _thumb_waiters.has(model_name)
+	if not already_baking:
+		_thumb_waiters[model_name] = []
+	(_thumb_waiters[model_name] as Array).append(tr)
+	if not already_baking:
+		_bake_model_thumbnail(model_name)
+
+
+func _bake_model_thumbnail(model_name: String) -> void:
+	var sv := SubViewport.new()
+	sv.own_world_3d = true
+	sv.transparent_bg = true
+	sv.size = Vector2i(96, 96)
+	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var cam := Camera3D.new()
+	var is_building := model_name in ["sawmill", "stoneworks", "warehouse", "watchtower_lv1", "watchtower_lv2", "watchtower_lv3", "gate_wood", "gate_stone", "smelter", "forge", "armory", "town_hall_lv2", "builder_hut", "shelter"]
+	var cam_pos := Vector3(0.0, 2.5, 9.8) if model_name == "shelter" else (Vector3(0.0, 1.8, 7.5) if is_building else Vector3(0.0, 1.0, 3.6))
+	var cam_target := Vector3(0, 1.4, 0) if model_name == "shelter" else (Vector3(0, 1.0, 0) if is_building else Vector3(0, 0.75, 0))
+	cam.look_at_from_position(cam_pos, cam_target, Vector3.UP)
+	sv.add_child(cam)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-45, 45, 0)
+	sv.add_child(light)
+	var path := "res://assets/models/%s.glb" % model_name
+	if ResourceLoader.exists(path):
+		var sc := load(path) as PackedScene
+		if sc != null:
+			var inst := sc.instantiate() as Node3D
+			inst.rotation_degrees.y = 180.0
+			sv.add_child(inst)
+	_preview_viewports.append(sv)
+	add_child(sv)
+
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(self) or not is_instance_valid(sv):
+		return
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(self) or not is_instance_valid(sv):
+		return
+
+	var vp_tex := sv.get_texture()
+	var tex: ImageTexture = null
+	if vp_tex != null:
+		var img := vp_tex.get_image()
+		if img != null and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	if tex != null:
+		_thumb_cache[model_name] = tex
+		var waiters: Array = _thumb_waiters.get(model_name, [])
+		for w_tr in waiters:
+			if is_instance_valid(w_tr):
+				(w_tr as TextureRect).texture = tex
+	_thumb_waiters.erase(model_name)
+
+	_preview_viewports.erase(sv)
+	for c in sv.get_children():
+		sv.remove_child(c)
+		c.free()
+	sv.world_3d = null
+	sv.queue_free()
 
 
 func _clear_bag_previews() -> void:
@@ -649,6 +722,31 @@ func _nudge_volume(d_bgm: float, d_sfx: float) -> void:
 	audio_volume_changed.emit(_bgm_vol_val, _sfx_vol_val)
 
 
+func _cycle_graphics_preset() -> void:
+	var next_p := "low"
+	if _gfx_preset == "medium":
+		next_p = "low"
+	elif _gfx_preset == "low":
+		next_p = "high"
+	else:
+		next_p = "medium"
+	set_graphics_preset(next_p)
+	graphics_preset_changed.emit(next_p)
+
+
+func set_graphics_preset(preset: String) -> void:
+	_gfx_preset = preset
+	if _gfx_btn == null:
+		return
+	match preset:
+		"high":
+			_gfx_btn.text = "⚡ Đồ họa: Cao"
+		"low":
+			_gfx_btn.text = "⚡ Đồ họa: Mượt"
+		_:
+			_gfx_btn.text = "⚡ Đồ họa: Vừa"
+
+
 func toggle_feature_menu() -> void:
 	if _menu_dropdown != null:
 		_menu_dropdown.visible = not _menu_dropdown.visible
@@ -718,6 +816,11 @@ func refresh_inventory_ui(inv: BuildingInventory) -> void:
 		card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.15, 0.17, 0.27, 0.99), Color(0.55, 0.44, 0.78, 0.92), 12, 10))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 14)
+
+		var thumb_frame := PanelContainer.new()
+		thumb_frame.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.08, 0.11, 0.16, 1.0), Color(0.45, 0.56, 0.72, 0.8), 4, 4))
+		_attach_model_thumbnail(thumb_frame, mname)
+		row.add_child(thumb_frame)
 
 		var info_col := VBoxContainer.new()
 		info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL

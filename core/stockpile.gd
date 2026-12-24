@@ -3,6 +3,7 @@ extends RefCounted
 
 signal changed
 signal overflow_lost(id: String, amount: int)
+signal consumed(id: String, amount: int)
 
 const IDS := ["wood", "stone", "iron_ore", "plank", "stone_block", "iron_ingot"]
 const BASE_CAPACITY := 200
@@ -80,7 +81,10 @@ func spend(cost: Dictionary) -> bool:
 	if not can_afford(cost):
 		return false
 	for id in cost.keys():
-		_stored[id] -= int(cost[id])
+		var amt := int(cost[id])
+		if amt > 0:
+			_stored[id] -= amt
+			consumed.emit(str(id), amt)
 	changed.emit()
 	return true
 

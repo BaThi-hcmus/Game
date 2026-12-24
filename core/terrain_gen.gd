@@ -3,13 +3,112 @@ extends RefCounted
 
 enum Surface { GRASS, ROCK, DIRT, SAND, WATER }
 
+const CACHE_X_MIN := -204
+const CACHE_X_MAX := 204
+const CACHE_Z_MIN := -224
+const CACHE_Z_MAX := 84
+const CACHE_W := CACHE_X_MAX - CACHE_X_MIN + 1
+const CACHE_H := CACHE_Z_MAX - CACHE_Z_MIN + 1
+
 var _noise: FastNoiseLite
 var _cfg: Dictionary
 var _owned_plots: Dictionary = {}
+var _height_cache: PackedFloat32Array = PackedFloat32Array()
+var _quant_cache: PackedFloat32Array = PackedFloat32Array()
+var _surf_cache: PackedByteArray = PackedByteArray()
+var _cache_ready: bool = false
 
 
 func set_owned_plots(plots: Dictionary) -> void:
+	var prev_plots := _owned_plots
 	_owned_plots = plots.duplicate()
+	if not _cache_ready:
+		return
+	# Detect newly added or removed plots; if only a small delta, refresh affected rect only
+	var dirty_plots: Array[Vector2i] = []
+	for pv in _owned_plots.keys():
+		if not prev_plots.has(pv):
+			dirty_plots.append(pv)
+	for pv in prev_plots.keys():
+		if not _owned_plots.has(pv):
+			dirty_plots.append(pv)
+	if dirty_plots.is_empty():
+		return
+	if dirty_plots.size() > 6:
+		_cache_ready = false
+		return
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
+	for p in dirty_plots:
+		var px0 := -20.0 + float(p.x) * 20.0
+		var pz0 := -20.0 + float(p.y) * 20.0
+		min_x = minf(min_x, px0)
+		max_x = maxf(max_x, px0 + 20.0)
+		min_z = minf(min_z, pz0)
+		max_z = maxf(max_z, pz0 + 20.0)
+	refresh_cache_rect(min_x - 26.0, max_x + 26.0, min_z - 26.0, max_z + 26.0)
+
+
+func build_cache() -> void:
+	var total := CACHE_W * CACHE_H
+	_height_cache.resize(total)
+	_quant_cache.resize(total)
+	_surf_cache.resize(total)
+	refresh_cache_rect(float(CACHE_X_MIN), float(CACHE_X_MAX), float(CACHE_Z_MIN), float(CACHE_Z_MAX))
+	_cache_ready = true
+
+
+func refresh_cache_rect(x_min: float, x_max: float, z_min: float, z_max: float) -> void:
+	if _height_cache.size() != CACHE_W * CACHE_H:
+		_height_cache.resize(CACHE_W * CACHE_H)
+		_quant_cache.resize(CACHE_W * CACHE_H)
+		_surf_cache.resize(CACHE_W * CACHE_H)
+	var ix0 := clampi(int(floor(x_min)) - CACHE_X_MIN, 0, CACHE_W - 1)
+	var ix1 := clampi(int(ceil(x_max)) - CACHE_X_MIN, 0, CACHE_W - 1)
+	var iz0 := clampi(int(floor(z_min)) - CACHE_Z_MIN, 0, CACHE_H - 1)
+	var iz1 := clampi(int(ceil(z_max)) - CACHE_Z_MIN, 0, CACHE_H - 1)
+	for iz in range(iz0, iz1 + 1):
+		var wz := float(CACHE_Z_MIN + iz)
+		var row_off := iz * CACHE_W
+		for ix in range(ix0, ix1 + 1):
+			var wx := float(CACHE_X_MIN + ix)
+			var h := height_at(wx, wz)
+			var idx := row_off + ix
+			_height_cache[idx] = h
+			_quant_cache[idx] = roundf(h * 2.0) * 0.5
+			_surf_cache[idx] = _surface_at_with_h(wx, wz, h)
+
+
+func cached_height_at(x: float, z: float) -> float:
+	if x < float(CACHE_X_MIN) or x > float(CACHE_X_MAX) or z < float(CACHE_Z_MIN) or z > float(CACHE_Z_MAX):
+		return height_at(x, z)
+	if not _cache_ready:
+		build_cache()
+	var ix := clampi(int(round(x)) - CACHE_X_MIN, 0, CACHE_W - 1)
+	var iz := clampi(int(round(z)) - CACHE_Z_MIN, 0, CACHE_H - 1)
+	return _height_cache[iz * CACHE_W + ix]
+
+
+func quantized_height_at(x: float, z: float) -> float:
+	if x < float(CACHE_X_MIN) or x > float(CACHE_X_MAX) or z < float(CACHE_Z_MIN) or z > float(CACHE_Z_MAX):
+		return roundf(height_at(x, z) * 2.0) * 0.5
+	if not _cache_ready:
+		build_cache()
+	var ix := clampi(int(round(x)) - CACHE_X_MIN, 0, CACHE_W - 1)
+	var iz := clampi(int(round(z)) - CACHE_Z_MIN, 0, CACHE_H - 1)
+	return _quant_cache[iz * CACHE_W + ix]
+
+
+func cached_surface_at(x: float, z: float) -> int:
+	if x < float(CACHE_X_MIN) or x > float(CACHE_X_MAX) or z < float(CACHE_Z_MIN) or z > float(CACHE_Z_MAX):
+		return surface_at(x, z)
+	if not _cache_ready:
+		build_cache()
+	var ix := clampi(int(round(x)) - CACHE_X_MIN, 0, CACHE_W - 1)
+	var iz := clampi(int(round(z)) - CACHE_Z_MIN, 0, CACHE_H - 1)
+	return int(_surf_cache[iz * CACHE_W + ix])
 
 
 func _distance_to_city(x: float, z: float) -> float:
@@ -121,7 +220,10 @@ func slope_deg_at(x: float, z: float) -> float:
 
 
 func surface_at(x: float, z: float) -> int:
-	var h := height_at(x, z)
+	return _surface_at_with_h(x, z, height_at(x, z))
+
+
+func _surface_at_with_h(x: float, z: float, h: float) -> int:
 	if h < -0.8:
 		return Surface.WATER
 	if slope_deg_at(x, z) > 35.0:

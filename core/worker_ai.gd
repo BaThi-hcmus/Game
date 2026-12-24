@@ -36,6 +36,8 @@ static func pick_resource_index(
 
 	for pass_cap in [MAX_WORKERS_PER_NODE, 99]:
 		for target_type in wanted_types:
+			if stockpile != null and stockpile.stored(target_type) >= stockpile.capacity():
+				continue
 			var best_idx := -1
 			var best_score := INF
 			for i in range(nodes.size()):
