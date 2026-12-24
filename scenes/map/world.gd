@@ -172,6 +172,7 @@ func _ready() -> void:
 		hud.toggle_auto_repair_pressed.connect(_on_toggle_auto_repair)
 		hud.toggle_shelter_alarm_pressed.connect(_on_toggle_shelter_alarm)
 		hud.toggle_rules_pressed.connect(func(): tactical_hud.toggle_rules_panel())
+		hud.audio_volume_changed.connect(func(bv: float, sv: float): sfx.set_volumes(bv, sv))
 		tactical_hud.create_squad_requested.connect(_on_create_squad_requested)
 		tactical_hud.place_guard_post_requested.connect(func(): _on_select_building("guard_post"))
 		tactical_hud.delete_guard_post_requested.connect(_on_delete_guard_post_by_pid)
@@ -414,11 +415,11 @@ func _physics_process(delta: float) -> void:
 			else:
 				_select_building_at_cursor()
 		else:
-			sfx.play("sword")
 			CombatFX.play_anim(general, "attack", true)
-			var hit_id := general.try_attack(general.facing, _gather_enemy_dicts())
-			if hit_id >= 0:
-				var hit_e := _find_enemy_by_id(hit_id)
+			var hit_id_atk := general.try_attack(general.facing, _gather_enemy_dicts())
+			sfx.play_3d("sword" if hit_id_atk >= 0 else "sword_swing", general.global_position, 60)
+			if hit_id_atk >= 0:
+				var hit_e := _find_enemy_by_id(hit_id_atk)
 				if hit_e != null:
 					hit_e.take_damage(General.BASE_DAMAGE)
 					_play_hit_fx(hit_e, general.global_position)
@@ -427,6 +428,7 @@ func _physics_process(delta: float) -> void:
 					CombatFX.update_overhead_hp(hit_e, hit_e.unit_state.hp, hit_e.unit_state.max_hp)
 					if hit_e.unit_state.is_down():
 						hit_e.visible = false
+						sfx.play_3d("monster_die", hit_e.global_position, 140)
 	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _drag_wall_start.x > -9000 and _placing_type.begins_with("wall_"):
 		_confirm_drag_walls(_drag_wall_start, _hovered_grid_cell())
 		_drag_wall_start = Vector2i(-9999, -9999)
@@ -583,6 +585,7 @@ func _physics_process(delta: float) -> void:
 	_clamp_characters_above_terrain()
 
 	sfx.step_march(delta, general.velocity.length_squared() > 0.1)
+	_update_battlefield_audio_mix(delta, show_boss)
 	var gen_moving := Vector2(general.velocity.x, general.velocity.z).length_squared() > 0.1
 	CombatFX.play_anim(general, "walk-loop" if gen_moving else "idle-loop")
 	for s in _soldier_nodes:
@@ -681,10 +684,10 @@ func _on_soldier_attacked(target_id: int, amount: int) -> void:
 			CombatFX.play_anim(s, "attack", true)
 			if s.unit_state.type == CombatRules.UnitType.ARCHER:
 				_spawn_arrow(s.global_position, e.global_position)
-				sfx.play("bow")
+				sfx.play_3d("bow", s.global_position, 70)
 			else:
 				_play_swing_fx(s)
-				sfx.play("sword")
+				sfx.play_3d("sword", e.global_position, 65)
 			break
 	e.take_damage(amount)
 	_play_hit_fx(e, attacker_pos)
@@ -693,6 +696,7 @@ func _on_soldier_attacked(target_id: int, amount: int) -> void:
 	CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
 	if e.unit_state.is_down():
 		e.visible = false
+		sfx.play_3d("monster_die", e.global_position, 140)
 
 
 func _on_enemy_attacked(target_id: int, amount: int) -> void:
@@ -2205,7 +2209,7 @@ func _step_watchtowers(delta: float) -> void:
 			var dmg_val := int(st["damage"])
 			wt["cooldown"] = float(st["cooldown"])
 			_spawn_arrow(wpos + Vector3(0, 2.5, 0), best_e.global_position)
-			sfx.play("bow")
+			sfx.play_3d("bow", wpos, 90)
 			best_e.take_damage(dmg_val)
 			_play_hit_fx(best_e, wpos)
 			CombatFX.spawn_damage_number(self, best_e.global_position, dmg_val, Color(0.85, 0.95, 1.0))
@@ -3081,7 +3085,7 @@ func _on_skip_raid_warning() -> void:
 
 
 func _on_raid_warning(wave: int, cd: float, dirs: Array, is_major: bool) -> void:
-	sfx.play("retreat")
+	sfx.play_tactical("horn_monster_raid", 2.5)
 	var dnames: Array[String] = []
 	for d in dirs:
 		dnames.append(GameCatalog.direction_name(int(d)))
@@ -3103,7 +3107,7 @@ func _on_raid_started(wave: int, _groups: Array, is_major: bool) -> void:
 	_raid_start_bldg_hp = 0
 	for bid in construction.buildings.keys():
 		_raid_start_bldg_hp += int(construction.buildings[bid].get("hp", 500))
-	sfx.play("retreat")
+	sfx.play_tactical("monster_charge_roar", 2.0)
 	if hud != null:
 		if is_major:
 			hud.set_hint("🔥 ĐẠI TẬP KÍCH ĐỢT #%d ĐÃ BẮT ĐẦU! Địch rất đông — Hãy đưa quân Viễn Chinh về cứu thành!" % wave)
@@ -3259,10 +3263,12 @@ func _on_raider_attacked_building(bid: int, amount: int) -> void:
 	CombatFX.spawn_hit_sparks(self, wpos + Vector3(0, 1.0, 0), Color(1.0, 0.5, 0.2))
 	if just_ruined:
 		_recalc_warehouse_count()
-		sfx.play("retreat")
+		sfx.play_3d("building_collapse", wpos, 180)
 		var bname := GameCatalog.building_name(str(construction.buildings[bid].get("type", "")))
 		if hud != null and bid != 1:
 			hud.set_hint("🏚️ %s đã bị phá ĐỔ NÁT! Thợ xây sẽ tự sửa sau khi an toàn." % bname)
+	else:
+		sfx.play_3d("wall_hit", wpos, 110)
 	alert_system.report_threat(wpos, 2, 18.0, _ally_power_near(wpos), bid == 1)
 	if _edit_mode and _selected_bid == bid:
 		_refresh_selected_edit_bar()
@@ -3357,11 +3363,13 @@ func _conclude_active_raid(won: bool) -> void:
 	_sync_hud_resources()
 	_refresh_tactical_hud_now()
 	if won:
-		sfx.play("gold")
+		sfx.set_bgm_state(SoundFX.BgmState.PEACE, false)
+		sfx.play_tactical("fanfare_victory", 3.5)
 		if hud != null:
 			hud.set_hint("🏆 ĐÃ ĐẨY LÙI ĐỢT TẬP KÍCH! Thưởng +%d Vàng & +15 vật liệu (Quân phòng thủ đã hồi phục)!" % reward)
 	else:
-		sfx.play("retreat")
+		sfx.set_bgm_state(SoundFX.BgmState.PEACE, false)
+		sfx.play_tactical("horn_retreat", 2.5)
 		if hud != null:
 			hud.set_hint("💔 Nhà chính thất thủ! Mất 20%% kho, Nhà chính còn 25%% máu (Quân đội đã hồi phục).")
 	_auto_save()
@@ -3573,7 +3581,7 @@ func _on_recall_expedition() -> void:
 func _on_commander_dispatched(_alert_id: int, _unit_ids: Array, reason: String) -> void:
 	if _commander_node != null:
 		CombatFX.play_anim(_commander_node, "command", true)
-	sfx.play("advance")
+	sfx.play_tactical("horn_ally_command", 1.8)
 	if hud != null:
 		hud.set_hint("🎺 " + reason)
 
@@ -3587,7 +3595,7 @@ func _on_commander_sos_requested(alert: Dictionary, enemy_pow: float, garrison_p
 	else:
 		_sos_flare_node.visible = true
 	_sos_flare_timer = 18.0
-	sfx.play("retreat")
+	sfx.play_tactical("sos_flare_whistle", 2.2)
 	if tactical_hud != null and general != null:
 		var th_b: Dictionary = construction.buildings.get(1, {})
 		tactical_hud.show_sos_prompt(
@@ -3703,7 +3711,7 @@ func _on_toggle_shelter_alarm() -> void:
 	if hud != null:
 		hud.set_shelter_alarm_ui(civilian_shelter.evacuation_active, manual_on)
 		if manual_on:
-			sfx.play("retreat")
+			sfx.play_tactical("bell_shelter_alarm", 2.0)
 			hud.set_hint("🔔 Đã rung Chuông Trú Ẩn [V]! Toàn bộ Tiều phu, Thợ mỏ, Thợ xưởng đang chạy vào Hầm Trú Ẩn!")
 		elif civilian_shelter.evacuation_active:
 			hud.set_hint("🔔 Đã tắt khóa tay, nhưng đang có quái tập kích nên dân vẫn ở trong Hầm cho tới khi sạch quái!")
@@ -3968,7 +3976,7 @@ func _on_shelter_alarm_changed(active: bool, manual: bool) -> void:
 		hud.set_shelter_alarm_ui(active, manual)
 	if active:
 		if not manual and hud != null:
-			sfx.play("retreat")
+			sfx.play_tactical("bell_shelter_alarm", 2.0)
 			hud.set_hint("🔔 CHUÔNG TRÚ ẨN TỰ ĐỘNG! Quái sắp ập tới — Toàn bộ thợ đang chạy nước rút vào Hầm Trú Ẩn!")
 	else:
 		# Place exiting workers neatly outside their shelter doors and clear all evac paths so everyone disperses to work!
@@ -4401,3 +4409,28 @@ func _add_territory_edge_strip(pos: Vector3, sz: Vector3, mat: StandardMaterial3
 	mi.material_override = mat
 	mi.position = pos
 	_owned_border_holder.add_child(mi)
+
+
+func _update_battlefield_audio_mix(delta: float, boss_fight: bool) -> void:
+	var target_bgm := SoundFX.BgmState.PEACE
+	if boss_fight or (raid_director.state == RaidDirector.State.ACTIVE and raid_director.current_is_major):
+		target_bgm = SoundFX.BgmState.BOSS
+	elif raid_director.state == RaidDirector.State.ACTIVE:
+		target_bgm = SoundFX.BgmState.SIEGE
+	elif raid_director.state == RaidDirector.State.WARNING:
+		target_bgm = SoundFX.BgmState.TENSION
+	elif battle_tracker.in_battle() and general != null and not CityZone.contains(general.global_position):
+		target_bgm = SoundFX.BgmState.SIEGE
+
+	var combatants := 0
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down():
+			combatants += 1
+	for s in _soldier_nodes:
+		if not s.unit_state.is_down() and s.current_target_id >= 0:
+			combatants += 1
+	for camp in _camps:
+		for e in camp.enemies:
+			if not e.unit_state.is_down() and e.state in [Enemy.State.CHASE, Enemy.State.ATTACK]:
+				combatants += 1
+	sfx.update_battlefield_mix(delta, combatants, target_bgm)

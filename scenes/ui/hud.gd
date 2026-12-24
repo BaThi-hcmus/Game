@@ -29,6 +29,7 @@ signal toggle_command_pressed
 signal toggle_auto_repair_pressed
 signal toggle_shelter_alarm_pressed
 signal toggle_rules_pressed
+signal audio_volume_changed(bgm_vol: float, sfx_vol: float)
 signal shop_opened
 
 var banked_gold: int = 100
@@ -60,6 +61,10 @@ var _territory_btn: Button
 var _bag_btn: Button
 var _auto_repair_btn: Button
 var _alarm_btn: Button
+var _bgm_vol_lbl: Label
+var _sfx_vol_lbl: Label
+var _bgm_vol_val: float = 0.85
+var _sfx_vol_val: float = 0.90
 var _edit_bar: PanelContainer
 var _edit_title: Label
 var _edit_desc: Label
@@ -204,6 +209,38 @@ func _ready() -> void:
 		toggle_rules_pressed.emit()
 	)
 	menu_vb.add_child(rules_btn)
+
+	# Compact Audio Volume Controls inside dropdown
+	var vol_sep := HSeparator.new()
+	menu_vb.add_child(vol_sep)
+
+	var bgm_row := HBoxContainer.new()
+	bgm_row.add_theme_constant_override("separation", 6)
+	_bgm_vol_lbl = Label.new()
+	_bgm_vol_lbl.text = "🎵 Nhạc: 85%"
+	_bgm_vol_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bgm_vol_lbl.add_theme_font_size_override("font_size", 13)
+	bgm_row.add_child(_bgm_vol_lbl)
+	var bm_btn := Button.new(); bm_btn.text = "-"; UITheme.style_button(bm_btn, Color(0.2, 0.24, 0.32), Color(0.5, 0.6, 0.75), 14, 28.0)
+	bm_btn.pressed.connect(func(): _nudge_volume(-0.15, 0.0))
+	var bp_btn := Button.new(); bp_btn.text = "+"; UITheme.style_button(bp_btn, Color(0.2, 0.24, 0.32), Color(0.5, 0.6, 0.75), 14, 28.0)
+	bp_btn.pressed.connect(func(): _nudge_volume(0.15, 0.0))
+	bgm_row.add_child(bm_btn); bgm_row.add_child(bp_btn)
+	menu_vb.add_child(bgm_row)
+
+	var sfx_row := HBoxContainer.new()
+	sfx_row.add_theme_constant_override("separation", 6)
+	_sfx_vol_lbl = Label.new()
+	_sfx_vol_lbl.text = "🔊 Âm: 90%"
+	_sfx_vol_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sfx_vol_lbl.add_theme_font_size_override("font_size", 13)
+	sfx_row.add_child(_sfx_vol_lbl)
+	var sm_btn := Button.new(); sm_btn.text = "-"; UITheme.style_button(sm_btn, Color(0.2, 0.24, 0.32), Color(0.5, 0.6, 0.75), 14, 28.0)
+	sm_btn.pressed.connect(func(): _nudge_volume(0.0, -0.15))
+	var sp_btn := Button.new(); sp_btn.text = "+"; UITheme.style_button(sp_btn, Color(0.2, 0.24, 0.32), Color(0.5, 0.6, 0.75), 14, 28.0)
+	sp_btn.pressed.connect(func(): _nudge_volume(0.0, 0.15))
+	sfx_row.add_child(sm_btn); sfx_row.add_child(sp_btn)
+	menu_vb.add_child(sfx_row)
 
 	_menu_dropdown.add_child(menu_vb)
 	add_child(_menu_dropdown)
@@ -600,6 +637,16 @@ func _build_bag_modal() -> void:
 	vb.add_child(sc)
 	_bag_panel.add_child(vb)
 	add_child(_bag_panel)
+
+
+func _nudge_volume(d_bgm: float, d_sfx: float) -> void:
+	_bgm_vol_val = clampf(_bgm_vol_val + d_bgm, 0.0, 1.0)
+	_sfx_vol_val = clampf(_sfx_vol_val + d_sfx, 0.0, 1.0)
+	if _bgm_vol_lbl != null:
+		_bgm_vol_lbl.text = "🎵 Nhạc: %d%%" % int(round(_bgm_vol_val * 100.0))
+	if _sfx_vol_lbl != null:
+		_sfx_vol_lbl.text = "🔊 Âm: %d%%" % int(round(_sfx_vol_val * 100.0))
+	audio_volume_changed.emit(_bgm_vol_val, _sfx_vol_val)
 
 
 func toggle_feature_menu() -> void:
