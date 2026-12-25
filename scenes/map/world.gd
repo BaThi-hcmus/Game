@@ -96,6 +96,8 @@ var _arrow_pool: Array[Node3D] = []
 var _arrow_tweens: Array = []
 var _arrow_pool_idx: int = 0
 static var _baked_wall_meshes: Dictionary = {}
+static var _baked_wall_junction_meshes: Dictionary = {}
+static var _baked_wall_lv3_cross_mesh: ArrayMesh = null
 var _next_enemy_id: int = 100
 var _next_civ_uid: int = 1
 var _current_user: String = "Khách"
@@ -1546,13 +1548,13 @@ func _place_guard_post_visual(pos: Vector3) -> Node3D:
 	return holder
 
 
-func _attach_raider_wall_collider(id: int, holder: Node3D, btype: String) -> void:
+func _attach_raider_wall_collider(id: int, holder: Node3D, btype: String, is_corner: bool = false) -> void:
 	if holder == null:
 		return
 	var fp: Vector2i = BaseGrid.SIZES.get(btype, Vector2i(1, 1))
 	var sz := Vector3(float(fp.x) * 1.9, 4.5, float(fp.y) * 1.9)
 	if btype.begins_with("wall_"):
-		sz = Vector3(2.0, 4.5, 1.1)
+		sz = Vector3(2.0, 4.5, 2.0) if is_corner else Vector3(2.0, 4.5, 1.1)
 	elif btype.begins_with("gate_"):
 		sz = Vector3(3.8, 4.5, 1.3)
 	var sb := StaticBody3D.new()
@@ -1568,23 +1570,276 @@ func _attach_raider_wall_collider(id: int, holder: Node3D, btype: String) -> voi
 	_wall_colliders[id] = col
 
 
-func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl: int = 1) -> Node3D:
+func _has_wall_or_gate_at(cell: Vector2i) -> bool:
+	if not construction.grid._cells.has(cell):
+		return false
+	var bid := int(construction.grid._cells[cell].get("id", -1))
+	if bid <= 0 or not construction.buildings.has(bid):
+		return false
+	var b: Dictionary = construction.buildings[bid]
+	var bt := str(b.get("type", ""))
+	return (bt.begins_with("wall_") or bt.begins_with("gate_")) and not bool(b.get("ruined", false))
+
+
+func _wall_neighbor_flags(cell: Vector2i) -> Dictionary:
+	var has_n := _has_wall_or_gate_at(cell + Vector2i(0, -1))
+	var has_s := _has_wall_or_gate_at(cell + Vector2i(0, 1))
+	var has_e := _has_wall_or_gate_at(cell + Vector2i(1, 0))
+	var has_w := _has_wall_or_gate_at(cell + Vector2i(-1, 0))
+	return {
+		"n": has_n,
+		"s": has_s,
+		"e": has_e,
+		"w": has_w,
+		"count": int(has_n) + int(has_s) + int(has_e) + int(has_w),
+		"is_junction": (has_n or has_s) and (has_e or has_w),
+	}
+
+
+func _get_baked_wall_junction_mesh(glb_path: String, mask: int) -> ArrayMesh:
+	var key := "%s#%d" % [glb_path, mask]
+	if _baked_wall_junction_meshes.has(key):
+		return _baked_wall_junction_meshes[key] as ArrayMesh
+	if not ResourceLoader.exists(glb_path):
+		return null
+	var sc := load(glb_path) as PackedScene
+	if sc == null:
+		return null
+	var inst := sc.instantiate() as Node3D
+	if inst == null:
+		return null
+	var mesh_entries: Array = []
+	_collect_submeshes(inst, Transform3D.IDENTITY, mesh_entries)
+	inst.free()
+	if mesh_entries.is_empty():
+		return null
+
+	var offsets: Array[Vector3] = [Vector3.ZERO]
+	if (mask & 1) != 0: # North (-Z)
+		offsets.append(Vector3(0.0, 0.0, -0.38))
+		offsets.append(Vector3(0.0, 0.0, -0.78))
+	if (mask & 2) != 0: # South (+Z)
+		offsets.append(Vector3(0.0, 0.0, 0.38))
+		offsets.append(Vector3(0.0, 0.0, 0.78))
+	if (mask & 4) != 0: # East (+X)
+		offsets.append(Vector3(0.38, 0.0, 0.0))
+		offsets.append(Vector3(0.78, 0.0, 0.0))
+	if (mask & 8) != 0: # West (-X)
+		offsets.append(Vector3(-0.38, 0.0, 0.0))
+		offsets.append(Vector3(-0.78, 0.0, 0.0))
+
+	var st_by_mat: Dictionary = {}
+	var mat_order: Array = []
+	for off in offsets:
+		var off_xf := Transform3D(Basis.IDENTITY, off)
+		for entry in mesh_entries:
+			var sub_mesh: Mesh = entry["mesh"]
+			var rel_xf: Transform3D = entry["xform"]
+			var full_xf := off_xf * rel_xf
+			for si in range(sub_mesh.get_surface_count()):
+				var mat := sub_mesh.surface_get_material(si)
+				if not st_by_mat.has(mat):
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					st_by_mat[mat] = st
+					mat_order.append(mat)
+				(st_by_mat[mat] as SurfaceTool).append_from(sub_mesh, si, full_xf)
+
+	var out_mesh := ArrayMesh.new()
+	for si in range(mat_order.size()):
+		var mat = mat_order[si]
+		var st: SurfaceTool = st_by_mat[mat]
+		st.commit(out_mesh)
+		if mat != null:
+			out_mesh.surface_set_material(si, mat)
+	_baked_wall_junction_meshes[key] = out_mesh
+	return out_mesh
+
+
+func _get_wall_lv3_cross_mesh() -> ArrayMesh:
+	if _baked_wall_lv3_cross_mesh != null:
+		return _baked_wall_lv3_cross_mesh
+	var st_by_mat: Dictionary = {}
+	var mat_order: Array = []
+	if ResourceLoader.exists("res://assets/models/wall_lv3_post.glb"):
+		var psc := load("res://assets/models/wall_lv3_post.glb") as PackedScene
+		if psc != null:
+			var pinst := psc.instantiate() as Node3D
+			var entries: Array = []
+			_collect_submeshes(pinst, Transform3D.IDENTITY, entries)
+			pinst.free()
+			for corner in [Vector3(-0.64, 0, -0.64), Vector3(0.64, 0, -0.64), Vector3(-0.64, 0, 0.64), Vector3(0.64, 0, 0.64)]:
+				var xf := Transform3D(Basis.IDENTITY, corner)
+				for entry in entries:
+					var sm: Mesh = entry["mesh"]
+					var rxf: Transform3D = entry["xform"]
+					for si in range(sm.get_surface_count()):
+						var mat := sm.surface_get_material(si)
+						if not st_by_mat.has(mat):
+							var st := SurfaceTool.new()
+							st.begin(Mesh.PRIMITIVE_TRIANGLES)
+							st_by_mat[mat] = st
+							mat_order.append(mat)
+						(st_by_mat[mat] as SurfaceTool).append_from(sm, si, xf * rxf)
+	var deck_st := SurfaceTool.new()
+	deck_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bm := BoxMesh.new()
+	bm.size = Vector3(2.0, 2.95, 2.0)
+	var dmat := StandardMaterial3D.new()
+	dmat.albedo_color = Color(0.46, 0.48, 0.52)
+	dmat.roughness = 0.9
+	deck_st.append_from(bm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.475, 0.0)))
+	var out_mesh := ArrayMesh.new()
+	var surf_i := 0
+	for si in range(mat_order.size()):
+		var mat = mat_order[si]
+		var st: SurfaceTool = st_by_mat[mat]
+		st.commit(out_mesh)
+		if mat != null:
+			out_mesh.surface_set_material(surf_i, mat)
+		surf_i += 1
+	deck_st.commit(out_mesh)
+	out_mesh.surface_set_material(surf_i, dmat)
+	_baked_wall_lv3_cross_mesh = out_mesh
+	return out_mesh
+
+
+func _create_auto_wall_node(id: int, btype: String, wpos: Vector3, rot: int, lvl: int) -> Dictionary:
+	var cell := Vector2i(int(round((wpos.x + 19.0) / 2.0)), int(round((wpos.z + 19.0) / 2.0)))
+	if construction.buildings.has(id):
+		cell = construction.buildings[id]["cell"]
+	var nf := _wall_neighbor_flags(cell)
+	var has_n: bool = nf["n"]
+	var has_s: bool = nf["s"]
+	var has_e: bool = nf["e"]
+	var has_w: bool = nf["w"]
+	var cnt: int = int(nf["count"])
+	var is_junc: bool = bool(nf["is_junction"])
+
+	if btype == "wall_stone" and lvl >= 3:
+		var holder := Node3D.new()
+		holder.position = wpos
+		add_child(holder)
+		var shape_name := "segment"
+		var vis_rot := 90.0 if (rot % 180) == 0 else 0.0
+		if has_n and has_s and has_e and has_w:
+			shape_name = "cross"
+			vis_rot = 0.0
+			var mi := MeshInstance3D.new()
+			mi.name = "MergedWallMesh"
+			mi.mesh = _get_wall_lv3_cross_mesh()
+			holder.add_child(mi)
+		elif cnt == 3:
+			shape_name = "t_junction"
+			if not has_e: vis_rot = 0.0
+			elif not has_s: vis_rot = 90.0
+			elif not has_w: vis_rot = 180.0
+			else: vis_rot = 270.0
+			var tm := _attach_glb(holder, "res://assets/models/wall_lv3_access.glb")
+			if tm != null:
+				tm.rotation_degrees.y = vis_rot
+		elif is_junc:
+			shape_name = "corner"
+			if has_n and has_e: vis_rot = 0.0
+			elif has_n and has_w: vis_rot = 90.0
+			elif has_s and has_w: vis_rot = 180.0
+			else: vis_rot = 270.0
+			var cm := _attach_glb(holder, "res://assets/models/wall_lv3_corner.glb")
+			if cm != null:
+				cm.rotation_degrees.y = vis_rot
+		else:
+			shape_name = "segment"
+			if has_n or has_s:
+				vis_rot = 0.0
+			elif has_e or has_w:
+				vis_rot = 90.0
+			else:
+				vis_rot = 90.0 if (rot % 180) == 0 else 0.0
+			var sm := _attach_glb(holder, "res://assets/models/wall_lv3_segment.glb")
+			if sm != null:
+				sm.rotation_degrees.y = vis_rot
+		holder.set_meta("wall_shape", shape_name)
+		holder.set_meta("wall_visual_rot", vis_rot)
+		return {"node": holder, "is_corner": is_junc}
+
+	var glb_path := "res://assets/models/wall_wood_post.glb" if btype == "wall_wood" else "res://assets/models/wall_stone_post.glb"
+	if is_junc:
+		var mask := (1 if has_n else 0) | (2 if has_s else 0) | (4 if has_e else 0) | (8 if has_w else 0)
+		var holder := Node3D.new()
+		holder.position = wpos
+		add_child(holder)
+		var baked := _get_baked_wall_junction_mesh(glb_path, mask)
+		if baked != null:
+			var mi := MeshInstance3D.new()
+			mi.name = "MergedWallMesh"
+			mi.mesh = baked
+			holder.add_child(mi)
+		holder.set_meta("wall_shape", "junction_%d" % mask)
+		holder.set_meta("wall_visual_rot", 0.0)
+		return {"node": holder, "is_corner": true}
+
+	var straight_node := _place_wall_4_merged(wpos, glb_path)
+	var srot := float(rot)
+	if has_n or has_s:
+		srot = 90.0
+	elif has_e or has_w:
+		srot = 0.0
+	straight_node.rotation_degrees.y = srot
+	straight_node.set_meta("wall_shape", "straight")
+	straight_node.set_meta("wall_visual_rot", srot)
+	return {"node": straight_node, "is_corner": false}
+
+
+func _refresh_wall_at_cell(cell: Vector2i) -> void:
+	if not construction.grid._cells.has(cell):
+		return
+	var bid := int(construction.grid._cells[cell].get("id", -1))
+	if bid <= 0 or not construction.buildings.has(bid):
+		return
+	var b: Dictionary = construction.buildings[bid]
+	var bt := str(b.get("type", ""))
+	if not bt.begins_with("wall_"):
+		return
+	if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+		_building_nodes[bid].queue_free()
+	var wpos := _placement_world_pos(bt, b["cell"], b["rot"])
+	_spawn_building_visual(bid, bt, wpos, int(b["rot"]), int(b["level"]), true)
+
+
+func _refresh_wall_and_neighbors(cell: Vector2i, include_center: bool = true) -> void:
+	if include_center:
+		_refresh_wall_at_cell(cell)
+	for off in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0)]:
+		_refresh_wall_at_cell(cell + off)
+
+
+func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl: int = 1, skip_neighbor_refresh: bool = false) -> Node3D:
 	var n: Node3D = null
-	if btype == "wall_wood":
-		n = _place_wall_wood_4(wpos)
-	elif btype == "wall_stone":
-		n = _place_wall_stone_4(wpos)
+	var is_corner_wall := false
+	if btype == "wall_wood" or btype == "wall_stone":
+		var res := _create_auto_wall_node(id, btype, wpos, rot, lvl)
+		n = res["node"]
+		is_corner_wall = bool(res["is_corner"])
 	elif btype == "guard_post":
 		n = _place_guard_post_visual(wpos)
+		if n != null:
+			n.rotation_degrees.y = float(rot)
 	else:
 		var mname := btype
 		if btype == "watchtower": mname = "watchtower_lv%d" % clampi(lvl, 1, 3)
 		elif btype == "town_hall": mname = "town_hall_lv%d" % clampi(lvl, 1, 3)
 		n = _place_glb("res://assets/models/%s.glb" % mname, wpos)
+		if n != null:
+			n.rotation_degrees.y = float(rot)
 	if n != null:
-		n.rotation_degrees.y = float(rot)
 		_building_nodes[id] = n
-		_attach_raider_wall_collider(id, n, btype)
+		_attach_raider_wall_collider(id, n, btype, is_corner_wall)
+	if not skip_neighbor_refresh and (btype.begins_with("wall_") or btype.begins_with("gate_")) and construction.buildings.has(id):
+		if btype.begins_with("wall_"):
+			_refresh_wall_and_neighbors(construction.buildings[id]["cell"], false)
+		elif construction.grid._buildings.has(id):
+			for gc in construction.grid._buildings[id]["cells"]:
+				_refresh_wall_and_neighbors(gc, false)
 	if btype in ["sawmill", "stoneworks", "smelter"] and not _workshop_workers.has(id):
 		var w_model := "carpenter" if btype == "sawmill" else ("stonemason" if btype == "stoneworks" else "smelter_worker")
 		var recipe := "plank" if btype == "sawmill" else ("stone_block" if btype == "stoneworks" else "iron_ingot")
@@ -2139,10 +2394,16 @@ func _on_edit_rotate() -> void:
 			continue
 		if construction.rotate_building(bid):
 			var b: Dictionary = construction.buildings[bid]
-			var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
-			if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
-				_building_nodes[bid].position = wpos
-				_building_nodes[bid].rotation_degrees.y = float(b["rot"])
+			if str(b.get("type", "")).begins_with("wall_"):
+				_refresh_wall_and_neighbors(b["cell"], true)
+			else:
+				var wpos := _placement_world_pos(b["type"], b["cell"], b["rot"])
+				if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+					_building_nodes[bid].position = wpos
+					_building_nodes[bid].rotation_degrees.y = float(b["rot"])
+				if str(b.get("type", "")).begins_with("gate_") and construction.grid._buildings.has(bid):
+					for gc in construction.grid._buildings[bid]["cells"]:
+						_refresh_wall_and_neighbors(gc, false)
 			rotated_cnt += 1
 	if rotated_cnt > 0:
 		_sync_selection_highlights()
@@ -2216,9 +2477,14 @@ func _confirm_move_building() -> void:
 
 	var cell := _hovered_grid_cell()
 	var b: Dictionary = construction.buildings.get(_moving_bid, {})
+	var old_cell: Vector2i = b.get("cell", cell)
+	var b_type_mv := str(b.get("type", ""))
 	if construction.move_building(_moving_bid, cell, _placing_rot):
-		var wpos := _placement_world_pos(b["type"], cell, _placing_rot)
-		if _building_nodes.has(_moving_bid):
+		var wpos := _placement_world_pos(b_type_mv, cell, _placing_rot)
+		if b_type_mv.begins_with("wall_"):
+			_refresh_wall_and_neighbors(old_cell, false)
+			_refresh_wall_and_neighbors(cell, true)
+		elif _building_nodes.has(_moving_bid):
 			_building_nodes[_moving_bid].position = wpos
 			_building_nodes[_moving_bid].rotation_degrees.y = float(_placing_rot)
 		if b["type"] == "sawmill": _sawmill_pos = wpos
@@ -2421,9 +2687,13 @@ func _on_edit_delete() -> void:
 	for bid in targets:
 		if bid <= 1 or not construction.buildings.has(bid):
 			continue
+		var old_cell: Vector2i = construction.buildings[bid]["cell"]
+		var old_bt := str(construction.buildings[bid].get("type", ""))
 		last_was_ruined = bool(construction.buildings[bid].get("ruined", false))
 		if construction.demolish(bid, stockpile, economy):
 			_cleanup_removed_building_visuals(bid)
+			if old_bt.begins_with("wall_") or old_bt.begins_with("gate_"):
+				_refresh_wall_and_neighbors(old_cell, false)
 			deleted_cnt += 1
 	if deleted_cnt > 0:
 		_recalc_warehouse_count()
@@ -4549,9 +4819,13 @@ func _on_edit_store_to_inventory() -> void:
 		if bool(construction.buildings[bid].get("ruined", false)):
 			skipped_ruined += 1
 			continue
+		var old_cell: Vector2i = construction.buildings[bid]["cell"]
+		var old_bt := str(construction.buildings[bid].get("type", ""))
 		var snap := construction.remove_for_inventory(bid)
 		if not snap.is_empty():
 			_cleanup_removed_building_visuals(bid)
+			if old_bt.begins_with("wall_") or old_bt.begins_with("gate_"):
+				_refresh_wall_and_neighbors(old_cell, false)
 			building_inventory.store_building(str(snap["type"]), int(snap["level"]), snap["paid"])
 			last_name = GameCatalog.building_name(str(snap["type"]))
 			stored_cnt += 1

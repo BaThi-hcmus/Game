@@ -40,7 +40,7 @@ const COSTS := {
 	},
 	"guard_post": {1: {"wood": 30, "stone": 20}},
 	"wall_wood": {1: {"wood": 5}},
-	"wall_stone": {1: {"stone_block": 4}},
+	"wall_stone": {1: {"stone_block": 4}, 3: {"stone_block": 10, "iron_ingot": 4}},
 	"gate_wood": {1: {"wood": 40}},
 	"gate_stone": {1: {"stone_block": 30, "iron_ingot": 10}},
 	"town_hall": {2: {"plank": 40, "stone_block": 20, "gold": 200}, 3: {"plank": 100, "stone_block": 80, "iron_ingot": 40, "gold": 500}},
@@ -59,7 +59,7 @@ const MAX_HP := {
 	"shelter": {1: 2000, 2: 2800, 3: 3800},
 	"guard_post": {1: 700},
 	"wall_wood": {1: 300},
-	"wall_stone": {1: 900},
+	"wall_stone": {1: 900, 3: 2000},
 	"gate_wood": {1: 800},
 	"gate_stone": {1: 2000},
 }
@@ -158,6 +158,8 @@ func upgrade(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 		return true
 
 	var nxt: int = b["level"] + 1
+	if b["type"] == "wall_stone" and int(b["level"]) == 1:
+		nxt = 3
 	if b["type"] != "town_hall" and nxt > town_hall_level():
 		return false
 	var cost: Dictionary = COSTS.get(b["type"], {}).get(nxt, {})

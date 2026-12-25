@@ -511,8 +511,17 @@ func test_ac93_demand_rate_worker_dispatch_and_indoor_resting() -> void:
 	assert_false((b0["node"] as Node3D).visible, "RESTING builder is hidden")
 
 
+func _clear_non_hall_buildings(w: World) -> void:
+	for bid in w.construction.buildings.keys().duplicate():
+		if int(bid) > 1:
+			w.construction.grid.remove(int(bid))
+			w.construction.buildings.erase(int(bid))
+			w._cleanup_removed_building_visuals(int(bid))
+
+
 func test_rotated_drag_walls_preserve_user_rotation() -> void:
 	var w := _spawn_test_world()
+	_clear_non_hall_buildings(w)
 	w.stockpile.add_stored("wood", 100, true)
 
 	# Simulate stale _placing_rot = 90 from earlier move/edit, then select wall_wood
@@ -538,6 +547,99 @@ func test_rotated_drag_walls_preserve_user_rotation() -> void:
 		var bnode: Node3D = w._building_nodes.get(bid)
 		assert_not_null(bnode, "Wall visual spawned")
 		assert_almost_eq(bnode.rotation_degrees.y, 90.0, 0.01, "Wall visual keeps 90 deg rotation")
+
+
+func test_wall_lv3_upgrade_and_walkway_safe_auto_tiling() -> void:
+	var w := _spawn_test_world()
+	_clear_non_hall_buildings(w)
+	w.economy.banked = 5000
+	for rid in Stockpile.IDS:
+		w.stockpile.add_stored(rid, 500, true)
+
+	# Ensure Town Hall is Lv3
+	while w.construction.town_hall_level() < 3:
+		assert_true(w.construction.upgrade(1, w.stockpile, w.economy), "Town Hall upgrades toward Lv3")
+	assert_eq(w.construction.town_hall_level(), 3, "Town Hall at Lv3")
+
+	# 1. Test wall_wood L-corner auto-tiling & revert on demolish
+	var id_c := w.construction.start("wall_wood", Vector2i(3, 3), 0, w.stockpile, w.economy)
+	var id_e := w.construction.start("wall_wood", Vector2i(4, 3), 0, w.stockpile, w.economy)
+	var id_s := w.construction.start("wall_wood", Vector2i(3, 4), 90, w.stockpile, w.economy)
+	for wid in [id_c, id_e, id_s]:
+		var b: Dictionary = w.construction.buildings[wid]
+		w._spawn_building_visual(wid, b["type"], w._placement_world_pos(b["type"], b["cell"], b["rot"]), b["rot"], b["level"])
+
+	var node_c: Node3D = w._building_nodes[id_c]
+	assert_eq(str(node_c.get_meta("wall_shape", "")), "junction_6", "Wood wall L-corner (S+E = 2|4 = 6) auto-joins")
+	assert_not_null(node_c.get_node_or_null("MergedWallMesh"), "Corner merges into 1 MeshInstance3D")
+
+	# Demolish South neighbor -> corner reverts cleanly to straight
+	assert_true(w.construction.demolish(id_s, w.stockpile, w.economy), "Demolish south wall")
+	w._cleanup_removed_building_visuals(id_s)
+	w._refresh_wall_and_neighbors(Vector2i(3, 4), false)
+	node_c = w._building_nodes[id_c]
+	assert_eq(str(node_c.get_meta("wall_shape", "")), "straight", "Reverts to straight after perpendicular wall removed")
+
+	# 2. Test wall_wood -> wall_stone (Lv1) -> wall_stone (Lv3 Great Wall)
+	assert_true(w.construction.upgrade(id_c, w.stockpile, w.economy), "wall_wood -> wall_stone Lv1")
+	assert_eq(w.construction.buildings[id_c]["type"], "wall_stone")
+	assert_eq(int(w.construction.buildings[id_c]["level"]), 1)
+	assert_true(w.construction.upgrade(id_c, w.stockpile, w.economy), "wall_stone Lv1 -> Lv3 Great Wall")
+	assert_eq(int(w.construction.buildings[id_c]["level"]), 3, "Upgraded to Lv3")
+	assert_eq(int(w.construction.buildings[id_c]["max_hp"]), 2000, "Lv3 Great Wall has 2000 HP")
+
+	# 3. Build an L, T, and + intersection of Lv3 walls and verify walkway-safe orientations
+	var cells := {
+		"center": Vector2i(14, 14),
+		"n": Vector2i(14, 13),
+		"s": Vector2i(14, 15),
+		"e": Vector2i(15, 14),
+		"w": Vector2i(13, 14),
+		"ne": Vector2i(15, 13),
+	}
+	var ids := {}
+	for k in cells.keys():
+		var cid := w.construction.start("wall_stone", cells[k], 0, w.stockpile, w.economy)
+		assert_gt(cid, 0, "Placed wall_stone at %s" % k)
+		assert_true(w.construction.upgrade(cid, w.stockpile, w.economy), "Upgraded %s to Lv3" % k)
+		ids[k] = cid
+		var b: Dictionary = w.construction.buildings[cid]
+		w._spawn_building_visual(cid, b["type"], w._placement_world_pos(b["type"], b["cell"], b["rot"]), b["rot"], b["level"])
+
+	# Center has N, S, E, W => cross (4-way open walkway)
+	var n_center: Node3D = w._building_nodes[ids["center"]]
+	assert_eq(str(n_center.get_meta("wall_shape", "")), "cross", "4-way center uses open cross walkway")
+	assert_not_null(n_center.get_node_or_null("MergedWallMesh"), "Cross uses MergedWallMesh")
+
+	# North (14, 13) has S (center) and E (15, 13) => L-corner opening S+E => 270 deg
+	var n_north: Node3D = w._building_nodes[ids["n"]]
+	assert_eq(str(n_north.get_meta("wall_shape", "")), "corner", "N node is L-corner")
+	assert_almost_eq(float(n_north.get_meta("wall_visual_rot", -1.0)), 270.0, 0.01, "S+E corner opens at 270 deg")
+
+	# East (15, 14) has N (15, 13) and W (center) => L-corner opening N+W => 90 deg
+	var n_east: Node3D = w._building_nodes[ids["e"]]
+	assert_eq(str(n_east.get_meta("wall_shape", "")), "corner", "E node is L-corner")
+	assert_almost_eq(float(n_east.get_meta("wall_visual_rot", -1.0)), 90.0, 0.01, "N+W corner opens at 90 deg")
+
+	# West (13, 14) has only E (center) => straight E-W segment => 90 deg
+	var n_west: Node3D = w._building_nodes[ids["w"]]
+	assert_eq(str(n_west.get_meta("wall_shape", "")), "segment", "W node is straight E-W segment")
+	assert_almost_eq(float(n_west.get_meta("wall_visual_rot", -1.0)), 90.0, 0.01, "E-W segment opens at 90 deg")
+
+	# South (14, 15) has only N (center) => straight N-S segment => 0 deg
+	var n_south: Node3D = w._building_nodes[ids["s"]]
+	assert_eq(str(n_south.get_meta("wall_shape", "")), "segment", "S node is straight N-S segment")
+	assert_almost_eq(float(n_south.get_meta("wall_visual_rot", -1.0)), 0.0, 0.01, "N-S segment opens at 0 deg")
+
+	# Add (14, 12) north of N => N (14, 13) becomes T-junction (N+S+E, missing W => 180 deg)
+	var id_nn := w.construction.start("wall_stone", Vector2i(14, 12), 0, w.stockpile, w.economy)
+	w.construction.upgrade(id_nn, w.stockpile, w.economy)
+	var bnn: Dictionary = w.construction.buildings[id_nn]
+	w._spawn_building_visual(id_nn, bnn["type"], w._placement_world_pos(bnn["type"], bnn["cell"], bnn["rot"]), bnn["rot"], bnn["level"])
+	n_north = w._building_nodes[ids["n"]]
+	assert_eq(str(n_north.get_meta("wall_shape", "")), "t_junction", "N node upgrades to T-junction")
+	assert_almost_eq(float(n_north.get_meta("wall_visual_rot", -1.0)), 180.0, 0.01, "N+S+E T-junction opens at 180 deg")
+
 
 
 
