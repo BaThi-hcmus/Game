@@ -11,7 +11,7 @@ var _water_node: MeshInstance3D = null
 var _bounds_x_min: int = -200
 var _bounds_x_max: int = 200
 var _bounds_z_min: int = -220
-var _bounds_z_max: int = 80
+var _bounds_z_max: int = 160
 var _step: int = 2
 
 var total_triangles: int = 0
@@ -22,7 +22,7 @@ func chunk_count() -> int:
 	return _chunks.size()
 
 
-func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 80, step: int = 2) -> void:
+func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 160, step: int = 2) -> void:
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
@@ -32,7 +32,7 @@ func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int =
 	build(tgen, x_min, x_max, z_min, z_max, step)
 
 
-func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 80, step: int = 2) -> void:
+func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -220, z_max: int = 160, step: int = 2) -> void:
 	_bounds_x_min = x_min
 	_bounds_x_max = x_max
 	_bounds_z_min = z_min

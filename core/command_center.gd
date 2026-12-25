@@ -4,7 +4,7 @@ extends RefCounted
 signal changed
 
 enum Pool { GARRISON, GUARD_SQUAD, EXPEDITION }
-enum AssignState { FOLLOW, GARRISON, MOVING_TO_POST, GUARD, ENGAGE, RESPOND }
+enum AssignState { FOLLOW, GARRISON, MOVING_TO_POST, GUARD, ENGAGE, RESPOND, MESSENGER }
 
 var squads: Dictionary = {}            # squad_id -> Squad
 var posts: Dictionary = {}             # post_id -> {"id": int, "pos": Vector3, "rot": int, "building_id": int}
@@ -139,7 +139,7 @@ func garrison_slot_pos(slot_idx: int, unit_type: int, hall_pos: Vector3 = Vector
 	return hall_pos + Vector3(cos(angle) * ring, 0.0, sin(angle) * ring)
 
 
-func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: int = -1) -> int:
+func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: int = -1, level: int = 1, paid: Dictionary = {}) -> int:
 	var max_p := int(cfg.get("max_posts", 6))
 	if fixed_id < 0 and posts.size() >= max_p:
 		return -1
@@ -148,14 +148,135 @@ func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: 
 		return -1
 	var pid := fixed_id if fixed_id > 0 else _next_post_id
 	_next_post_id = maxi(_next_post_id, pid + 1)
+	var lvl := clampi(level, 1, 3)
+	var mhp := int(post_level_cfg(lvl).get("max_hp", 700))
+	var init_paid := paid.duplicate(true)
+	if init_paid.is_empty():
+		init_paid = Construction.COSTS.get("guard_post", {}).get(1, {}).duplicate(true)
 	posts[pid] = {
 		"id": pid,
 		"pos": pos,
 		"rot": rot,
 		"building_id": building_id,
+		"level": lvl,
+		"hp": mhp,
+		"max_hp": mhp,
+		"paid": init_paid,
+		"scout_cooldown": 0.0,
+		"pending_retry_timer": 0.0,
+		"messenger_uid": -1,
+		"pending_intel": {},
 	}
 	changed.emit()
 	return pid
+
+
+func post_level_cfg(lvl: int) -> Dictionary:
+	var plvls: Dictionary = cfg.get("post_levels", {})
+	var k := str(clampi(lvl, 1, 3))
+	if plvls.has(k):
+		return plvls[k]
+	match clampi(lvl, 1, 3):
+		2: return {"max_hp": 1200, "detect_radius": 34.0, "leash_radius": 36.0, "messenger_speed_mul": 1.40, "regen_per_sec": 0.015, "dr_mul": 0.90, "dmg_mul": 1.0}
+		3: return {"max_hp": 1900, "detect_radius": 48.0, "leash_radius": 44.0, "messenger_speed_mul": 1.55, "regen_per_sec": 0.02, "dr_mul": 0.82, "dmg_mul": 1.12}
+		_: return {"max_hp": 700, "detect_radius": 22.0, "leash_radius": 28.0, "messenger_speed_mul": 1.25, "regen_per_sec": 0.01, "dr_mul": 1.0, "dmg_mul": 1.0}
+
+
+func post_level(pid: int) -> int:
+	if not posts.has(pid):
+		return 1
+	return clampi(int(posts[pid].get("level", 1)), 1, 3)
+
+
+func post_detect_radius(pid: int) -> float:
+	return float(post_level_cfg(post_level(pid)).get("detect_radius", detect_radius()))
+
+
+func post_leash_radius(pid: int) -> float:
+	return float(post_level_cfg(post_level(pid)).get("leash_radius", leash_radius()))
+
+
+func post_messenger_speed_mul(pid: int) -> float:
+	return float(post_level_cfg(post_level(pid)).get("messenger_speed_mul", 1.25))
+
+
+func post_regen_per_sec(pid: int) -> float:
+	return float(post_level_cfg(post_level(pid)).get("regen_per_sec", regen_per_sec()))
+
+
+func post_combat_buffs(pid: int) -> Dictionary:
+	var lc := post_level_cfg(post_level(pid))
+	return {
+		"dmg_mul": float(lc.get("dmg_mul", 1.0)),
+		"dr_mul": float(lc.get("dr_mul", 1.0)),
+	}
+
+
+func upgrade_outpost_post(pid: int, hall_level: int, stockpile: Stockpile, economy: Economy) -> Dictionary:
+	if not posts.has(pid):
+		return {"ok": false, "reason": "Không tìm thấy Trạm gác!"}
+	var p: Dictionary = posts[pid]
+	var cur := clampi(int(p.get("level", 1)), 1, 3)
+	if cur >= 3:
+		return {"ok": false, "reason": "Trạm gác đã đạt cấp tối đa (Cấp 3)!"}
+	var nxt := cur + 1
+	if hall_level < nxt:
+		return {"ok": false, "reason": "Cần nâng cấp Nhà chính lên Cấp %d trước!" % nxt}
+	var cost: Dictionary = Construction.COSTS.get("guard_post", {}).get(nxt, {})
+	if cost.is_empty():
+		return {"ok": false, "reason": "Thiếu cấu hình nâng cấp Trạm gác!"}
+	var gold_c := int(cost.get("gold", 0))
+	var res_c := cost.duplicate()
+	res_c.erase("gold")
+	if (economy != null and economy.banked < gold_c) or (stockpile != null and not stockpile.can_afford(res_c)):
+		return {"ok": false, "reason": "Chưa đủ tài nguyên hoặc Vàng để nâng cấp Trạm gác Cấp %d!" % nxt}
+	if gold_c > 0 and economy != null:
+		economy.spend(gold_c)
+	if not res_c.is_empty() and stockpile != null:
+		stockpile.spend(res_c)
+	var mhp := int(post_level_cfg(nxt).get("max_hp", 1200))
+	p["level"] = nxt
+	p["max_hp"] = mhp
+	p["hp"] = mhp
+	var paid: Dictionary = p.get("paid", {})
+	for k in cost.keys():
+		paid[k] = int(paid.get(k, 0)) + int(cost[k])
+	p["paid"] = paid
+	changed.emit()
+	return {"ok": true, "level": nxt, "max_hp": mhp}
+
+
+func squad_unit_ids_at_post(pid: int) -> Array[int]:
+	var out: Array[int] = []
+	for sq in squads.values():
+		if sq.post_id == pid:
+			for uid in sq.member_ids:
+				out.append(uid)
+	return out
+
+
+func pick_messenger_unit_id(pid: int, army: Army) -> int:
+	if army == null:
+		return -1
+	var u_map: Dictionary = {}
+	for u in army.get_units():
+		u_map[u.id] = u
+	var best_uid := -1
+	var best_score := -INF
+	for uid in squad_unit_ids_at_post(pid):
+		var u: UnitState = u_map.get(uid)
+		if u == null or u.is_down():
+			continue
+		var t := ensure_unit_task(uid)
+		if int(t["state"]) == AssignState.MESSENGER:
+			continue
+		var speed_score := 3.0 if u.type == CombatRules.UnitType.CAVALRY else (2.0 if u.type == CombatRules.UnitType.INFANTRY else 1.0)
+		var lt_penalty := -10.0 if (uid in lieutenants) else 0.0
+		var score := speed_score + lt_penalty
+		if score > best_score:
+			best_score = score
+			best_uid = uid
+	return best_uid
 
 
 func remove_post(post_id: int) -> void:
@@ -504,6 +625,10 @@ func to_save_dict() -> Dictionary:
 			"pos": [pos.x, pos.y, pos.z],
 			"rot": int(p["rot"]),
 			"building_id": int(p.get("building_id", -1)),
+			"level": clampi(int(p.get("level", 1)), 1, 3),
+			"hp": int(p.get("hp", 700)),
+			"max_hp": int(p.get("max_hp", 700)),
+			"paid": p.get("paid", {}),
 		})
 	return {
 		"lieutenants": lieutenants.duplicate(),
@@ -527,7 +652,12 @@ func load_save_dict(d: Dictionary, army: Army) -> void:
 		var parr: Array = pd.get("pos", [0, 0, 0])
 		var ppos := Vector3(float(parr[0]), float(parr[1]), float(parr[2]))
 		var pid := int(pd.get("id", 1))
-		register_post(ppos, int(pd.get("rot", 0)), int(pd.get("building_id", -1)), pid)
+		var plvl := clampi(int(pd.get("level", 1)), 1, 3)
+		var rpid := register_post(ppos, int(pd.get("rot", 0)), int(pd.get("building_id", -1)), pid, plvl, pd.get("paid", {}))
+		if rpid > 0 and posts.has(rpid):
+			var mhp := int(pd.get("max_hp", post_level_cfg(plvl).get("max_hp", 700)))
+			posts[rpid]["max_hp"] = mhp
+			posts[rpid]["hp"] = clampi(int(pd.get("hp", mhp)), 1, mhp)
 
 	var u_by_id: Dictionary = {}
 	if army != null:

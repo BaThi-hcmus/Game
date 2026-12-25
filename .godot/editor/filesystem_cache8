@@ -137,7 +137,7 @@ horn_monster_raid.wav::AudioStreamWAV::4581858550018140102::1798113849::17981138
 monster_charge_roar.wav::AudioStreamWAV::6988132936822095147::1798113851::1798113860::1::::<><>::
 monster_die.wav::AudioStreamWAV::5259281203710358748::1798113851::1798113860::1::::<><>::
 sos_flare_whistle.wav::AudioStreamWAV::4687673694942302798::1798113851::1798113860::1::::<><>::
-::res://assets/models/::1798160000
+::res://assets/models/::1798163225
 armory.glb::PackedScene::8040845854303924640::1797953420::1797953563::1::::<><>::
 arrow.glb::PackedScene::1617136410513591128::1797953420::1797953563::1::::<><>::
 barrel.glb::PackedScene::6053601230371947889::1797990363::1797990376::1::::<><>::
@@ -149,8 +149,10 @@ bridge_wood.glb::PackedScene::5327293436412652546::1797990363::1797990376::1::::
 builder.glb::PackedScene::9118185827022188428::1798028480::1798028486::1::::<><>::
 builder_hut.glb::PackedScene::5847082537696786869::1798032891::1798032901::1::::<><>::
 camp_banner.glb::PackedScene::106337413721603050::1797953420::1797953563::1::::<><>::
+camp_beacon_lv3.glb::PackedScene::4218453820228138807::1798163225::1798163234::1::::<><>::
 camp_fire.glb::PackedScene::686072653103206892::1797953420::1797953563::1::::<><>::
 camp_tent.glb::PackedScene::8407140981099528728::1797953420::1797953563::1::::<><>::
+camp_watch_lv2.glb::PackedScene::7494413010799113093::1798163225::1798163234::1::::<><>::
 camp_zone_ring.glb::PackedScene::4057785230366067850::1797953420::1797953563::1::::<><>::
 carpenter.glb::PackedScene::7100739446809436635::1798004304::1798004314::1::::<><>::
 cart.glb::PackedScene::2247007930967304355::1797990363::1797990376::1::::<><>::
@@ -170,6 +172,7 @@ enemy_tent.glb::PackedScene::3178618232287631516::1797990363::1797990376::1::::<
 fallen_log_bridge.glb::PackedScene::3154856395587330872::1797992343::1797992350::1::::<><>::
 forge.glb::PackedScene::6579816240675285527::1797953420::1797953562::1::::<><>::
 garrison_commander.glb::PackedScene::2022595282297580063::1798014269::1798014405::1::::<><>::
+gate_lv3.glb::PackedScene::3007107460061136794::1798163225::1798163234::1::::<><>::
 gate_stone.glb::PackedScene::4101173929974236021::1797990363::1797990376::1::::<><>::
 gate_wood.glb::PackedScene::6547801767718910780::1797990363::1797990376::1::::<><>::
 general.glb::PackedScene::595584691206835131::1797953420::1797953562::1::::<><>::
@@ -283,7 +286,7 @@ city_zone.gd::GDScript::-1::1797990399::0::1::::CityZone<>RefCounted<>::
 civilian_shelter_system.gd::GDScript::-1::1798033066::0::1::::CivilianShelterSystem<>RefCounted<>::
 combat_rules.gd::GDScript::-1::1797953601::0::1::::CombatRules<>RefCounted<>::
 command_center.gd::GDScript::-1::1798014723::0::1::::CommandCenter<>RefCounted<>::
-construction.gd::GDScript::-1::1798041453::0::1::::Construction<>RefCounted<>::
+construction.gd::GDScript::-1::1798161501::0::1::::Construction<>RefCounted<>::
 day_night.gd::GDScript::-1::1797990413::0::1::::DayNight<>RefCounted<>::
 economy.gd::GDScript::-1::1797948919::0::1::::Economy<>RefCounted<>::
 equipment.gd::GDScript::-1::1797953535::0::1::::Equipment<>RefCounted<>::
@@ -308,7 +311,7 @@ tower.gd::GDScript::-1::1797990413::0::1::::Tower<>RefCounted<>::
 unit_state.gd::GDScript::-1::1798010903::0::1::::UnitState<>RefCounted<>::
 worker_ai.gd::GDScript::-1::1798125183::0::1::::WorkerAI<>RefCounted<>::
 workshop.gd::GDScript::-1::1797953535::0::1::::Workshop<>RefCounted<>::
-::res://docs/::1798115153
+::res://docs/::1798162343
 account-save-spec.md::TextFile::-1::1797998632::0::1::::<><>::
 audit-and-optimization-spec.md::TextFile::-1::1798005468::0::1::::<><>::
 battlefield-audio-spec.md::TextFile::-1::1798106758::0::1::::<><>::
@@ -316,6 +319,7 @@ build-edit-spec.md::TextFile::-1::1798000506::0::1::::<><>::
 builder-hut-and-shelter-spec.md::TextFile::-1::1798032540::0::1::::<><>::
 combat-effects-spec.md::TextFile::-1::1797996999::0::1::::<><>::
 garrison-commander-spec.md::TextFile::-1::1798013807::0::1::::<><>::
+guard-post-and-raid-scouting-spec.md::TextFile::-1::1798162343::0::1::::<><>::
 monster-fortress-spec.md::TextFile::-1::1797995239::0::1::::<><>::
 performance-optimization-spec.md::TextFile::-1::1798128681::0::1::::<><>::
 raid-and-defense-spec.md::TextFile::-1::1798008204::0::1::::<><>::
@@ -328,7 +332,7 @@ world-and-base-spec.md::TextFile::-1::1797989461::0::1::::<><>::
 ::res://public/game_models/::1797949782
 README_models.md::TextFile::-1::1797949782::0::1::::<><>::
 ::res://public/game_models/assets/::1797949782
-::res://public/game_models/assets/models/::1798159512
+::res://public/game_models/assets/models/::1798163141
 armory.glb::PackedScene::395939875193435297::1797953366::1797953560::1::::<><>::
 arrow.glb::PackedScene::994018526791661689::1797949782::1797949888::1::::<><>::
 boss_lair.glb::PackedScene::4793555874289463971::1797949782::1797949888::1::::<><>::
@@ -343,6 +347,7 @@ enemy_boss.glb::PackedScene::3255565758077533585::1797949782::1797949888::1::::<
 enemy_melee.glb::PackedScene::4539796562588836137::1797949782::1797949888::1::::<><>::
 enemy_ranged.glb::PackedScene::8550529816201282857::1797949782::1797949888::1::::<><>::
 forge.glb::PackedScene::58954754081159044::1797953366::1797953560::1::::<><>::
+gate_lv3.glb::PackedScene::8186914386789727620::1798160353::1798163234::1::::<><>::
 gate_stone.glb::PackedScene::737443529387140897::1797953366::1797953560::1::::<><>::
 gate_wood.glb::PackedScene::4272641022474269789::1797953366::1797953560::1::::<><>::
 general.glb::PackedScene::491774602428253323::1797949782::1797949888::1::::<><>::
@@ -383,6 +388,9 @@ warehouse.glb::PackedScene::886631923729176365::1797953367::1797953560::1::::<><
 watchtower_lv1.glb::PackedScene::7781544797825534747::1797953367::1797953560::1::::<><>::
 watchtower_lv2.glb::PackedScene::625369156186871503::1797953367::1797953560::1::::<><>::
 watchtower_lv3.glb::PackedScene::5159102117288389414::1797953367::1797953560::1::::<><>::
+::res://public/game_models/assets/models/camps/::1798163141
+camp_beacon_lv3.glb::PackedScene::7116140720336257619::1798163141::1798163234::1::::<><>::
+camp_watch_lv2.glb::PackedScene::2907027757583736063::1798163141::1798163234::1::::<><>::
 ::res://public/game_models/assets/models/enemy/::1797990375
 bone_pile.glb::PackedScene::5989774535711973182::1797990047::1797990375::1::::<><>::
 crystal_red.glb::PackedScene::2524287744577718443::1797990047::1797990375::1::::<><>::
@@ -470,7 +478,7 @@ wall_stone_arm.glb::PackedScene::2115749676134816321::1797989904::1797990375::1:
 wall_stone_post.glb::PackedScene::8605376582431822761::1797989904::1797990375::1::::<><>::
 wall_wood_arm.glb::PackedScene::6398864096694802134::1797989904::1797990375::1::::<><>::
 wall_wood_post.glb::PackedScene::7374364953100319902::1797989904::1797990375::1::::<><>::
-::res://public/game_models/assets/models/wall_lv3/::1798159512
+::res://public/game_models/assets/models/wall_lv3/::1798160010
 wall_lv3_access.glb::PackedScene::3382144074643230203::1798159512::1798160010::1::::<><>::
 wall_lv3_corner.glb::PackedScene::6624337917423040669::1798159512::1798160010::1::::<><>::
 wall_lv3_post.glb::PackedScene::1184094518650774091::1798159512::1798160010::1::::<><>::
@@ -502,7 +510,7 @@ general.gd::GDScript::-1::1797997751::0::1::::General<>CharacterBody3D<>::
 general.tscn::PackedScene::-1::1797952394::0::1::::<><>::res://scenes/general/general.gd
 ::res://scenes/map/::1797997747
 terrain_view.gd::GDScript::-1::1798119978::0::1::::TerrainView<>Node3D<>::
-world.gd::GDScript::-1::1798157853::0::1::::World<>Node3D<>::
+world.gd::GDScript::-1::1798161501::0::1::::World<>Node3D<>::
 world.tscn::PackedScene::-1::1798119979::0::1::::<><>::res://scenes/map/world.gd<>res://scenes/general/general.tscn<>res://scenes/ui/hud.gd
 ::res://scenes/soldiers/::1797997747
 army_controller.gd::GDScript::-1::1797948696::0::1::::ArmyController<>Node<>::
@@ -540,4 +548,4 @@ test_m31_garrison_commander.gd::GDScript::-1::1798100198::0::1::::<>GutTest<>::
 test_m34_builder_hut_and_shelter.gd::GDScript::-1::1798041243::0::1::::<>GutTest<>::
 test_m35_territory_inventory_multiselect.gd::GDScript::-1::1798101371::0::1::::<>GutTest<>::
 test_m36_battlefield_audio.gd::GDScript::-1::1798114608::0::1::::<>GutTest<>::
-test_m37_performance_optimizations.gd::GDScript::-1::1798129146::0::1::::<>GutTest<>::
+test_m37_performance_optimizations.gd::GDScript::-1::1798160701::0::1::::<>GutTest<>::

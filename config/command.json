@@ -4,9 +4,38 @@
   "max_posts": 6,
   "post_range_from_hall": 90,
   "detect_radius": 22.0,
-  "leash_radius": 30.0,
+  "leash_radius": 28.0,
   "disengage_sec": 5.0,
   "regen_per_sec": 0.01,
+  "post_levels": {
+    "1": {
+      "max_hp": 700,
+      "detect_radius": 22.0,
+      "leash_radius": 28.0,
+      "messenger_speed_mul": 1.25,
+      "regen_per_sec": 0.01,
+      "dr_mul": 1.0,
+      "dmg_mul": 1.0
+    },
+    "2": {
+      "max_hp": 1200,
+      "detect_radius": 34.0,
+      "leash_radius": 36.0,
+      "messenger_speed_mul": 1.40,
+      "regen_per_sec": 0.015,
+      "dr_mul": 0.90,
+      "dmg_mul": 1.0
+    },
+    "3": {
+      "max_hp": 1900,
+      "detect_radius": 48.0,
+      "leash_radius": 44.0,
+      "messenger_speed_mul": 1.55,
+      "regen_per_sec": 0.02,
+      "dr_mul": 0.82,
+      "dmg_mul": 1.12
+    }
+  },
   "lieutenant": {
     "cost": 150,
     "min_level": 2,

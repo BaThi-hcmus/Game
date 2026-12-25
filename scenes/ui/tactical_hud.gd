@@ -25,7 +25,7 @@ class MiniMapCanvas extends Control:
 	var squad_points: Array = []
 	var raider_points: Array = []
 	var alert_points: Array = []
-	var world_half_extent: float = 130.0
+	var world_half_extent: float = 165.0
 
 	func _to_map(p: Vector3) -> Vector2:
 		var cx := size.x * 0.5

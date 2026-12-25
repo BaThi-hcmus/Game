@@ -38,11 +38,15 @@ const COSTS := {
 		2: {"plank": 60, "stone_block": 60, "gold": 150},
 		3: {"plank": 90, "stone_block": 100, "iron_ingot": 40, "gold": 350}
 	},
-	"guard_post": {1: {"wood": 30, "stone": 20}},
+	"guard_post": {
+		1: {"wood": 30, "stone": 20},
+		2: {"plank": 35, "stone_block": 25, "gold": 80},
+		3: {"plank": 55, "stone_block": 45, "iron_ingot": 20, "gold": 180}
+	},
 	"wall_wood": {1: {"wood": 5}},
 	"wall_stone": {1: {"stone_block": 4}, 3: {"stone_block": 10, "iron_ingot": 4}},
 	"gate_wood": {1: {"wood": 40}},
-	"gate_stone": {1: {"stone_block": 30, "iron_ingot": 10}},
+	"gate_stone": {1: {"stone_block": 30, "iron_ingot": 10}, 3: {"stone_block": 45, "iron_ingot": 25}},
 	"town_hall": {2: {"plank": 40, "stone_block": 20, "gold": 200}, 3: {"plank": 100, "stone_block": 80, "iron_ingot": 40, "gold": 500}},
 }
 
@@ -57,11 +61,11 @@ const MAX_HP := {
 	"watchtower": {1: 500, 2: 800, 3: 1200},
 	"builder_hut": {1: 800, 2: 1100, 3: 1500},
 	"shelter": {1: 2000, 2: 2800, 3: 3800},
-	"guard_post": {1: 700},
+	"guard_post": {1: 700, 2: 1200, 3: 1900},
 	"wall_wood": {1: 300},
 	"wall_stone": {1: 900, 3: 2000},
 	"gate_wood": {1: 800},
-	"gate_stone": {1: 2000},
+	"gate_stone": {1: 2000, 3: 3200},
 }
 
 var grid: BaseGrid = BaseGrid.new()
@@ -158,7 +162,7 @@ func upgrade(id: int, stockpile: Stockpile, economy: Economy) -> bool:
 		return true
 
 	var nxt: int = b["level"] + 1
-	if b["type"] == "wall_stone" and int(b["level"]) == 1:
+	if b["type"] in ["wall_stone", "gate_stone"] and int(b["level"]) == 1:
 		nxt = 3
 	if b["type"] != "town_hall" and nxt > town_hall_level():
 		return false
@@ -189,8 +193,6 @@ func rotate_building(id: int) -> bool:
 	var b: Dictionary = buildings[id]
 	var cur_rot := int(b["rot"])
 	var new_rot := (cur_rot + 90) % 360
-	if b["type"].begins_with("gate_"):
-		new_rot = 90 if (cur_rot % 180) == 0 else 0
 	return move_building(id, b["cell"], new_rot)
 
 

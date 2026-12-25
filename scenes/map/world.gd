@@ -309,7 +309,8 @@ func _create_soldier(u: UnitState) -> void:
 
 
 func _spawn_camps() -> void:
-	_create_camp(Vector3(0, 0, -55), 8, 0, false)
+	var c1_arr: Array = _wcfg.get("camps", {}).get("camp_1", {}).get("center", [-18, -96])
+	_create_camp(Vector3(float(c1_arr[0]), 0, float(c1_arr[1])), 8, 0, false)
 	_create_camp(Vector3(-85, 0, -100), 10, 6, false)
 	_create_camp(Vector3(85, 0, -110), 14, 10, false)
 	_create_camp(Vector3(0, 0, -170), 6, 4, true)
@@ -482,7 +483,13 @@ func _physics_process(delta: float) -> void:
 
 	if _just_pressed_key(KEY_R):
 		if _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
-			_placing_rot = 90 if _placing_rot == 0 else 0
+			var cur_bt := _placing_type
+			if cur_bt == "" and _moving_bid > 0 and construction.buildings.has(_moving_bid):
+				cur_bt = str(construction.buildings[_moving_bid].get("type", ""))
+			if cur_bt.begins_with("wall_"):
+				_placing_rot = 90 if (_placing_rot % 180) == 0 else 0
+			else:
+				_placing_rot = (_placing_rot + 90) % 360
 			if _ghost_node != null:
 				_ghost_node.rotation_degrees.y = float(_placing_rot)
 		elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
@@ -575,10 +582,19 @@ func _physics_process(delta: float) -> void:
 			var gaura := garrison_commander.aura_multipliers(s.global_position, CAMP_CENTER)
 			dmg_m *= float(gaura["dmg_mul"])
 			dr_m = float(gaura["dr_mul"])
+		elif pid > 0 and command_center.posts.has(pid):
+			var pbuff := command_center.post_combat_buffs(pid)
+			dmg_m *= float(pbuff["dmg_mul"])
+			dr_m *= float(pbuff["dr_mul"])
 		s.aura_dmg_mul = dmg_m
 		s.aura_speed_mul = float(aura["speed_mul"])
 		s.aura_dr_mul = dr_m
-		s.move_speed_mul = garrison_commander.dispatch_speed_mul() if (pool_val == CommandCenter.Pool.GARRISON and ast == CommandCenter.AssignState.RESPOND) else 1.0
+		if ast == CommandCenter.AssignState.MESSENGER and pid > 0 and command_center.posts.has(pid):
+			s.move_speed_mul = command_center.post_messenger_speed_mul(pid)
+		elif pool_val == CommandCenter.Pool.GARRISON and ast == CommandCenter.AssignState.RESPOND:
+			s.move_speed_mul = garrison_commander.dispatch_speed_mul()
+		else:
+			s.move_speed_mul = 1.0
 
 		if pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
 			var t := s.unit_state.type
@@ -588,8 +604,11 @@ func _physics_process(delta: float) -> void:
 			s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
 		elif pid > 0 and command_center.posts.has(pid):
 			var pcenter: Vector3 = command_center.posts[pid]["pos"]
-			var pslot := command_center.post_slot_pos(pid, int(task["slot_idx"]), s.unit_state.type)
-			s.step_tactical(delta, task, pcenter, pslot, det_r, lsh_r, reg_r, enemy_dicts)
+			var pslot := CAMP_CENTER if ast == CommandCenter.AssignState.MESSENGER else command_center.post_slot_pos(pid, int(task["slot_idx"]), s.unit_state.type)
+			var p_det := command_center.post_detect_radius(pid)
+			var p_lsh := command_center.post_leash_radius(pid)
+			var p_reg := command_center.post_regen_per_sec(pid)
+			s.step_tactical(delta, task, pcenter, pslot, p_det, p_lsh, p_reg, enemy_dicts)
 		elif pool_val == CommandCenter.Pool.GARRISON:
 			var gslot := command_center.garrison_slot_pos(gar_slot_idx, s.unit_state.type, CAMP_CENTER)
 			gar_slot_idx += 1
@@ -604,6 +623,7 @@ func _physics_process(delta: float) -> void:
 	_step_miners(delta)
 	_step_builders(delta, enemy_dicts)
 	_step_raiders(delta, player_dicts)
+	step_scout_messengers(delta, enemy_dicts)
 	_step_commander(delta, enemy_dicts)
 	_step_tactical_systems(delta, unit_pos_map, unit_state_map)
 	_step_watchtowers(delta)
@@ -1490,7 +1510,7 @@ func _hovered_grid_cell() -> Vector2i:
 func _placement_world_pos(b_type: String, cell: Vector2i, rot: int) -> Vector3:
 	var p := BaseGrid.cell_to_world(cell)
 	if b_type.begins_with("gate_"):
-		p += Vector3(1.0, 0.0, 0.0) if rot == 0 else Vector3(0.0, 0.0, 1.0)
+		p += Vector3(1.0, 0.0, 0.0) if (rot % 180) == 0 else Vector3(0.0, 0.0, 1.0)
 	elif b_type in ["builder_hut", "shelter"]:
 		var sz: Vector2i = BaseGrid.SIZES.get(b_type, Vector2i(1, 1))
 		if rot % 180 != 0:
@@ -1521,7 +1541,11 @@ func _update_building_ghost() -> void:
 	_ghost_node.global_position = _placement_world_pos(btype, cell, _placing_rot)
 
 
-func _place_guard_post_visual(pos: Vector3) -> Node3D:
+func _place_guard_post_visual(pos: Vector3, lvl: int = 1) -> Node3D:
+	if lvl == 2 and ResourceLoader.exists("res://assets/models/camp_watch_lv2.glb"):
+		return _place_glb("res://assets/models/camp_watch_lv2.glb", pos)
+	if lvl >= 3 and ResourceLoader.exists("res://assets/models/camp_beacon_lv3.glb"):
+		return _place_glb("res://assets/models/camp_beacon_lv3.glb", pos)
 	if ResourceLoader.exists("res://assets/models/guard_post.glb"):
 		return _place_glb("res://assets/models/guard_post.glb", pos)
 	var holder := Node3D.new()
@@ -1813,6 +1837,15 @@ func _refresh_wall_and_neighbors(cell: Vector2i, include_center: bool = true) ->
 		_refresh_wall_at_cell(cell + off)
 
 
+func _auto_outward_gate_rot(wpos: Vector3, rot: int) -> int:
+	var r := ((rot % 360) + 360) % 360
+	if (r % 180) == 0 and wpos.z < CAMP_CENTER.z - 2.0 and r == 0:
+		return 180
+	if (r % 180) == 90 and wpos.x < CAMP_CENTER.x - 2.0 and r == 90:
+		return 270
+	return r
+
+
 func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl: int = 1, skip_neighbor_refresh: bool = false) -> Node3D:
 	var n: Node3D = null
 	var is_corner_wall := false
@@ -1821,13 +1854,15 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 		n = res["node"]
 		is_corner_wall = bool(res["is_corner"])
 	elif btype == "guard_post":
-		n = _place_guard_post_visual(wpos)
+		n = _place_guard_post_visual(wpos, lvl)
 		if n != null:
 			n.rotation_degrees.y = float(rot)
 	else:
 		var mname := btype
 		if btype == "watchtower": mname = "watchtower_lv%d" % clampi(lvl, 1, 3)
 		elif btype == "town_hall": mname = "town_hall_lv%d" % clampi(lvl, 1, 3)
+		elif btype == "gate_stone" and lvl >= 3 and ResourceLoader.exists("res://assets/models/gate_lv3.glb"):
+			mname = "gate_lv3"
 		n = _place_glb("res://assets/models/%s.glb" % mname, wpos)
 		if n != null:
 			n.rotation_degrees.y = float(rot)
@@ -2026,11 +2061,14 @@ func _confirm_place_building() -> void:
 					if hud != null: hud.set_hint("Cần 30 Gỗ và 20 Đá để dựng Trạm gác!")
 					return
 			var gp_pos := Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
-			var pid := command_center.register_post(gp_pos, _placing_rot, -1)
+			var pid := command_center.register_post(gp_pos, _placing_rot, -1, -1, bag_lvl if used_bag else 1)
 			if pid > 0:
+				var gp_lvl := bag_lvl if used_bag else 1
 				if used_bag:
-					building_inventory.take_building("guard_post", bag_lvl)
-				var gp_vis := _place_guard_post_visual(gp_pos)
+					var taken := building_inventory.take_building("guard_post", bag_lvl)
+					if command_center.posts.has(pid) and taken.has("paid"):
+						command_center.posts[pid]["paid"] = taken["paid"]
+				var gp_vis := _place_guard_post_visual(gp_pos, gp_lvl)
 				gp_vis.rotation_degrees.y = float(_placing_rot)
 				_outpost_post_nodes[pid] = gp_vis
 				sfx.play("gold")
@@ -2049,10 +2087,13 @@ func _confirm_place_building() -> void:
 			return
 
 	var cell := _hovered_grid_cell()
+	var place_rot := _placing_rot
+	if cur_type.begins_with("gate_"):
+		place_rot = _auto_outward_gate_rot(_placement_world_pos(cur_type, cell, _placing_rot), _placing_rot)
 	var id := -1
 	var placed_lvl := 1
 	if used_bag:
-		if construction.grid.can_place(cur_type, cell, _placing_rot) != OK:
+		if construction.grid.can_place(cur_type, cell, place_rot) != OK:
 			if hud != null:
 				hud.set_hint("Vị trí không hợp lệ hoặc nằm ngoài vùng lãnh thổ đã mua (Bấm [L] mở rộng đất)!")
 			return
@@ -2061,23 +2102,23 @@ func _confirm_place_building() -> void:
 			_cancel_place_building()
 			return
 		placed_lvl = int(item.get("level", 1))
-		id = construction.place_from_inventory(cur_type, placed_lvl, cell, _placing_rot, item.get("paid", {}), stockpile)
+		id = construction.place_from_inventory(cur_type, placed_lvl, cell, place_rot, item.get("paid", {}), stockpile)
 	else:
-		id = construction.start(cur_type, cell, _placing_rot, stockpile, economy)
+		id = construction.start(cur_type, cell, place_rot, stockpile, economy)
 		placed_lvl = 1
 
 	if id > 0:
 		construction.buildings[id]["build_left"] = 0.0
-		var wpos := _placement_world_pos(cur_type, cell, _placing_rot)
+		var wpos := _placement_world_pos(cur_type, cell, place_rot)
 		if cur_type == "sawmill":
 			_sawmill_pos = wpos
 		elif cur_type == "stoneworks":
 			_ore_storage_pos = wpos
-		_spawn_building_visual(id, cur_type, wpos, _placing_rot, placed_lvl)
+		_spawn_building_visual(id, cur_type, wpos, place_rot, placed_lvl)
 		if cur_type == "watchtower":
 			_watchtowers.append({"id": id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": placed_lvl})
 		elif cur_type == "guard_post":
-			var pid := command_center.register_post(wpos, _placing_rot, id)
+			var pid := command_center.register_post(wpos, place_rot, id, -1, placed_lvl)
 			if hud != null and pid > 0:
 				hud.set_hint("🚩 Đã đặt Trạm gác #%d! Mở Chỉ huy [T] để cử quân canh gác." % pid)
 		_recalc_warehouse_count()
@@ -2520,6 +2561,27 @@ func _on_upgrade_town_hall() -> void:
 
 
 func _on_edit_upgrade() -> void:
+	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
+		var pid := _selected_outpost_pid
+		var up_res := command_center.upgrade_outpost_post(pid, construction.town_hall_level(), stockpile, economy)
+		if bool(up_res.get("ok", false)):
+			var pinfo: Dictionary = command_center.posts[pid]
+			var new_lvl := int(pinfo.get("level", 1))
+			if _outpost_post_nodes.has(pid) and is_instance_valid(_outpost_post_nodes[pid]):
+				_outpost_post_nodes[pid].queue_free()
+			var gp_vis := _place_guard_post_visual(pinfo["pos"], new_lvl)
+			gp_vis.rotation_degrees.y = float(pinfo.get("rot", 0))
+			_outpost_post_nodes[pid] = gp_vis
+			sfx.play("advance")
+			_sync_hud_resources()
+			_sync_selection_highlights()
+			if hud != null:
+				hud.set_hint("⬆️ Đã nâng cấp Trạm gác #%d lên Cấp %d (Tầm phát hiện %dm)!" % [pid, new_lvl, int(command_center.post_detect_radius(pid))])
+			_auto_save()
+		elif hud != null:
+			hud.set_hint(str(up_res.get("reason", "Không thể nâng cấp Trạm gác!")))
+		return
+
 	if _selected_bid <= 0:
 		return
 	if _selected_bids.size() > 1:
@@ -2532,6 +2594,9 @@ func _on_edit_upgrade() -> void:
 				continue
 			if construction.upgrade(bid, stockpile, economy):
 				var b_up: Dictionary = construction.buildings[bid]
+				if str(b_up.get("type", "")).begins_with("gate_"):
+					var wp_chk := _placement_world_pos(b_up["type"], b_up["cell"], b_up["rot"])
+					b_up["rot"] = _auto_outward_gate_rot(wp_chk, int(b_up["rot"]))
 				if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
 					_building_nodes[bid].queue_free()
 				var wpos_u := CAMP_CENTER if bid == 1 else _placement_world_pos(b_up["type"], b_up["cell"], b_up["rot"])
@@ -2556,6 +2621,9 @@ func _on_edit_upgrade() -> void:
 
 	if construction.upgrade(_selected_bid, stockpile, economy):
 		var b: Dictionary = construction.buildings[_selected_bid]
+		if str(b.get("type", "")).begins_with("gate_"):
+			var wp_chk2 := _placement_world_pos(b["type"], b["cell"], b["rot"])
+			b["rot"] = _auto_outward_gate_rot(wp_chk2, int(b["rot"]))
 		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
 			_building_nodes[_selected_bid].queue_free()
 		var wpos := CAMP_CENTER if _selected_bid == 1 else _placement_world_pos(b["type"], b["cell"], b["rot"])
@@ -2563,6 +2631,14 @@ func _on_edit_upgrade() -> void:
 		for wt in _watchtowers:
 			if int(wt.get("id", -1)) == _selected_bid:
 				wt["level"] = int(b["level"])
+		if str(b.get("type", "")) == "guard_post":
+			for pid in command_center.posts.keys():
+				if int(command_center.posts[pid].get("building_id", -1)) == _selected_bid:
+					var nlvl := int(b["level"])
+					command_center.posts[pid]["level"] = nlvl
+					command_center.posts[pid]["max_hp"] = int(b["max_hp"])
+					command_center.posts[pid]["hp"] = int(b["hp"])
+					command_center.posts[pid]["paid"] = (b.get("paid", {}) as Dictionary).duplicate(true)
 		sfx.play("advance")
 		_sync_hud_resources()
 		_sync_selection_highlights()
@@ -2659,22 +2735,23 @@ func _on_delete_guard_post_by_pid(pid: int) -> void:
 func _on_edit_delete() -> void:
 	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
 		var pid := _selected_outpost_pid
+		var gp_paid: Dictionary = command_center.posts[pid].get("paid", Construction.COSTS["guard_post"][1]).duplicate()
 		if _outpost_post_nodes.has(pid) and is_instance_valid(_outpost_post_nodes[pid]):
 			_outpost_post_nodes[pid].queue_free()
 		_outpost_post_nodes.erase(pid)
 		command_center.remove_post(pid)
-		var gp_cost: Dictionary = Construction.COSTS["guard_post"][1]
-		for k in gp_cost.keys():
-			var refund := int(floor(float(gp_cost[k]) * 0.5))
+		for k in gp_paid.keys():
+			var refund := int(floor(float(gp_paid[k]) * 0.5))
 			if refund > 0:
-				stockpile.add_stored(str(k), refund, true)
+				if str(k) == "gold": economy.banked += refund
+				else: stockpile.add_stored(str(k), refund, true)
 		_selected_outpost_pid = -1
 		_moving_outpost_pid = -1
 		sfx.play("retreat")
 		_sync_hud_resources()
 		if hud != null:
 			hud.set_edit_mode_ui(_edit_mode, "", "")
-			hud.set_hint("🗑️ Đã xóa Trạm gác #%d (hoàn 50%%: +15 Gỗ, +10 Đá)! Quân canh tự quay về theo Tướng." % pid)
+			hud.set_hint("🗑️ Đã xóa Trạm gác #%d (hoàn 50%% tài nguyên)! Quân canh tự quay về theo Tướng." % pid)
 		_auto_save()
 		return
 
@@ -2745,8 +2822,11 @@ func _place_wall_wood_4(pos: Vector3) -> Node3D:
 
 
 func _build_monster_fortresses() -> void:
-	# Camp 1 (0, -55): Open Outpost (no walls, 1 watchtower + archer)
-	_place_tower_archer(Vector3(-8, _ground_y(-8, -55), -55), "monster_watchtower_lv1", 0)
+	# Camp 1 (-18, -96): Open Outpost (no walls, 1 watchtower + archer)
+	var c1_arr: Array = _wcfg.get("camps", {}).get("camp_1", {}).get("center", [-18, -96])
+	var c1x := float(c1_arr[0]) - 8.0
+	var c1z := float(c1_arr[1])
+	_place_tower_archer(Vector3(c1x, _ground_y(c1x, c1z), c1z), "monster_watchtower_lv1", 0)
 
 	# Camp 2 (-85, -100): Open Outpost (no walls, 2 watchtowers + archers)
 	_place_tower_archer(Vector3(-95, _ground_y(-95, -94), -94), "monster_watchtower_lv1", 1)
@@ -2958,13 +3038,21 @@ func _spawn_rich_world_props() -> void:
 	_place_glb("res://assets/models/mountain_peak.glb", Vector3(-160, 0, -215))
 	_place_glb("res://assets/models/mountain_peak.glb", Vector3(160, 0, -215))
 
-	# Enemy camp & boss lair props
-	for cp in [Vector3(0, 0, -55), Vector3(-85, 0, -100), Vector3(85, 0, -110)]:
+	# Enemy camp & boss lair props (loaded dynamically from _wcfg so relocated camps carry their props!)
+	var camps_cfg: Dictionary = _wcfg.get("camps", {})
+	var c1_cfg: Array = camps_cfg.get("camp_1", {}).get("center", [-18, -96])
+	var c2_cfg: Array = camps_cfg.get("camp_2", {}).get("center", [-85, -100])
+	var c3_cfg: Array = camps_cfg.get("camp_3", {}).get("center", [85, -110])
+	for c_arr in [c1_cfg, c2_cfg, c3_cfg]:
+		var cp := Vector3(float(c_arr[0]), 0.0, float(c_arr[1]))
 		var cy := _ground_y(cp.x, cp.z)
-		_place_glb("res://assets/models/enemy_tent.glb", Vector3(cp.x + 4, _ground_y(cp.x + 4, cp.z - 3), cp.z - 3))
-		_place_glb("res://assets/models/skull_pole.glb", Vector3(cp.x - 4, _ground_y(cp.x - 4, cp.z + 2), cp.z + 2))
-		_place_glb("res://assets/models/bone_pile.glb", Vector3(cp.x + 2, _ground_y(cp.x + 2, cp.z + 3), cp.z + 3))
-		_place_glb("res://assets/models/spike_fence.glb", Vector3(cp.x, cy, cp.z + 5))
+		var pt := _place_glb("res://assets/models/enemy_tent.glb", Vector3(cp.x + 4, _ground_y(cp.x + 4, cp.z - 3), cp.z - 3))
+		var ps := _place_glb("res://assets/models/skull_pole.glb", Vector3(cp.x - 4, _ground_y(cp.x - 4, cp.z + 2), cp.z + 2))
+		var pb2 := _place_glb("res://assets/models/bone_pile.glb", Vector3(cp.x + 2, _ground_y(cp.x + 2, cp.z + 3), cp.z + 3))
+		var pf := _place_glb("res://assets/models/spike_fence.glb", Vector3(cp.x, cy, cp.z + 5))
+		for cprop in [pt, ps, pb2, pf]:
+			if cprop != null:
+				cprop.set_meta("camp_prop", true)
 	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, _ground_y(-6, -170), -170))
 	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -170), -170))
 	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -165), -165))
@@ -3212,7 +3300,7 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				for pid in command_center.posts.keys():
 					var pinfo: Dictionary = command_center.posts[pid]
 					if int(pinfo.get("building_id", -1)) < 0 and not _outpost_post_nodes.has(pid):
-						var gv := _place_guard_post_visual(pinfo["pos"])
+						var gv := _place_guard_post_visual(pinfo["pos"], int(pinfo.get("level", 1)))
 						gv.rotation_degrees.y = float(pinfo.get("rot", 0))
 						_outpost_post_nodes[pid] = gv
 				_refresh_lieutenant_badges()
@@ -3667,6 +3755,8 @@ func _on_lead_general_to_alert(apos: Vector3) -> void:
 
 func _on_alert_created(alert: Dictionary) -> void:
 	sfx.play("retreat")
+	if garrison_commander != null and garrison_commander.state == GarrisonCommander.State.COMMANDING:
+		garrison_commander.decision_cooldown_timer = 0.0
 	var upos_map: Dictionary = {}
 	var ustate_map: Dictionary = {}
 	var total_alive := 0
@@ -3751,21 +3841,22 @@ func _on_raid_started(wave: int, _groups: Array, is_major: bool) -> void:
 
 
 func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
-	# Keep raid spawns well inside terrain bounds [-185, 185] x [-190, 56] and aligned with bridge on North!
+	# Spawn raiders at ~122m+ (well beyond the 90m Guard Post ring) inside terrain bounds [-172, 172] x [-185, 138]
 	var base := Vector3.ZERO
+	var d_min := float(raid_director.cfg.get("spawn_distance", 122.0))
 	match dir_idx % 4:
-		0: base = Vector3(0.0, 0.0, -maxf(45.0, territory_system.max_extent_in_direction(0) + 14.0))
-		1: base = Vector3(minf(158.0, maxf(54.0, territory_system.max_extent_in_direction(1) + 16.0)), 0.0, 0.0)
-		2: base = Vector3(0.0, 0.0, minf(62.0, maxf(50.0, territory_system.max_extent_in_direction(2) + 12.0)))
-		3: base = Vector3(-minf(158.0, maxf(54.0, territory_system.max_extent_in_direction(3) + 16.0)), 0.0, 0.0)
+		0: base = Vector3(0.0, 0.0, -clampf(maxf(d_min, territory_system.max_extent_in_direction(0) + 65.0), 118.0, 176.0))
+		1: base = Vector3(clampf(maxf(d_min, territory_system.max_extent_in_direction(1) + 65.0), 118.0, 168.0), 0.0, 0.0)
+		2: base = Vector3(0.0, 0.0, clampf(maxf(d_min, territory_system.max_extent_in_direction(2) + 65.0), 118.0, 136.0))
+		3: base = Vector3(-clampf(maxf(d_min, territory_system.max_extent_in_direction(3) + 65.0), 118.0, 168.0), 0.0, 0.0)
 	if _tgen == null:
 		return base
 	var dv := GameCatalog.direction_vector(dir_idx)
 	for lateral in [0.0, 8.0, -8.0, 16.0, -16.0]:
 		var perp := Vector3(-dv.z, 0.0, dv.x)
 		var cand: Vector3 = base + perp * float(lateral)
-		cand.x = clampf(cand.x, -160.0, 160.0)
-		cand.z = clampf(cand.z, -170.0, 54.0)
+		cand.x = clampf(cand.x, -168.0, 168.0)
+		cand.z = clampf(cand.z, -180.0, 138.0)
 		if _tgen.surface_at(cand.x, cand.z) != TerrainGen.Surface.WATER:
 			cand.y = _ground_y(cand.x, cand.z) + 0.2
 			return cand
@@ -3778,20 +3869,175 @@ func _on_raid_group_due(group: Dictionary) -> void:
 	var spawn_center := _find_dry_raid_spawn(dir_idx)
 	var counts: Dictionary = group.get("counts", {})
 	var spawned_n := 0
-	var epow := 0.0
 	for kind in ["BRUTE", "MELEE", "RANGED"]:
 		var cnt := int(counts.get(kind, 0))
 		for i in range(cnt):
 			var offset := Vector3(cos(float(spawned_n) * 1.1) * 2.2, 0, sin(float(spawned_n) * 1.1) * 2.2)
 			var sp_pos := spawn_center + offset
 			sp_pos.x = clampf(sp_pos.x, -170.0, 170.0)
-			sp_pos.z = clampf(sp_pos.z, -180.0, 58.0)
+			sp_pos.z = clampf(sp_pos.z, -180.0, 138.0)
 			_spawn_raider_enemy(kind, sp_pos, int(group.get("index", 0)))
 			spawned_n += 1
-			epow += Power.enemy_power(kind)
-	if spawned_n > 0:
-		alert_system.report_threat(spawn_center, spawned_n, epow, _ally_power_near(spawn_center), false)
+	# Fog of War: Do NOT auto-report threat at spawn! Guard Post scouts or city perimeter detection will trigger Alert.
 	_refresh_tactical_hud_now()
+
+
+func _set_messenger_badge(s: Soldier, active: bool) -> void:
+	if s == null or not is_instance_valid(s):
+		return
+	var lbl := s.get_node_or_null("ScoutBadge") as Label3D
+	if active:
+		if lbl == null:
+			lbl = Label3D.new()
+			lbl.name = "ScoutBadge"
+			lbl.text = "📯 Báo tin!"
+			lbl.font_size = 36
+			lbl.modulate = Color(1.0, 0.85, 0.22)
+			lbl.outline_size = 6
+			lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			lbl.position = Vector3(0.0, 2.55, 0.0)
+			s.add_child(lbl)
+		lbl.visible = true
+	elif lbl != null:
+		lbl.visible = false
+
+
+func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 = CAMP_CENTER) -> void:
+	if command_center == null or alert_system == null:
+		return
+	var soldier_by_uid: Dictionary = {}
+	for s in _soldier_nodes:
+		if is_instance_valid(s):
+			soldier_by_uid[s.unit_state.id] = s
+
+	# If no living raiders remain anywhere, cancel any in-flight messengers immediately so no late phantom alert fires!
+	if _living_raider_count() == 0:
+		for pid_c in command_center.posts.keys():
+			var pc: Dictionary = command_center.posts[pid_c]
+			var muid_c := int(pc.get("messenger_uid", -1))
+			if muid_c > 0:
+				var ms_c: Soldier = soldier_by_uid.get(muid_c)
+				if ms_c != null:
+					_set_messenger_badge(ms_c, false)
+				pc["messenger_uid"] = -1
+				pc["pending_intel"] = {}
+				pc["pending_retry_timer"] = 0.0
+				var ct := command_center.ensure_unit_task(muid_c)
+				if int(ct.get("state", 0)) == CommandCenter.AssignState.MESSENGER:
+					ct["state"] = CommandCenter.AssignState.MOVING_TO_POST
+		return
+
+	# 1. Check active messengers running back to Town Hall
+	for pid in command_center.posts.keys():
+		var p: Dictionary = command_center.posts[pid]
+		p["scout_cooldown"] = maxf(0.0, float(p.get("scout_cooldown", 0.0)) - delta)
+		if float(p.get("pending_retry_timer", 0.0)) > 0.0:
+			p["pending_retry_timer"] = maxf(0.0, float(p["pending_retry_timer"]) - delta)
+
+		var muid := int(p.get("messenger_uid", -1))
+		if muid > 0:
+			var ms: Soldier = soldier_by_uid.get(muid)
+			if ms == null or ms.unit_state.is_down():
+				if ms != null:
+					_set_messenger_badge(ms, false)
+				p["messenger_uid"] = -1
+				p["pending_retry_timer"] = 3.0
+				p["scout_cooldown"] = 0.0
+			else:
+				var d_hall := Vector2(ms.global_position.x - hall_pos.x, ms.global_position.z - hall_pos.z).length()
+				if d_hall <= 22.0:
+					var intel: Dictionary = p.get("pending_intel", {})
+					var ipos: Vector3 = intel.get("pos", p["pos"])
+					var icnt := int(intel.get("count", 1))
+					var ipow := float(intel.get("power", 10.0))
+					# Refresh ipos to the current live centroid of raiders on that front (since raiders kept marching while messenger ran)
+					var idir := AlertSystem.direction_from_pos(ipos)
+					var live_sum := Vector3.ZERO
+					var live_cnt := 0
+					var live_pow := 0.0
+					for ed_live in enemy_dicts:
+						if int(ed_live.get("hp", 0)) <= 0 or not bool(ed_live.get("is_raider", false)):
+							continue
+						var ep_live: Vector3 = ed_live.get("position", Vector3.ZERO)
+						if AlertSystem.direction_from_pos(ep_live) == idir or Vector2(ep_live.x - ipos.x, ep_live.z - ipos.z).length() <= 60.0:
+							live_sum += ep_live
+							live_cnt += 1
+							live_pow += float(ed_live.get("power", 6.0))
+					if live_cnt > 0:
+						ipos = live_sum / float(live_cnt)
+						icnt = live_cnt
+						ipow = live_pow
+					alert_system.report_threat(ipos, icnt, ipow, _ally_power_near(ipos), false)
+					if garrison_commander != null and garrison_commander.is_active():
+						# Scout messenger already ran physically to Town Hall with direct intel -> mobilize promptly!
+						garrison_commander._battle_warm_timer = 35.0
+						garrison_commander.decision_cooldown_timer = 0.0
+						if garrison_commander.state == GarrisonCommander.State.ASSESSING:
+							garrison_commander.reaction_timer = minf(garrison_commander.reaction_timer, 0.25)
+						_tactical_tick_timer = 0.25
+					sfx.play_tactical("horn_ally_command", 2.0)
+					if hud != null:
+						var dname := GameCatalog.direction_name(AlertSystem.direction_from_pos(ipos))
+						hud.set_hint("📯 Lính truyền tin từ Trạm gác #%d cấp báo: Phát hiện %d quái hướng %s!" % [int(pid), icnt, dname])
+					_set_messenger_badge(ms, false)
+					p["messenger_uid"] = -1
+					p["pending_intel"] = {}
+					var mtask := command_center.ensure_unit_task(muid)
+					mtask["state"] = CommandCenter.AssignState.ENGAGE
+					continue
+
+		# 2. Check Guard Post detection radius (22m / 34m / 48m)
+		if int(p.get("messenger_uid", -1)) > 0 or float(p.get("scout_cooldown", 0.0)) > 0.0 or float(p.get("pending_retry_timer", 0.0)) > 0.0:
+			continue
+		var det_r := command_center.post_detect_radius(int(pid))
+		var ppos: Vector3 = p["pos"]
+		var seen_cnt := 0
+		var seen_pow := 0.0
+		var sum_epos := Vector3.ZERO
+		for ed in enemy_dicts:
+			if int(ed.get("hp", 0)) <= 0 or not bool(ed.get("is_raider", false)):
+				continue
+			var ep: Vector3 = ed.get("position", Vector3.ZERO)
+			if Vector2(ep.x - ppos.x, ep.z - ppos.z).length() <= det_r:
+				seen_cnt += 1
+				seen_pow += float(ed.get("power", 6.0))
+				sum_epos += ep
+		if seen_cnt > 0:
+			var picked_uid := command_center.pick_messenger_unit_id(int(pid), army)
+			if picked_uid > 0:
+				var ptask := command_center.ensure_unit_task(picked_uid)
+				ptask["state"] = CommandCenter.AssignState.MESSENGER
+				p["messenger_uid"] = picked_uid
+				p["scout_cooldown"] = 18.0
+				p["pending_intel"] = {
+					"pos": sum_epos / float(seen_cnt),
+					"count": seen_cnt,
+					"power": seen_pow,
+				}
+				var ms2: Soldier = soldier_by_uid.get(picked_uid)
+				_set_messenger_badge(ms2, true)
+				for uid in command_center.squad_unit_ids_at_post(int(pid)):
+					if uid != picked_uid:
+						var ot := command_center.ensure_unit_task(uid)
+						if int(ot["state"]) in [CommandCenter.AssignState.GUARD, CommandCenter.AssignState.MOVING_TO_POST]:
+							ot["state"] = CommandCenter.AssignState.ENGAGE
+
+	# 3. Unscouted direction fallback: raiders reaching <= 30m of city trigger alarm directly
+	for ed in enemy_dicts:
+		if int(ed.get("hp", 0)) <= 0 or not bool(ed.get("is_raider", false)):
+			continue
+		var ep: Vector3 = ed.get("position", Vector3.ZERO)
+		var near_city := territory_system.is_world_owned(ep, 30.0) if territory_system != null else (CityZone.distance_to_edge(ep) <= 30.0)
+		if not near_city:
+			continue
+		var already_covered := false
+		for a in alert_system.alerts.values():
+			var apos: Vector3 = a["pos"]
+			if Vector2(apos.x - ep.x, apos.z - ep.z).length() <= 35.0:
+				already_covered = true
+				break
+		if not already_covered:
+			alert_system.report_threat(ep, 1, float(ed.get("power", 10.0)), _ally_power_near(ep), false)
 
 
 func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
@@ -3882,8 +4128,8 @@ func _check_raid_completion_now() -> void:
 		return
 	if all_spawned and _living_raider_count() == 0:
 		_conclude_active_raid(true)
-	elif raid_director.active_elapsed > 240.0:
-		# Town Hall survived full 240s siege -> remaining stragglers retreat in defeat, defenders WIN!
+	elif raid_director.active_elapsed > 600.0:
+		# Safety cap after 10 minutes siege -> remaining stuck stragglers retreat
 		_conclude_active_raid(true)
 
 
@@ -3973,11 +4219,24 @@ func _conclude_active_raid(won: bool) -> void:
 		if is_instance_valid(re):
 			re.queue_free()
 	_raiders.clear()
-	# Clear all raid alerts immediately so UI & garrison return to peaceful state at once
+	# Clear all raid alerts & any in-flight scout messengers immediately so UI & minimap clear on the exact frame!
 	var active_aids := alert_system.alerts.keys()
 	for aid in active_aids:
 		alert_system.alerts.erase(aid)
 		alert_system.alert_resolved.emit(int(aid))
+	for pid_r in command_center.posts.keys():
+		var pr: Dictionary = command_center.posts[pid_r]
+		var muid_r := int(pr.get("messenger_uid", -1))
+		if muid_r > 0:
+			var rt := command_center.ensure_unit_task(muid_r)
+			if int(rt.get("state", 0)) == CommandCenter.AssignState.MESSENGER:
+				rt["state"] = CommandCenter.AssignState.MOVING_TO_POST
+		pr["messenger_uid"] = -1
+		pr["pending_intel"] = {}
+		pr["pending_retry_timer"] = 0.0
+		pr["scout_cooldown"] = 0.0
+	for s_b in _soldier_nodes:
+		_set_messenger_badge(s_b, false)
 	var end_alive := 0
 	for u in army.get_units():
 		if not u.is_down():
@@ -3994,6 +4253,14 @@ func _conclude_active_raid(won: bool) -> void:
 	if tactical_hud != null:
 		tactical_hud.hide_sos_prompt()
 		tactical_hud.show_alert_prompt({}, army.total(), false)
+		var post_pts_end: Array = []
+		for pid_m in command_center.posts.keys():
+			post_pts_end.append(command_center.posts[pid_m]["pos"])
+		var sq_pts_end: Array = []
+		for s_m in _soldier_nodes:
+			if is_instance_valid(s_m) and not s_m.unit_state.is_down():
+				sq_pts_end.append(s_m.global_position)
+		tactical_hud.update_minimap(general.global_position if general != null else Vector3.ZERO, post_pts_end, sq_pts_end, [], [])
 	_sync_building_damage_visual(1)
 	_sync_hud_resources()
 	_refresh_tactical_hud_now()
@@ -4049,13 +4316,73 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 				"hp": re.unit_state.hp,
 				"power": Power.enemy_power(re.kind_name),
 			})
-			# Check if raider enters detect_radius of any guard post!
-			for pid in command_center.posts.keys():
-				var ppos: Vector3 = command_center.posts[pid]["pos"]
-				if rp.distance_to(ppos) <= command_center.detect_radius():
-					alert_system.report_threat(rp, maxi(1, _raiders.size()), Power.enemy_power(re.kind_name) * 2.0, _ally_power_near(ppos), false)
 
 	alert_system.step(step_dt, active_raider_dicts, _ally_power_near)
+
+	# Immediately resolve cleared raid fronts (0 living raiders left on that front) instead of holding soldiers on empty ground for 8s!
+	if raid_director.state == RaidDirector.State.ACTIVE and not alert_system.alerts.is_empty():
+		var cleared_aids: Array[int] = []
+		for aid_chk in alert_system.alerts.keys():
+			var a_chk: Dictionary = alert_system.alerts[aid_chk]
+			if (alert_system.now_sec - float(a_chk.get("last_seen_at", 0.0))) > 0.01:
+				cleared_aids.append(int(aid_chk))
+		if not cleared_aids.is_empty():
+			# Capture responders that should seamlessly pivot if another raid front is still active
+			var pivot_manual_uids: Array[int] = []
+			var had_responders := false
+			for uid_p in command_center.unit_tasks.keys():
+				var ut_p: Dictionary = command_center.unit_tasks[uid_p]
+				if int(ut_p.get("state", 0)) == CommandCenter.AssignState.RESPOND and (int(ut_p.get("alert_id", -1)) in cleared_aids):
+					had_responders = true
+					if bool(ut_p.get("manual_override", false)) or not garrison_commander.is_active():
+						pivot_manual_uids.append(int(uid_p))
+			for cid in cleared_aids:
+				if alert_system.alerts.has(cid):
+					alert_system.alerts[cid]["resolved"] = true
+					alert_system.alerts.erase(cid)
+					alert_system.alert_resolved.emit(cid)
+			# If defenders just finished wiping out Front A while Front B raiders are already alive on the map,
+			# ensure Front B has an active alert immediately so troops pivot continuously without returning to camp to stand idle!
+			if alert_system.alerts.is_empty() and not active_raider_dicts.is_empty() and (had_responders or garrison_commander.is_active()):
+				var first_rp: Vector3 = active_raider_dicts[0]["position"]
+				var next_dir := AlertSystem.direction_from_pos(first_rp)
+				var grp_sum := Vector3.ZERO
+				var grp_cnt := 0
+				var grp_pow := 0.0
+				for rd_item in active_raider_dicts:
+					var rp_i: Vector3 = rd_item["position"]
+					if AlertSystem.direction_from_pos(rp_i) == next_dir:
+						grp_sum += rp_i
+						grp_cnt += 1
+						grp_pow += float(rd_item.get("power", 6.0))
+				if grp_cnt > 0:
+					var next_pos := grp_sum / float(grp_cnt)
+					alert_system.report_threat(next_pos, grp_cnt, grp_pow, _ally_power_near(next_pos), false)
+			if not alert_system.alerts.is_empty():
+				if garrison_commander.is_active():
+					garrison_commander._battle_warm_timer = 35.0
+					garrison_commander.decision_cooldown_timer = 0.0
+				if not pivot_manual_uids.is_empty():
+					var nxt_pa := alert_system.primary_alert()
+					if not nxt_pa.is_empty():
+						command_center.dispatch_to_alert(int(nxt_pa["id"]), nxt_pa["pos"], pivot_manual_uids, garrison_commander.is_active())
+
+	# Keep RESPOND soldiers' alert_pos synced in real time with moving alert centroids (never yank back to stale empty alerts!)
+	for uid_t in command_center.unit_tasks.keys():
+		var ut: Dictionary = command_center.unit_tasks[uid_t]
+		if int(ut.get("state", 0)) == CommandCenter.AssignState.RESPOND:
+			var aid_t := int(ut.get("alert_id", -1))
+			if alert_system.alerts.has(aid_t):
+				var al_cur: Dictionary = alert_system.alerts[aid_t]
+				if absf(float(al_cur.get("last_seen_at", 0.0)) - alert_system.now_sec) <= 0.02:
+					ut["alert_pos"] = al_cur["pos"]
+			elif not alert_system.alerts.is_empty():
+				var pa_bind := alert_system.primary_alert()
+				ut["alert_id"] = int(pa_bind["id"])
+				ut["alert_pos"] = pa_bind["pos"]
+			elif active_raider_dicts.is_empty():
+				ut["alert_id"] = -1
+				ut["state"] = int(ut.get("home_state", CommandCenter.AssignState.GARRISON))
 
 	garrison_commander.step_recovery(step_dt, threats_in_city)
 	var th_b: Dictionary = construction.buildings.get(1, {})
@@ -4791,11 +5118,14 @@ func _on_edit_select_all_same() -> void:
 func _on_edit_store_to_inventory() -> void:
 	if _selected_outpost_pid > 0 and command_center.posts.has(_selected_outpost_pid):
 		var pid := _selected_outpost_pid
+		var pinfo: Dictionary = command_center.posts[pid]
+		var gp_lvl := clampi(int(pinfo.get("level", 1)), 1, 3)
+		var gp_paid: Dictionary = pinfo.get("paid", Construction.COSTS["guard_post"][1]).duplicate()
 		if _outpost_post_nodes.has(pid) and is_instance_valid(_outpost_post_nodes[pid]):
 			_outpost_post_nodes[pid].queue_free()
 		_outpost_post_nodes.erase(pid)
 		command_center.remove_post(pid)
-		building_inventory.store_building("guard_post", 1, Construction.COSTS["guard_post"][1])
+		building_inventory.store_building("guard_post", gp_lvl, gp_paid)
 		_selected_outpost_pid = -1
 		_moving_outpost_pid = -1
 		sfx.play("gold")
@@ -5089,26 +5419,55 @@ func _add_territory_edge_strip(pos: Vector3, sz: Vector3, mat: StandardMaterial3
 	_owned_border_holder.add_child(mi)
 
 
+func _count_clashing_combatants() -> int:
+	var combatants := 0
+	var defender_pts: Array[Vector3] = []
+	if general != null and not general.unit_state.is_down():
+		defender_pts.append(general.global_position)
+	for s in _soldier_nodes:
+		if not s.unit_state.is_down():
+			defender_pts.append(s.global_position)
+			if s.current_target_id >= 0:
+				var te := _find_enemy_by_id(s.current_target_id)
+				if te != null and not te.unit_state.is_down() and s.global_position.distance_to(te.global_position) <= s.attack_range + 4.0:
+					combatants += 1
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down():
+			var rp := re.global_position
+			var in_clash := re.state == Enemy.State.ATTACK
+			if not in_clash:
+				var clash_r := re.attack_range + 3.5
+				for dp in defender_pts:
+					if rp.distance_to(dp) <= clash_r:
+						in_clash = true
+						break
+			if in_clash:
+				combatants += 1
+	for camp in _camps:
+		if camp.is_dormant:
+			continue
+		for e in camp.enemies:
+			if not e.unit_state.is_down() and e.state == Enemy.State.ATTACK:
+				combatants += 1
+	return combatants
+
+
 func _update_battlefield_audio_mix(delta: float, boss_fight: bool) -> void:
+	var combatants := _count_clashing_combatants()
+	var raid_spotted := (not alert_system.alerts.is_empty()) or combatants > 0 or _nearest_enemy_dist_to_city(_gather_enemy_dicts()) <= 45.0
 	var target_bgm := SoundFX.BgmState.PEACE
-	if boss_fight or (raid_director.state == RaidDirector.State.ACTIVE and raid_director.current_is_major):
+	if boss_fight:
 		target_bgm = SoundFX.BgmState.BOSS
 	elif raid_director.state == RaidDirector.State.ACTIVE:
-		target_bgm = SoundFX.BgmState.SIEGE
+		if not raid_spotted:
+			target_bgm = SoundFX.BgmState.TENSION
+		elif raid_director.current_is_major:
+			target_bgm = SoundFX.BgmState.BOSS
+		else:
+			target_bgm = SoundFX.BgmState.SIEGE
 	elif raid_director.state == RaidDirector.State.WARNING:
 		target_bgm = SoundFX.BgmState.TENSION
 	elif battle_tracker.in_battle() and general != null and not CityZone.contains(general.global_position):
 		target_bgm = SoundFX.BgmState.SIEGE
 
-	var combatants := 0
-	for re in _raiders:
-		if is_instance_valid(re) and not re.unit_state.is_down():
-			combatants += 1
-	for s in _soldier_nodes:
-		if not s.unit_state.is_down() and s.current_target_id >= 0:
-			combatants += 1
-	for camp in _camps:
-		for e in camp.enemies:
-			if not e.unit_state.is_down() and e.state in [Enemy.State.CHASE, Enemy.State.ATTACK]:
-				combatants += 1
 	sfx.update_battlefield_mix(delta, combatants, target_bgm)

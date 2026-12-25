@@ -133,9 +133,34 @@ func step_tactical(
 	var st := int(task.get("state", CommandCenter.AssignState.GUARD))
 	var cur_pos := global_position if is_inside_tree() else position
 
+	if st == CommandCenter.AssignState.MESSENGER:
+		current_target_id = -1
+		_move_towards(slot_pos, delta, slot_pos, false)
+		return
+
 	if st == CommandCenter.AssignState.RESPOND:
 		var apos: Vector3 = task.get("alert_pos", slot_pos)
-		var resp_enemy := _pick_tactical_enemy(cur_pos, apos, maxf(24.0, attack_range + 6.0), enemies)
+		var resp_enemy := _pick_tactical_enemy(cur_pos, apos, maxf(28.0, attack_range + 8.0), enemies)
+		if resp_enemy.is_empty():
+			# Check if any living enemy still exists near apos; if this front is clear (or we arrived near apos),
+			# immediately pivot to the nearest living raider anywhere on the map and advance alert_pos with it (no 6m rubber-band!).
+			var any_near_apos := false
+			for e in enemies:
+				if int(e.get("hp", 0)) <= 0 or bool(e.get("returning", false)):
+					continue
+				var ep_chk: Vector3 = e.get("position", Vector3.ZERO)
+				if Vector2(ep_chk.x - apos.x, ep_chk.z - apos.z).length() <= 30.0:
+					any_near_apos = true
+					break
+			if not any_near_apos or Vector2(cur_pos.x - apos.x, cur_pos.z - apos.z).length() <= 8.0:
+				var raiders_only := []
+				for e in enemies:
+					if bool(e.get("is_raider", false)) and int(e.get("hp", 0)) > 0:
+						raiders_only.append(e)
+				resp_enemy = _pick_tactical_enemy(cur_pos, cur_pos, 350.0, raiders_only)
+				if not resp_enemy.is_empty():
+					apos = resp_enemy.get("position", apos)
+					task["alert_pos"] = apos
 		if not resp_enemy.is_empty():
 			_engage_enemy_dict(resp_enemy, delta, apos)
 		else:

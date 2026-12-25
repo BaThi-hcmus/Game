@@ -23,7 +23,7 @@
     "per_wave": 2,
     "cap": 40
   },
-  "spawn_distance": 80,
+  "spawn_distance": 122,
   "lose_resource_loss": 0.2,
   "town_hall_hp_after_lose": 0.25,
   "power": {

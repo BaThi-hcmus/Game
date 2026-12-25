@@ -265,10 +265,9 @@ func test_ac89_terrain_view_chunked_greedy_meshing_and_partial_rebuild() -> void
 	add_child_autofree(tv)
 	tv.build(tgen)
 
-	assert_eq(tv.chunk_count(), 80, "400x300m map splits into 10x8 = 80 chunks of 40x40m")
-	# Unmerged 30,000 2x2m blocks have 60,000 top tris + ~45,000 side tris (~105k tris in 1 non-cullable mesh).
-	# Chunked 2D Greedy Meshing reduces total triangles below 45,000 across 80 frustum-cullable chunks.
-	assert_lt(tv.total_triangles, 45000, "Greedy meshing drastically reduces total triangles vs ~105k unmerged")
+	assert_eq(tv.chunk_count(), 100, "400x380m map splits into 10x10 = 100 chunks of 40x40m")
+	# Chunked 2D Greedy Meshing reduces total triangles drastically vs >125k unmerged.
+	assert_lt(tv.total_triangles, 56000, "Greedy meshing drastically reduces total triangles vs ~125k unmerged")
 	assert_gt(tv.total_triangles, 500, "Terrain still contains valid geometry")
 
 	# Partial chunk rebuild when purchasing plot (2, 0) => [20..40] x [-20..0]
@@ -278,10 +277,10 @@ func test_ac89_terrain_view_chunked_greedy_meshing_and_partial_rebuild() -> void
 	var dirty_rect := Rect2(20.0, -20.0, 20.0, 20.0).grow(26.0)
 	var rebuilt := tv.rebuild_chunks_in_rect(tgen, dirty_rect)
 	assert_gt(rebuilt, 0, "At least 1 chunk rebuilt")
-	assert_lte(rebuilt, 12, "Partial rebuild touches only nearby chunks, not all 80")
+	assert_lte(rebuilt, 12, "Partial rebuild touches only nearby chunks, not all 100")
 	assert_eq(tv.last_rebuilt_chunks, rebuilt, "last_rebuilt_chunks matches return value")
-	assert_eq(tv.chunk_count(), 80, "Chunk count preserved after partial rebuild")
-	assert_lt(tv.total_triangles, 45000, "Total triangles stays below 45k after partial rebuild")
+	assert_eq(tv.chunk_count(), 100, "Chunk count preserved after partial rebuild")
+	assert_lt(tv.total_triangles, 56000, "Total triangles stays below 56k after partial rebuild")
 
 	# Verify world.tscn no longer includes redundant Ground node
 	var w_scene := load("res://scenes/map/world.tscn") as PackedScene
@@ -353,8 +352,8 @@ func test_ac91_distant_enemy_camps_sleep_and_wake_when_player_approaches() -> vo
 	assert_true(w._camps[1].is_dormant, "Distant camp 2 remains dormant")
 	assert_true(w._camps[2].is_dormant, "Distant camp 3 remains dormant")
 
-	# Move general into Camp 0 (0, 0, -55) aggro range
-	w.general.global_position = Vector3(0, 0, -52)
+	# Move general into Camp 0 (-18, 0, -96) aggro range
+	w.general.global_position = Vector3(-18, 0, -93)
 	player_dicts = w._gather_player_dicts()
 	w._camps[0].step(0.4, player_dicts, w.CAMP_CENTER, CityZone.HALF_SIZE)
 	w._camps[0].step(0.05, player_dicts, w.CAMP_CENTER, CityZone.HALF_SIZE)
@@ -501,6 +500,10 @@ func test_ac93_demand_rate_worker_dispatch_and_indoor_resting() -> void:
 	assert_eq(w._resource_nodes[picked_idx]["type"], "iron_ore", "Miner skips full stone and picks iron_ore")
 
 	# 6. Idle builder with no damaged buildings enters RESTING (visible = false)
+	for bid in w.construction.buildings.keys():
+		var b: Dictionary = w.construction.buildings[bid]
+		b["ruined"] = false
+		b["hp"] = int(b.get("max_hp", 500))
 	var bpos_map: Dictionary = {}
 	for bid in w.construction.buildings.keys():
 		bpos_map[bid] = w._building_world_pos(int(bid))

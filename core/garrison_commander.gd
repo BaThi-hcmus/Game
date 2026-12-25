@@ -19,6 +19,7 @@ var reaction_timer: float = 0.0
 var decision_cooldown_timer: float = 0.0
 var sos_cooldown_timer: float = 0.0
 var attack_cooldown: float = 0.0
+var _battle_warm_timer: float = 0.0
 var _last_sos_hall_low: bool = false
 var _recover_quiet_timer: float = 0.0
 var cfg: Dictionary = {}
@@ -162,12 +163,18 @@ func recover_after_battle() -> void:
 	if level <= 0:
 		return
 	hp = max_hp
+	_battle_warm_timer = 0.0
 	if state == State.DOWN:
 		state = State.STANDBY
 		reaction_timer = 0.0
 		decision_cooldown_timer = 0.0
 		_last_sos_hall_low = false
 		commander_recovered.emit()
+	elif state == State.COMMANDING or state == State.ASSESSING:
+		state = State.STANDBY
+		reaction_timer = 0.0
+		decision_cooldown_timer = 0.0
+		_last_sos_hall_low = false
 
 
 func step_recovery(delta: float, threats_in_city: bool) -> void:
@@ -198,7 +205,7 @@ func step_ai(
 	if not is_active():
 		return
 
-	var max_alert_r := float(cfg.get("alert_radius_from_hall", 95.0))
+	var max_alert_r := float(cfg.get("alert_radius_from_hall", 220.0))
 	var valid_alerts: Array[Dictionary] = []
 	for a_var in alerts:
 		var a: Dictionary = a_var
@@ -209,6 +216,8 @@ func step_ai(
 			valid_alerts.append(a)
 
 	if valid_alerts.is_empty():
+		if _battle_warm_timer > 0.0:
+			_battle_warm_timer = maxf(0.0, _battle_warm_timer - delta)
 		if state == State.ASSESSING or state == State.COMMANDING:
 			state = State.STANDBY
 			reaction_timer = 0.0
@@ -217,6 +226,12 @@ func step_ai(
 		return
 
 	if state == State.STANDBY:
+		if _battle_warm_timer > 0.0:
+			state = State.COMMANDING
+			_battle_warm_timer = 35.0
+			decision_cooldown_timer = decision_cooldown()
+			_execute_dispatch(valid_alerts, command_center, army, unit_positions, tower_power_near_fn, town_hall_hp_frac)
+			return
 		state = State.ASSESSING
 		reaction_timer = reaction_delay()
 		return
@@ -226,15 +241,64 @@ func step_ai(
 		if reaction_timer > 0.0:
 			return
 		state = State.COMMANDING
+		_battle_warm_timer = 35.0
 		decision_cooldown_timer = decision_cooldown()
 		_execute_dispatch(valid_alerts, command_center, army, unit_positions, tower_power_near_fn, town_hall_hp_frac)
 		return
 
 	if state == State.COMMANDING:
+		_battle_warm_timer = 35.0
 		decision_cooldown_timer -= delta
-		if decision_cooldown_timer <= 0.0:
+		if decision_cooldown_timer <= 0.0 or _has_unanswered_front(valid_alerts, command_center, army):
 			decision_cooldown_timer = decision_cooldown()
 			_execute_dispatch(valid_alerts, command_center, army, unit_positions, tower_power_near_fn, town_hall_hp_frac)
+
+
+func _has_unanswered_front(valid_alerts: Array[Dictionary], command_center: CommandCenter, army: Army) -> bool:
+	if command_center == null or army == null or valid_alerts.is_empty():
+		return false
+	var garrison_total := 0
+	var idle_available := 0
+	var responding_by_alert: Dictionary = {}
+	var total_responding := 0
+	for u in army.get_units():
+		if u.is_down():
+			continue
+		var t := command_center.ensure_unit_task(u.id)
+		if int(t.get("pool", CommandCenter.Pool.GARRISON)) != CommandCenter.Pool.GARRISON:
+			continue
+		garrison_total += 1
+		if int(t.get("state", CommandCenter.AssignState.GARRISON)) == CommandCenter.AssignState.RESPOND:
+			total_responding += 1
+			var aid := int(t.get("alert_id", -1))
+			responding_by_alert[aid] = int(responding_by_alert.get(aid, 0)) + 1
+		elif not bool(t.get("manual_override", false)):
+			idle_available += 1
+	if idle_available <= 0:
+		return false
+	var sorted_alerts := valid_alerts.duplicate()
+	sorted_alerts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ah := bool(a.get("hitting_hall", false))
+		var bh := bool(b.get("hitting_hall", false))
+		if ah != bh:
+			return ah
+		if int(a.get("level", 0)) != int(b.get("level", 0)):
+			return int(a.get("level", 0)) > int(b.get("level", 0))
+		return Vector3(a["pos"]).length_squared() < Vector3(b["pos"]).length_squared()
+	)
+	var any_hall := false
+	var check_n := mini(max_fronts(), sorted_alerts.size())
+	for i in range(check_n):
+		if bool(sorted_alerts[i].get("hitting_hall", false)):
+			any_hall = true
+	var max_allowed := garrison_total if any_hall else maxi(1, int(floor(float(garrison_total) * max_commit_ratio() + 0.0001)))
+	if total_responding >= max_allowed:
+		return false
+	for i in range(check_n):
+		var aid_chk := int(sorted_alerts[i].get("id", -1))
+		if int(responding_by_alert.get(aid_chk, 0)) == 0:
+			return true
+	return false
 
 
 func _execute_dispatch(

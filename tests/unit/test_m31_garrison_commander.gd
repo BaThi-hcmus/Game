@@ -380,11 +380,11 @@ func test_raid_spawns_in_bounds_concludes_instantly_and_revives_soldiers() -> vo
 	add_child_autofree(w)
 	w._save_path = "" # Never overwrite user's real save during unit test!
 
-	# 1. Verify all 4 raid spawn directions stay strictly inside terrain bounds (never past z_max=80 or on water)
+	# 1. Verify all 4 raid spawn directions stay strictly inside terrain bounds (never past expanded z_max=155 or on water)
 	for dir_i in range(4):
 		var sp := w._find_dry_raid_spawn(dir_i)
 		assert_true(sp.x >= -170.0 and sp.x <= 170.0, "Raid spawn X in bounds for dir %d" % dir_i)
-		assert_true(sp.z >= -180.0 and sp.z <= 58.0, "Raid spawn Z safely inside z_max=80 for dir %d (got %.1f)" % [dir_i, sp.z])
+		assert_true(sp.z >= -185.0 and sp.z <= 145.0, "Raid spawn Z safely inside z_max=155 for dir %d (got %.1f)" % [dir_i, sp.z])
 		if w._tgen != null:
 			assert_ne(w._tgen.surface_at(sp.x, sp.z), TerrainGen.Surface.WATER, "Raid never spawns on water")
 

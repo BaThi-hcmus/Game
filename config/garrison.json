@@ -59,6 +59,6 @@
     }
   },
   "sos_cooldown_sec": 35.0,
-  "alert_radius_from_hall": 95.0,
+  "alert_radius_from_hall": 220.0,
   "self_defense_radius": 8.0
 }
