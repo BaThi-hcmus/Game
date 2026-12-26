@@ -73,6 +73,8 @@ var _selected_bid: int = -1
 var _selected_bids: Array[int] = []
 var _selection_highlights: Dictionary = {}
 var _moving_bid: int = -1
+var _resizing_gate_bid: int = -1
+var _resizing_gate_preview_scale: float = 1.0
 var _selected_outpost_pid: int = -1
 var _moving_outpost_pid: int = -1
 var _drag_wall_start: Vector2i = Vector2i(-9999, -9999)
@@ -203,6 +205,7 @@ func _ready() -> void:
 		hud.edit_repair_pressed.connect(_on_edit_repair_priority)
 		hud.edit_quick_repair_pressed.connect(_on_edit_quick_repair)
 		hud.edit_delete_pressed.connect(_on_edit_delete)
+		hud.edit_resize_gate_pressed.connect(_on_edit_resize_gate)
 		hud.craft_pressed.connect(_on_craft_pressed)
 		hud.upgrade_unit_pressed.connect(_on_upgrade_unit_pressed)
 		hud.upgrade_weapon_pressed.connect(_on_upgrade_weapon_pressed)
@@ -491,7 +494,9 @@ func _physics_process(delta: float) -> void:
 			else:
 				_confirm_place_building()
 		elif _edit_mode:
-			if _moving_bid > 0 or _moving_outpost_pid > 0:
+			if _resizing_gate_bid > 0:
+				_confirm_resize_gate()
+			elif _moving_bid > 0 or _moving_outpost_pid > 0:
 				_confirm_move_building()
 			else:
 				_select_building_at_cursor()
@@ -528,12 +533,15 @@ func _physics_process(delta: float) -> void:
 			_set_territory_mode(false)
 		elif _placing_type != "":
 			_cancel_place_building()
+		elif _resizing_gate_bid > 0:
+			_cancel_resize_gate()
 		elif _moving_bid > 0 or _moving_outpost_pid > 0:
 			_cancel_move_building()
 		elif _edit_mode:
 			_on_toggle_edit_mode()
 	elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
 		if _just_pressed_key(KEY_A): _on_edit_select_all_same()
+		elif _just_pressed_key(KEY_G): _on_edit_resize_gate()
 		elif _just_pressed_key(KEY_K): _on_edit_store_to_inventory()
 		elif _just_pressed_key(KEY_M): _on_edit_move()
 		elif _just_pressed_key(KEY_U): _on_edit_upgrade()
@@ -764,6 +772,8 @@ func _gather_enemy_dicts() -> Array:
 				"is_raider": true,
 				"power": Power.enemy_power(re.kind_name) * re.elite_mul,
 			})
+	if _resizing_gate_bid > 0:
+		_update_resize_gate_preview()
 	if _swamp_region != null:
 		arr.append_array(_swamp_region.gather_enemy_dicts())
 	return arr
@@ -2120,6 +2130,14 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 		n = _place_guard_post_visual(wpos, lvl)
 		if n != null:
 			n.rotation_degrees.y = float(rot)
+			if btype.begins_with("gate_"):
+				var gs := 1.0
+				if construction.buildings.has(id):
+					gs = float(construction.buildings[id].get("gate_scale", 1.0))
+				n.scale.x = gs
+				var g_ap := CombatFX.get_anim_player(n)
+				if g_ap != null and g_ap.has_animation("open"):
+					g_ap.play("open")
 	else:
 		var mname := btype
 		if btype == "watchtower": mname = "watchtower_lv%d" % clampi(lvl, 1, 3)
@@ -2129,6 +2147,14 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 		n = _place_glb("res://assets/models/%s.glb" % mname, wpos)
 		if n != null:
 			n.rotation_degrees.y = float(rot)
+			if btype.begins_with("gate_"):
+				var gs := 1.0
+				if construction.buildings.has(id):
+					gs = float(construction.buildings[id].get("gate_scale", 1.0))
+				n.scale.x = gs
+				var g_ap := CombatFX.get_anim_player(n)
+				if g_ap != null and g_ap.has_animation("open"):
+					g_ap.play("open")
 	if n != null:
 		_building_nodes[id] = n
 		_attach_raider_wall_collider(id, n, btype, is_corner_wall)
@@ -2598,6 +2624,7 @@ func _on_toggle_edit_mode() -> void:
 	_set_selected_bids([])
 	_selected_outpost_pid = -1
 	_cancel_move_building()
+	_cancel_resize_gate()
 	if hud != null:
 		hud.set_edit_mode_ui(_edit_mode, "", "")
 		hud.set_hint("🛠️ Click công trình để sửa • Bấm [☑️ Chọn tất cả (A)] để Nâng cấp / Cất vào túi [K] hàng loạt!" if _edit_mode else "")
@@ -2689,7 +2716,129 @@ func _refresh_selected_edit_bar() -> void:
 	var mhp := int(b.get("max_hp", 500))
 	var st_txt := "ĐỔ NÁT" if bool(b.get("ruined", false)) else ("Hư hại" if hp < mhp else "Bình thường")
 	var title := "%s (Cấp %d) • ❤️ %d/%d [%s]" % [GameCatalog.building_name(bt), blvl, hp, mhp, st_txt]
-	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt), same_cnt, false)
+	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt), same_cnt, false, bt.begins_with("gate_"))
+
+
+func _on_edit_resize_gate() -> void:
+	if not _edit_mode or _selected_bid <= 0 or not construction.buildings.has(_selected_bid):
+		return
+	var b: Dictionary = construction.buildings[_selected_bid]
+	if not str(b.get("type", "")).begins_with("gate_"):
+		return
+	_cancel_move_building()
+	_resizing_gate_bid = _selected_bid
+	_resizing_gate_preview_scale = float(b.get("gate_scale", 1.0))
+	_update_resize_gate_preview()
+
+
+func _update_resize_gate_preview() -> void:
+	if _resizing_gate_bid <= 0 or not construction.buildings.has(_resizing_gate_bid) or not _building_nodes.has(_resizing_gate_bid):
+		_cancel_resize_gate()
+		return
+	var b: Dictionary = construction.buildings[_resizing_gate_bid]
+	var gn: Node3D = _building_nodes[_resizing_gate_bid]
+	if not is_instance_valid(gn):
+		_cancel_resize_gate()
+		return
+	var old_scale := float(b.get("gate_scale", 1.0))
+	var hit := _hovered_world_pos()
+	var rot_rad := deg_to_rad(float(b.get("rot", 0)))
+	var right_axis := Vector3(cos(rot_rad), 0.0, -sin(rot_rad)).normalized()
+	var delta_v := Vector3(hit.x - gn.global_position.x, 0.0, hit.z - gn.global_position.z)
+	var proj := absf(delta_v.dot(right_axis))
+	_resizing_gate_preview_scale = snappedf(clampf(proj / 1.5, old_scale, Construction.GATE_MAX_SCALE), 0.05)
+	gn.scale.x = _resizing_gate_preview_scale
+	var cost := construction.gate_resize_cost(_resizing_gate_bid, _resizing_gate_preview_scale)
+	var cost_txt := "Miễn phí" if cost.is_empty() else _format_cost_dict(cost)
+	if hud != null:
+		hud.set_hint("↔️ Kéo chuột để mở rộng cổng: x%.2f (tối đa x4.0) | Chi phí: %s | Click trái: Xác nhận • Phải/Esc: Hủy" % [_resizing_gate_preview_scale, cost_txt])
+
+
+func _format_cost_dict(cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for k in cost.keys():
+		parts.append("%s: %d" % [GameCatalog.resource_name(str(k)), int(cost[k])])
+	return ", ".join(parts)
+
+
+func _confirm_resize_gate() -> void:
+	if _resizing_gate_bid <= 0:
+		return
+	var bid := _resizing_gate_bid
+	var new_scale := _resizing_gate_preview_scale
+	var res := construction.resize_gate(bid, new_scale, stockpile, economy)
+	if bool(res.get("ok", false)):
+		_resizing_gate_bid = -1
+		var stored_walls := _store_walls_overlapping_gate(bid, float(res["new_scale"]))
+		sfx.play("build")
+		if hud != null:
+			if stored_walls > 0:
+				hud.set_hint("✅ Đã kéo dài cổng thành x%.2f và cất %d đoạn tường vào Túi đồ [I]!" % [float(res["new_scale"]), stored_walls])
+			else:
+				hud.set_hint("✅ Đã kéo dài cổng thành x%.2f!" % float(res["new_scale"]))
+		_refresh_selected_edit_bar()
+		_auto_save()
+	else:
+		var reason := str(res.get("reason", ""))
+		if hud != null and reason == "insufficient_resources":
+			hud.set_hint("❌ Thiếu tài nguyên để mở rộng cổng: %s" % _format_cost_dict(res.get("cost", {})))
+		_cancel_resize_gate()
+
+
+func _store_walls_overlapping_gate(gate_bid: int, gate_scale: float) -> int:
+	if not construction.buildings.has(gate_bid) or not _building_nodes.has(gate_bid):
+		return 0
+	var gb: Dictionary = construction.buildings[gate_bid]
+	var gn: Node3D = _building_nodes[gate_bid]
+	if not is_instance_valid(gn):
+		return 0
+	var rot_rad := deg_to_rad(float(gb.get("rot", 0)))
+	var right_axis := Vector3(cos(rot_rad), 0.0, -sin(rot_rad)).normalized()
+	var perp_axis := Vector3(-right_axis.z, 0.0, right_axis.x)
+	var half_span := 2.0 * gate_scale
+	var gpos := gn.global_position
+
+	var to_remove: Array[int] = []
+	for wid_v in construction.buildings.keys():
+		var wid := int(wid_v)
+		if wid == gate_bid or wid <= 1:
+			continue
+		var wb: Dictionary = construction.buildings[wid]
+		var wbt := str(wb.get("type", ""))
+		if not wbt.begins_with("wall_"):
+			continue
+		var wpos := BaseGrid.cell_to_world(wb["cell"])
+		if _building_nodes.has(wid) and is_instance_valid(_building_nodes[wid]):
+			wpos = (_building_nodes[wid] as Node3D).global_position
+		var dv := Vector3(wpos.x - gpos.x, 0.0, wpos.z - gpos.z)
+		if absf(dv.dot(perp_axis)) <= 1.5 and absf(dv.dot(right_axis)) <= half_span - 0.1:
+			to_remove.append(wid)
+
+	var stored_cnt := 0
+	var cells_to_refresh: Array[Vector2i] = []
+	for wid in to_remove:
+		if not construction.buildings.has(wid):
+			continue
+		var wcell: Vector2i = construction.buildings[wid]["cell"]
+		var snap := construction.remove_for_inventory(wid)
+		if not snap.is_empty():
+			_cleanup_removed_building_visuals(wid)
+			building_inventory.store_building(str(snap["type"]), int(snap["level"]), snap["paid"])
+			cells_to_refresh.append(wcell)
+			stored_cnt += 1
+	for wc in cells_to_refresh:
+		_refresh_wall_and_neighbors(wc, false)
+	return stored_cnt
+
+
+func _cancel_resize_gate() -> void:
+	if _resizing_gate_bid > 0 and construction.buildings.has(_resizing_gate_bid) and _building_nodes.has(_resizing_gate_bid):
+		var gn: Node3D = _building_nodes[_resizing_gate_bid]
+		if is_instance_valid(gn):
+			gn.scale.x = float(construction.buildings[_resizing_gate_bid].get("gate_scale", 1.0))
+	_resizing_gate_bid = -1
+	if hud != null and _edit_mode:
+		hud.set_hint("")
 
 
 func _on_edit_rotate() -> void:

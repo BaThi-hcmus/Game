@@ -21,6 +21,7 @@ signal edit_store_pressed
 signal edit_repair_pressed
 signal edit_quick_repair_pressed
 signal edit_delete_pressed
+signal edit_resize_gate_pressed
 signal craft_pressed(recipe: String, count: int)
 signal upgrade_unit_pressed(unit_type: int)
 signal upgrade_weapon_pressed(unit_type: int)
@@ -74,6 +75,7 @@ var _edit_bar: PanelContainer
 var _edit_title: Label
 var _edit_desc: Label
 var _select_all_btn: Button
+var _resize_gate_btn: Button
 var _bag_backdrop: ColorRect
 var _bag_panel: PanelContainer
 var _bag_list_vbox: VBoxContainer
@@ -353,7 +355,8 @@ func _ready() -> void:
 	var brep := Button.new(); brep.text = "🔧 Ưu tiên sửa"; UITheme.style_button(brep); brep.pressed.connect(func(): edit_repair_pressed.emit())
 	var bqrep := Button.new(); bqrep.text = "⚡ Sửa gấp (x2)"; UITheme.style_button(bqrep, Color(0.36, 0.28, 0.14), Color(0.90, 0.72, 0.32)); bqrep.pressed.connect(func(): edit_quick_repair_pressed.emit())
 	var bd := Button.new(); bd.text = "🗑️ Xóa [X]"; UITheme.style_button(bd, Color(0.42, 0.16, 0.16), Color(0.88, 0.42, 0.42)); bd.pressed.connect(func(): edit_delete_pressed.emit())
-	eh.add_child(_select_all_btn); eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bst); eh.add_child(brep); eh.add_child(bqrep); eh.add_child(bd)
+	_resize_gate_btn = Button.new(); _resize_gate_btn.text = "↔️ Kéo dài cổng [G]"; UITheme.style_button(_resize_gate_btn, Color(0.18, 0.34, 0.42), Color(0.48, 0.84, 0.96)); _resize_gate_btn.pressed.connect(func(): edit_resize_gate_pressed.emit()); _resize_gate_btn.visible = false
+	eh.add_child(_select_all_btn); eh.add_child(_resize_gate_btn); eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bst); eh.add_child(brep); eh.add_child(bqrep); eh.add_child(bd)
 	ev.add_child(eh)
 	_edit_bar.add_child(ev)
 	add_child(_edit_bar)
@@ -974,7 +977,7 @@ func set_shelter_alarm_ui(active: bool, manual: bool = false) -> void:
 		UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
 
 
-func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "", same_type_count: int = 0, multi_selected: bool = false) -> void:
+func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "", same_type_count: int = 0, multi_selected: bool = false, is_gate: bool = false) -> void:
 	if _edit_btn != null:
 		_edit_btn.text = "🛠️ Đang sửa [Esc]" if active else "🛠️ Chỉnh sửa"
 	if _edit_bar != null:
@@ -984,6 +987,8 @@ func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: 
 				_edit_title.text = selected_title
 			if _edit_desc != null:
 				_edit_desc.text = selected_desc
+			if _resize_gate_btn != null:
+				_resize_gate_btn.visible = is_gate and not multi_selected
 			if _select_all_btn != null:
 				_select_all_btn.visible = same_type_count > 1
 				if multi_selected:

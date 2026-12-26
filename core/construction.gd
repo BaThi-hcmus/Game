@@ -328,3 +328,45 @@ func update(delta: float, stockpile: Stockpile) -> void:
 				if b["type"] == "warehouse":
 					stockpile.warehouse_count += 1
 				completed.emit(id)
+
+
+const GATE_MAX_SCALE := 4.0
+
+
+func gate_resize_cost(id: int, new_scale: float) -> Dictionary:
+	if not buildings.has(id):
+		return {}
+	var b: Dictionary = buildings[id]
+	var bt: String = str(b.get("type", ""))
+	if not bt.begins_with("gate_"):
+		return {}
+	var old_scale: float = float(b.get("gate_scale", 1.0))
+	var clamped_new := clampf(new_scale, old_scale, GATE_MAX_SCALE)
+	var delta := clamped_new - old_scale
+	if delta < 0.05:
+		return {}
+	var lvl := int(b.get("level", 1))
+	var base_cost: Dictionary = COSTS.get(bt, {}).get(lvl, {})
+	var out: Dictionary = {}
+	for k in base_cost.keys():
+		out[k] = maxi(1, int(ceil(float(base_cost[k]) * delta)))
+	return out
+
+
+func resize_gate(id: int, new_scale: float, stockpile: Stockpile, economy: Economy) -> Dictionary:
+	if not buildings.has(id):
+		return {"ok": false, "reason": "not_found"}
+	var b: Dictionary = buildings[id]
+	var bt: String = str(b.get("type", ""))
+	if not bt.begins_with("gate_"):
+		return {"ok": false, "reason": "not_gate"}
+	var old_scale: float = float(b.get("gate_scale", 1.0))
+	var clamped_new := clampf(new_scale, old_scale, GATE_MAX_SCALE)
+	var delta := clamped_new - old_scale
+	if delta < 0.05:
+		return {"ok": false, "reason": "no_change"}
+	var cost := gate_resize_cost(id, clamped_new)
+	if not _pay(cost, stockpile, economy):
+		return {"ok": false, "reason": "insufficient_resources", "cost": cost}
+	b["gate_scale"] = snappedf(clamped_new, 0.05)
+	return {"ok": true, "cost": cost, "old_scale": old_scale, "new_scale": b["gate_scale"]}
