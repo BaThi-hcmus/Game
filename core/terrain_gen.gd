@@ -101,6 +101,17 @@ func quantized_height_at(x: float, z: float) -> float:
 	return _quant_cache[iz * CACHE_W + ix]
 
 
+func walkable_height_at(x: float, z: float) -> float:
+	var h := quantized_height_at(x, z)
+	# Main stone bridge at (0, -30)
+	if absf(x) <= 2.4 and z >= -36.5 and z <= -23.5:
+		return maxf(h, 0.05)
+	# Swamp dock bridge at (180, -39.3)
+	if absf(x - 180.0) <= 3.2 and z >= -46.5 and z <= -32.0:
+		return maxf(h, 0.05)
+	return h
+
+
 func cached_surface_at(x: float, z: float) -> int:
 	if x < float(CACHE_X_MIN) or x > float(CACHE_X_MAX) or z < float(CACHE_Z_MIN) or z > float(CACHE_Z_MAX):
 		return surface_at(x, z)

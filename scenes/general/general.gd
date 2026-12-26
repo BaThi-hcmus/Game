@@ -73,7 +73,7 @@ func step_move(input: Vector2, delta: float) -> void:
 	velocity.x = vel.x
 	velocity.z = vel.z
 	if terrain_ref != null and is_inside_tree():
-		var floor_y := terrain_ref.quantized_height_at(global_position.x, global_position.z) + 0.18
+		var floor_y := terrain_ref.walkable_height_at(global_position.x, global_position.z) + 0.18
 		var on_ground := is_on_floor() or (global_position.y <= floor_y + 0.08 and velocity.y <= 0.0)
 		if not on_ground:
 			velocity.y -= 20.0 * delta
@@ -83,7 +83,7 @@ func step_move(input: Vector2, delta: float) -> void:
 			velocity.y = 0.0
 			global_position.y = floor_y
 		move_and_slide()
-		var after_floor_y := terrain_ref.quantized_height_at(global_position.x, global_position.z) + 0.18
+		var after_floor_y := terrain_ref.walkable_height_at(global_position.x, global_position.z) + 0.18
 		if global_position.y < after_floor_y:
 			global_position.y = after_floor_y
 			if velocity.y < 0.0:

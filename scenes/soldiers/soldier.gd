@@ -254,7 +254,9 @@ func _engage_enemy_dict(target_enemy: Dictionary, delta: float, fallback_anchor:
 
 func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_teleport_general: bool = true) -> void:
 	var cur_pos := global_position if is_inside_tree() else position
-	var diff := Vector3(dest.x - cur_pos.x, 0.0, dest.z - cur_pos.z)
+	# Route across nearest river bridge if cur_pos and dest are on opposite banks
+	var effective_dest := _route_via_river_bridge(cur_pos, dest)
+	var diff := Vector3(effective_dest.x - cur_pos.x, 0.0, effective_dest.z - cur_pos.z)
 	if diff.length() <= 0.15:
 		velocity = Vector3.ZERO
 		_stuck_timer = 0.0
@@ -276,7 +278,7 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_tele
 		if terrain_ref != null and cur_pos.z > -90.0:
 			velocity.y = 0.0
 			var nxt := Vector3(cur_pos.x + hvel.x * delta, 0.0, cur_pos.z + hvel.z * delta)
-			nxt.y = terrain_ref.quantized_height_at(nxt.x, nxt.z) + 0.18
+			nxt.y = terrain_ref.walkable_height_at(nxt.x, nxt.z) + 0.18
 			global_position = nxt
 		else:
 			if not is_on_floor():
@@ -290,13 +292,47 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_tele
 	var after_pos := global_position if is_inside_tree() else position
 	_stuck_timer += delta
 	if _stuck_timer >= STUCK_WINDOW:
-		if is_inside_tree() and allow_teleport_general and after_pos.distance_to(_stuck_anchor) < STUCK_MIN_DIST and after_pos.distance_to(general_pos) > 10.0:
+		if is_inside_tree() and allow_teleport_general and after_pos.distance_to(_stuck_anchor) < STUCK_MIN_DIST and after_pos.distance_to(general_pos) > 22.0:
 			global_position = general_pos + Vector3(1.0, 0.5, 1.0)
-		elif is_inside_tree() and not allow_teleport_general and after_pos.distance_to(_stuck_anchor) < STUCK_MIN_DIST and after_pos.distance_to(dest) > 4.0:
-			var step_nudge := (dest - after_pos).normalized() * minf(6.0, after_pos.distance_to(dest) * 0.5)
-			global_position += Vector3(step_nudge.x, 1.0, step_nudge.z)
+		elif is_inside_tree() and not allow_teleport_general and after_pos.distance_to(_stuck_anchor) < STUCK_MIN_DIST and after_pos.distance_to(effective_dest) > 4.0:
+			var step_nudge := (effective_dest - after_pos).normalized() * minf(2.5, after_pos.distance_to(effective_dest) * 0.5)
+			global_position += Vector3(step_nudge.x, 0.5, step_nudge.z)
 		_stuck_timer = 0.0
 		_stuck_anchor = after_pos
+
+
+static func _on_bridge_surface(px: float, pz: float) -> bool:
+	if absf(px) <= 3.2 and pz >= -36.5 and pz <= -23.5:
+		return true
+	if absf(px - 180.0) <= 3.5 and pz >= -46.5 and pz <= -32.0:
+		return true
+	return false
+
+
+func _route_via_river_bridge(cur_pos: Vector3, dest: Vector3) -> Vector3:
+	var rz_cur := -30.0 + 12.0 * sin(cur_pos.x * 0.03)
+	var rz_dst := -30.0 + 12.0 * sin(dest.x * 0.03)
+	var side_cur := cur_pos.z - rz_cur
+	var side_dst := dest.z - rz_dst
+	# Pick nearest bridge (main bridge at x=0, z=-30 or swamp bridge at x=180, z=-39.3)
+	var br_main := Vector3(0.0, 0.0, -30.0)
+	var br_swamp := Vector3(180.0, 0.0, -39.3)
+	var br := br_main if cur_pos.distance_to(br_main) <= cur_pos.distance_to(br_swamp) else br_swamp
+	var on_br := _on_bridge_surface(cur_pos.x, cur_pos.z)
+	if not on_br and side_cur * side_dst >= 0.0:
+		return dest
+	# When crossing (or on the bridge and still needing to reach the opposite bank), march straight down bridge centerline to exit_z
+	var going_north := dest.z < rz_dst
+	var exit_z := br.z + (-8.0 if going_north else 8.0)
+	var entry_z := br.z + (8.0 if going_north else -8.0)
+	if on_br:
+		if (going_north and cur_pos.z <= exit_z + 1.0) or (not going_north and cur_pos.z >= exit_z - 1.0):
+			return dest
+		return Vector3(br.x, 0.0, exit_z)
+	# Approaching bridge from land: align to bridge centerline within corridor, then march straight across
+	if absf(cur_pos.x - br.x) <= 2.4 and absf(cur_pos.z - br.z) <= 10.0:
+		return Vector3(br.x, 0.0, exit_z)
+	return Vector3(br.x, 0.0, entry_z)
 
 
 func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist: float) -> bool:
@@ -304,16 +340,16 @@ func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist
 		return false
 	var p := cur_pos + cand_dir * dist
 	if terrain_ref.cached_surface_at(p.x, p.z) == TerrainGen.Surface.WATER:
-		if absf(p.x) > 3.6 or p.z < -33.0 or p.z > -27.0:
+		if not _on_bridge_surface(p.x, p.z):
 			return true
-	var dh := terrain_ref.quantized_height_at(p.x, p.z) - cur_h
+	var dh := terrain_ref.walkable_height_at(p.x, p.z) - cur_h
 	return dh > 1.25
 
 
 func _ram_is_jumpable_step(cur_pos: Vector3, dir: Vector3) -> bool:
 	if terrain_ref == null or dir.length_squared() < 0.0001:
 		return false
-	var cur_h := terrain_ref.quantized_height_at(cur_pos.x, cur_pos.z)
+	var cur_h := terrain_ref.walkable_height_at(cur_pos.x, cur_pos.z)
 	var p := cur_pos + dir * 1.1
 	var dh := terrain_ref.quantized_height_at(p.x, p.z) - cur_h
 	return dh >= 0.45 and dh <= 1.25
@@ -326,7 +362,7 @@ func _ram_steer_around_obstacles(cur_pos: Vector3, dir: Vector3, delta: float) -
 		_steer_timer = maxf(0.0, _steer_timer - delta)
 		if _cached_steer_dir.length_squared() > 0.0001:
 			return _cached_steer_dir
-	var cur_h := terrain_ref.quantized_height_at(cur_pos.x, cur_pos.z)
+	var cur_h := terrain_ref.walkable_height_at(cur_pos.x, cur_pos.z)
 	if not _is_dir_blocked_ram(cur_pos, cur_h, dir, 1.6):
 		_cached_steer_dir = Vector3.ZERO
 		return dir

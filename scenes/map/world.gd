@@ -415,7 +415,7 @@ func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
 func _ground_y(x: float, z: float) -> float:
 	if _tgen == null:
 		return 0.0
-	return _tgen.quantized_height_at(x, z)
+	return _tgen.walkable_height_at(x, z)
 
 
 func _spawn_chests() -> void:
@@ -3252,15 +3252,15 @@ func _spawn_rich_world_props() -> void:
 		deck_sb.collision_layer = 1
 		var deck_col := CollisionShape3D.new()
 		var deck_box := BoxShape3D.new()
-		deck_box.size = Vector3(8.0, 0.35, 3.0)
+		deck_box.size = Vector3(13.0, 0.35, 3.4)
 		deck_col.shape = deck_box
-		deck_col.position.y = 0.175
+		deck_col.position.y = -0.16
 		deck_sb.add_child(deck_col)
 		var deck_mi := MeshInstance3D.new()
 		var deck_mesh := BoxMesh.new()
-		deck_mesh.size = Vector3(8.0, 0.35, 3.0)
+		deck_mesh.size = Vector3(13.0, 0.35, 3.4)
 		deck_mi.mesh = deck_mesh
-		deck_mi.position.y = 0.175
+		deck_mi.position.y = -0.12
 		var deck_mat := StandardMaterial3D.new()
 		deck_mat.albedo_color = Color(0.52, 0.50, 0.48)
 		deck_mi.material_override = deck_mat
