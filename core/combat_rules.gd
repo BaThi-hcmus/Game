@@ -116,3 +116,30 @@ static func pick_target(soldier: Dictionary, command: int, general_pos: Vector3,
 			best_id = eid
 
 	return best_id
+
+
+static func directional_armor_multiplier(attacker_pos: Vector3, target_pos: Vector3, target_facing: Vector3) -> float:
+	var flat_facing := Vector2(target_facing.x, target_facing.z)
+	if flat_facing.length_squared() < 0.00001:
+		flat_facing = Vector2(0.0, -1.0)
+	else:
+		flat_facing = flat_facing.normalized()
+
+	var to_attacker := Vector2(attacker_pos.x - target_pos.x, attacker_pos.z - target_pos.z)
+	if to_attacker.length_squared() < 0.00001:
+		return 0.2
+	to_attacker = to_attacker.normalized()
+
+	var dot_val := clampf(flat_facing.dot(to_attacker), -1.0, 1.0)
+	var angle_deg := rad_to_deg(acos(dot_val))
+	if angle_deg <= 60.0 + 0.0001:
+		return 0.2
+	if angle_deg <= 135.0 + 0.0001:
+		return 1.0
+	return 1.25
+
+
+static func damage_with_direction(base: int, level: int, attacker_type: int, target_type: int, weapon: int, dir_mult: float) -> int:
+	var w_mult: float = 1.0 + 0.1 * float(maxi(0, weapon))
+	var raw: float = float(base) * level_multiplier(level) * w_mult * counter_multiplier(attacker_type, target_type) * dir_mult
+	return maxi(1, int(floor(raw + 0.5)))

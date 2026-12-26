@@ -213,10 +213,8 @@ Các AC dưới đây dùng lính cấp 1, không vũ khí, không giáp (`confi
 - **AC46.2:** Given thợ rèn vào bến và còn sống, tướng còn sống, Then thắng.
 - **AC46.3 (tay):** người chơi thử thắng được ải bằng ít nhất 3 cách khác nhau.
 
-## 11. Chỗ chưa chốt
+## 11. Quy tắc bổ sung đã chốt
 
-AI không tự đoán các mục này, phải hỏi chủ dự án.
-
-- Đội đi cùng tướng (`Role.EXPEDITION`) khi vào ải có dùng lại 3 lệnh Tiến, Thủ, Rút (`CombatRules.Command`) không, hay chuyển hẳn sang cơ chế Kế hoạch / Triển khai của ải.
-- Ải mở khóa từ đâu trong game (ví dụ từ Bản đồ chiến lược `[M]` hay NPC/công trình tại trại), và thắng rồi có chơi lại để lấy thưởng được không.
-- Phần thưởng thêm ngoài thỏi sắt (ví dụ giảm giá nâng cấp ở Lò rèn / Tab `Rèn & Quân`).
+- **Điều khiển trong ải:** Khi vào ải, các đội tuân theo cơ chế **Kế hoạch / Triển khai** của ải; không dùng lệnh **Tiến** (`ADVANCE`) và **Thủ** (`HOLD`), nhưng vẫn có thể dùng lệnh **Rút** (`RETREAT`).
+- **Mở khóa & chơi lại:** Ải được **mở khóa từ đầu**. Sau khi đánh xong ải sẽ có **thời gian hồi ải** (cooldown) trước khi có thể vào đánh lại.
+- **Phần thưởng:** Tạm thời chỉ thưởng **10 thỏi sắt** (như mục 8), chưa có phần thưởng giảm giá hay phụ thêm.

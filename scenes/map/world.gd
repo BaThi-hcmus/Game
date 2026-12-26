@@ -24,6 +24,7 @@ var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
 var tactical_hud: TacticalHUD = null
 var strategic_map: StrategicMap = null
+var _swamp_region: SwampRegion = null
 var was_in_camp: bool = true
 
 @onready var general: General = get_node_or_null("General")
@@ -260,6 +261,9 @@ func _ready() -> void:
 	_init_terrain()
 	if general != null:
 		general.position = Vector3(0, _ground_y(0, 6.0) + 0.2, 6.0)
+	_swamp_region = SwampRegion.new()
+	add_child(_swamp_region)
+	_swamp_region.setup(_tgen, general, _soldier_nodes, stockpile, sfx, strategic_map, hud)
 	_spawn_camps()
 	_spawn_environment_models()
 	_spawn_initial_army()
@@ -294,7 +298,7 @@ func _init_terrain() -> void:
 	construction.grid.set_owned_plots(territory_system.owned_plots)
 	_tview = TerrainView.new()
 	add_child(_tview)
-	_tview.build(_tgen)
+	_tview.build(_tgen, -200, 280, -220, 220)
 	_rebuild_owned_territory_borders()
 
 
@@ -506,6 +510,8 @@ func _physics_process(delta: float) -> void:
 					if hit_e.unit_state.is_down():
 						hit_e.visible = false
 						sfx.play_3d("monster_die", hit_e.global_position, 140)
+				elif _swamp_region != null and _swamp_region.has_target(hit_id_atk):
+					_swamp_region.apply_hit(hit_id_atk, General.BASE_DAMAGE, general.global_position, 0)
 	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _drag_wall_start.x > -9000 and _placing_type.begins_with("wall_"):
 		_confirm_drag_walls(_drag_wall_start, _hovered_grid_cell())
 		_drag_wall_start = Vector2i(-9999, -9999)
@@ -758,6 +764,8 @@ func _gather_enemy_dicts() -> Array:
 				"is_raider": true,
 				"power": Power.enemy_power(re.kind_name) * re.elite_mul,
 			})
+	if _swamp_region != null:
+		arr.append_array(_swamp_region.gather_enemy_dicts())
 	return arr
 
 
@@ -793,6 +801,21 @@ func _gather_player_dicts() -> Array:
 func _on_soldier_attacked(target_id: int, amount: int) -> void:
 	var e := _find_enemy_by_id(target_id)
 	if e == null:
+		if _swamp_region != null and _swamp_region.has_target(target_id):
+			var spos := general.global_position if general != null else Vector3.ZERO
+			var sid := 0
+			for s in _soldier_nodes:
+				if s.current_target_id == target_id:
+					spos = s.global_position
+					sid = s.unit_state.id
+					CombatFX.play_anim(s, "attack", true)
+					if s.unit_state.type == CombatRules.UnitType.ARCHER:
+						sfx.play_3d("bow", s.global_position, 70)
+					else:
+						_play_swing_fx(s)
+						sfx.play_3d("sword", s.global_position, 65)
+					break
+			_swamp_region.apply_hit(target_id, amount, spos, sid)
 		return
 	var attacker_pos := general.global_position if general != null else e.global_position
 	for s in _soldier_nodes:
@@ -927,8 +950,8 @@ func _revive_all_soldiers(force_reposition_all_in_camp: bool = false) -> void:
 				spawn_p = general.global_position + Vector3(cos(ang) * 2.5, 0.0, sin(ang) * 2.5)
 			else:
 				spawn_p = command_center.garrison_slot_pos(gar_i, s.unit_state.type, CAMP_CENTER)
-			spawn_p.x = clampf(spawn_p.x, -185.0, 185.0)
-			spawn_p.z = clampf(spawn_p.z, -205.0, 65.0)
+			spawn_p.x = clampf(spawn_p.x, -185.0, 268.0)
+			spawn_p.z = clampf(spawn_p.z, -205.0, 208.0)
 			spawn_p.y = _ground_y(spawn_p.x, spawn_p.z) + 0.25
 			s.global_position = spawn_p
 			s.velocity = Vector3.ZERO
@@ -943,8 +966,8 @@ func _clamp_body_above_ground(body: CharacterBody3D) -> void:
 	if body == null or not is_instance_valid(body) or not body.is_inside_tree():
 		return
 	var p := body.global_position
-	var clamped_x := clampf(p.x, -188.0, 188.0)
-	var clamped_z := clampf(p.z, -208.0, 68.0)
+	var clamped_x := clampf(p.x, -188.0, 270.0)
+	var clamped_z := clampf(p.z, -208.0, 210.0)
 	var fy := _ground_y(clamped_x, clamped_z)
 	if p.x != clamped_x or p.z != clamped_z or p.y < fy - 0.30:
 		body.global_position = Vector3(clamped_x, fy + 0.18, clamped_z)
@@ -3969,7 +3992,7 @@ func _refresh_lieutenant_badges() -> void:
 
 
 func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 0, -1)) -> Vector3:
-	var p := Vector3(clampf(pos.x, -196.0, 196.0), 0.0, clampf(pos.z, -216.0, 152.0))
+	var p := Vector3(clampf(pos.x, -196.0, 270.0), 0.0, clampf(pos.z, -216.0, 210.0))
 	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
 	fdir = fdir.normalized() if fdir.length_squared() > 0.001 else Vector3(0, 0, -1)
 	var is_valid := func(cand: Vector3) -> bool:
@@ -3984,8 +4007,8 @@ func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 
 		return p
 	for step_r in [1.5, 3.0, 4.5, 6.0]:
 		var back: Vector3 = p - fdir * step_r
-		back.x = clampf(back.x, -196.0, 196.0)
-		back.z = clampf(back.z, -216.0, 152.0)
+		back.x = clampf(back.x, -196.0, 270.0)
+		back.z = clampf(back.z, -216.0, 210.0)
 		if is_valid.call(back):
 			back.y = _ground_y(back.x, back.z) + 0.2
 			return back
@@ -5908,7 +5931,7 @@ func _apply_all_owned_territory_flattening(dirty_rect: Rect2 = Rect2()) -> void:
 		if dirty_rect.has_area():
 			_tview.rebuild_chunks_in_rect(_tgen, dirty_rect)
 		else:
-			_tview.rebuild(_tgen)
+			_tview.rebuild(_tgen, -200, 280, -220, 220)
 
 	# Clear decorative wild trees/rocks/bushes inside all owned flattened plots
 	for i in range(_env_props.size() - 1, -1, -1):

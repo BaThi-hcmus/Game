@@ -2,7 +2,7 @@ class_name CombatFX
 extends Node
 
 
-const _LOOP_ANIMS := ["idle", "idle-loop", "walk", "walk-loop", "carry_walk", "work"]
+const _LOOP_ANIMS := ["idle", "idle-loop", "walk", "walk-loop", "carry_walk", "work", "sleep"]
 const _NON_INTERRUPT_ANIMS := ["attack", "chop", "mine", "down"]
 
 

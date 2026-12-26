@@ -1,6 +1,6 @@
 {
   "seed": 20261223,
-  "map": {"x_min": -200, "x_max": 200, "z_min": -220, "z_max": 155, "border": 10},
+  "map": {"x_min": -200, "x_max": 280, "z_min": -220, "z_max": 220, "border": 10},
   "city": {"half_size": 20},
   "camps": {
     "camp_1": {"center": [-18, -96]},

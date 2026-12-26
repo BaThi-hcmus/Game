@@ -121,6 +121,23 @@ class MapCanvas extends Control:
 			return
 		var sc := base_scale() * zoom
 
+		# 1. Swamp Region overlay on real world map (Far East across the river)
+		var sw_center := world_to_screen(SwampTerrain.WORLD_CENTER)
+		var sw_rad := 48.0 * sc
+		draw_circle(sw_center, sw_rad, Color(0.20, 0.17, 0.11, 0.35))
+		draw_arc(sw_center, sw_rad, 0.0, TAU, 32, Color(0.35, 0.65, 0.35, 0.55), 1.5)
+		# Huge Bamboo Forest (West) & Rocky Outcrop (East)
+		var bam_tl := world_to_screen(Vector3(105, 0, 25))
+		var bam_br := world_to_screen(Vector3(148, 0, 125))
+		draw_rect(Rect2(bam_tl, bam_br - bam_tl).abs(), Color(0.14, 0.42, 0.16, 0.28), true)
+		var rock_tl := world_to_screen(Vector3(215, 0, 30))
+		var rock_br := world_to_screen(Vector3(258, 0, 115))
+		draw_rect(Rect2(rock_tl, rock_br - rock_tl).abs(), Color(0.45, 0.45, 0.42, 0.30), true)
+		# River Bridge, Dock, Dam on tributary stream, Center Mound
+		draw_circle(world_to_screen(SwampTerrain.WORLD_BRIDGE_POS), 5.5, Color(0.75, 0.55, 0.25))
+		draw_circle(world_to_screen(SwampTerrain.world_dam_pos()), 4.5, Color(0.65, 0.35, 0.18))
+		draw_circle(sw_center, 5.5, Color(0.95, 0.85, 0.25))
+
 		# 1. Buildings (Walls, Gates, Town Hall, Watchtowers)
 		for b_info in owner_map._draw_buildings:
 			var bp: Vector3 = b_info["pos"]
@@ -377,14 +394,43 @@ func _ready() -> void:
 	add_child(_panel)
 
 
+var swamp_mode: bool = false
+var swamp_action_type: int = TeamPlan.ActionType.BO_TRI
+
+
+func set_swamp_mode(enabled: bool) -> void:
+	swamp_mode = enabled
+
+
+func set_swamp_action(action: int) -> void:
+	swamp_action_type = action
+
+
+func create_swamp_plan(
+	squad_id: int,
+	has_wait: bool,
+	wait_pos: Vector3,
+	target_pos: Vector3,
+	target_id: int = -1,
+	lure_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
+) -> TeamPlan:
+	var plan := TeamPlan.new(squad_id)
+	plan.set_plan(swamp_action_type, has_wait, wait_pos, target_pos, target_id, lure_dir)
+	return plan
+
+
 func open_map() -> void:
 	visible = true
+	if swamp_mode:
+		Engine.time_scale = 0.2
 	if _canvas != null:
 		_canvas.queue_redraw()
 
 
 func close_map() -> void:
 	visible = false
+	if swamp_mode:
+		Engine.time_scale = 1.0
 	clear_pending_order()
 	closed.emit()
 
