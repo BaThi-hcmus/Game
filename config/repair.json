@@ -1,9 +1,9 @@
 {
   "builder_cost": 40,
   "builders_by_hall": {
-    "1": 4,
-    "2": 8,
-    "3": 12
+    "1": 2,
+    "2": 3,
+    "3": 4
   },
   "rate_exponent": 0.85,
   "level_factor_step": 0.5,

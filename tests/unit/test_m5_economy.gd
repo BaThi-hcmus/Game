@@ -37,11 +37,11 @@ func test_ac10_1_2_3_recruit_rules() -> void:
 	var eco2 := Economy.new(49, 0)
 	assert_false(Barracks.recruit(CombatRules.UnitType.INFANTRY, eco2, army), "AC10.2: Cannot recruit with 49 gold")
 
-	var eco3 := Economy.new(1000, 0)
+	var eco3 := Economy.new(2500, 0)
 	var full_army := Army.new()
-	for i in range(30):
+	for i in range(Army.MAX_SOLDIERS):
 		full_army.add_unit(CombatRules.UnitType.INFANTRY)
-	assert_false(Barracks.recruit(CombatRules.UnitType.INFANTRY, eco3, full_army), "AC10.3: Cannot recruit at 30 soldiers")
+	assert_false(Barracks.recruit(CombatRules.UnitType.INFANTRY, eco3, full_army), "AC10.3: Cannot recruit at MAX_SOLDIERS (40)")
 
 
 func test_ac11_1_2_upgrade_rules() -> void:

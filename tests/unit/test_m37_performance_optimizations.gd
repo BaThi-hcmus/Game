@@ -75,11 +75,11 @@ func test_ac85_debounced_autosave_batches_rapid_stockpile_and_gold_changes() -> 
 func test_ac85_flush_hooks_for_raid_end_close_request_and_exit_tree() -> void:
 	var w := _spawn_test_world()
 
-	# 1. Immediate flush on _conclude_active_raid
+	# 1. Immediate flush on _conclude_active_raid (note: winning raid also grants +15 material bonus capped by storage)
 	w.stockpile.add_stored("stone", 17, true)
-	var expected_stone := w.stockpile.stored("stone")
 	assert_true(w._save_dirty, "Dirty after stone change")
 	w._conclude_active_raid(true)
+	var expected_stone := w.stockpile.stored("stone")
 	assert_false(w._save_dirty, "Raid conclusion must flush immediately")
 	assert_eq(w._save_flush_count, 1, "Raid conclusion performed 1 immediate flush")
 	var res_raid := SaveData.read(TEST_SAVE_PATH)
@@ -311,9 +311,7 @@ func test_ac90_merged_wall_meshes_shadow_splits_and_prop_culling() -> void:
 	assert_eq(w._sun_light.directional_shadow_mode, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "Sun uses 2-split shadows")
 	assert_lte(w._sun_light.directional_shadow_max_distance, 60.0, "Sun shadow distance capped <= 60m")
 
-	assert_gt(w._clouds.size(), 0, "Clouds exist")
-	for c in w._clouds:
-		assert_eq(c.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Clouds do not cast shadows")
+	assert_eq(w._clouds.size(), 0, "OPT-02: Alpha cloud meshes removed to eliminate sky overdraw")
 
 	assert_gt(w._small_deco_props.size(), 0, "Small decorative props tracked")
 	for dp in w._small_deco_props:
@@ -402,8 +400,9 @@ func test_ac92_combat_fx_and_arrow_pools_reuse_nodes_and_graphics_preset_toggles
 	for dp in w._small_deco_props:
 		if is_instance_valid(dp):
 			assert_false(dp.visible, "Low preset hides small decorative grass/flowers")
-	for rn in w._res_nodes:
-		if is_instance_valid(rn):
+	for rn_d in w._resource_nodes:
+		var rn: Node3D = rn_d.get("node")
+		if is_instance_valid(rn) and int(rn_d.get("remaining", 1)) > 0:
 			assert_true(rn.visible, "Low preset keeps resource trees/mines visible")
 
 	w.apply_graphics_preset("medium")
@@ -421,6 +420,10 @@ func test_ac92_combat_fx_and_arrow_pools_reuse_nodes_and_graphics_preset_toggles
 
 func test_ac93_demand_rate_worker_dispatch_and_indoor_resting() -> void:
 	var w := _spawn_test_world()
+	# Reset mastery to 1.0x baseline so 9-woodcutter / 6-miner unit demand math is deterministic
+	w.worker_mastery_mul = {"woodcutter": 1.0, "miner": 1.0, "builder": 1.0}
+	w.worker_mastery_level = {"woodcutter": 1, "miner": 1, "builder": 1}
+	w._sync_worker_mastery_systems()
 	# Ensure 9 woodcutters and 6 miners exist for deterministic testing
 	while w._woodcutters.size() < 9:
 		var wc_n := Node3D.new()
@@ -609,10 +612,13 @@ func test_wall_lv3_upgrade_and_walkway_safe_auto_tiling() -> void:
 		var b: Dictionary = w.construction.buildings[cid]
 		w._spawn_building_visual(cid, b["type"], w._placement_world_pos(b["type"], b["cell"], b["rot"]), b["rot"], b["level"])
 
-	# Center has N, S, E, W => cross (4-way open walkway)
+	# Center has N, S, E, W => cross (4-way open walkway), batched into plot-level ArrayMesh
 	var n_center: Node3D = w._building_nodes[ids["center"]]
 	assert_eq(str(n_center.get_meta("wall_shape", "")), "cross", "4-way center uses open cross walkway")
-	assert_not_null(n_center.get_node_or_null("MergedWallMesh"), "Cross uses MergedWallMesh")
+	var center_plot := TerritorySystem.cell_to_plot(cells["center"])
+	assert_true(w._wall_lv3_plot_meshes.has(center_plot), "Plot-level merged Lv3 wall MeshInstance3D created")
+	var plot_mi: MeshInstance3D = w._wall_lv3_plot_meshes[center_plot]
+	assert_not_null(plot_mi.mesh, "Plot-level Lv3 wall ArrayMesh committed")
 
 	# North (14, 13) has S (center) and E (15, 13) => L-corner opening S+E => 270 deg
 	var n_north: Node3D = w._building_nodes[ids["n"]]

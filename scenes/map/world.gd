@@ -93,12 +93,31 @@ var _clouds: Array[MeshInstance3D] = []
 var _small_deco_props: Array[Node3D] = []
 var graphics_preset: String = "medium"
 const ARROW_POOL_SIZE := 20
+const MAX_ACTIVE_RAIDERS := 14
+const MAX_WOODCUTTERS := 4
+const MAX_MINERS := 5
+const MAX_BUILDERS := 4
+const MAX_MASTERY_LEVEL := 4
+const MASTERY_LEVEL_MULS := {1: 1.0, 2: 1.5, 3: 2.25, 4: 3.0}
+const MASTERY_UPGRADE_COSTS := {2: 90, 3: 160, 4: 260}
+var worker_mastery_mul: Dictionary = {"woodcutter": 1.0, "miner": 1.0, "builder": 1.0}
+var worker_mastery_level: Dictionary = {"woodcutter": 1, "miner": 1, "builder": 1}
 var _arrow_pool: Array[Node3D] = []
 var _arrow_tweens: Array = []
 var _arrow_pool_idx: int = 0
 static var _baked_wall_meshes: Dictionary = {}
 static var _baked_wall_junction_meshes: Dictionary = {}
 static var _baked_wall_lv3_cross_mesh: ArrayMesh = null
+static var _wall_lv3_submeshes: Dictionary = {}
+static var _canonical_wall_lv3_mats: Dictionary = {}
+var _wall_lv3_plot_meshes: Dictionary = {}
+var _dirty_wall_lv3_plots: Dictionary = {}
+var _bulk_wall_batching: bool = false
+var _cached_raid_target_bldgs: Array = []
+var _cached_raid_bldg_by_id: Dictionary = {}
+var _raid_bldgs_dirty: bool = true
+var _pending_capped_groups: Array[Dictionary] = []
+var _sky_initialized: bool = false
 var _next_enemy_id: int = 100
 var _next_civ_uid: int = 1
 var _current_user: String = "Khách"
@@ -270,6 +289,8 @@ func _init_terrain() -> void:
 			_wcfg = parsed
 	_tgen = TerrainGen.new(_wcfg, int(_wcfg.get("seed", 20261223)))
 	_tgen.set_owned_plots(territory_system.owned_plots)
+	if general != null:
+		general.terrain_ref = _tgen
 	construction.grid.set_owned_plots(territory_system.owned_plots)
 	_tview = TerrainView.new()
 	add_child(_tview)
@@ -288,7 +309,9 @@ func _spawn_environment_models() -> void:
 	_attach_raider_wall_collider(1, th, "town_hall")
 	_place_glb("res://assets/models/camp_fire.glb", Vector3(5.5, 0, -3.5))
 	_place_glb("res://assets/models/camp_banner.glb", Vector3(0, 0, -7.0))
-	_place_glb("res://assets/models/boss_lair.glb", Vector3(0, _ground_y(0, -170), -170.0))
+	var bl_lair := _place_glb("res://assets/models/boss_lair.glb", Vector3(0, _ground_y(0, -170), -170.0))
+	if bl_lair != null:
+		_configure_prop_culling(bl_lair, false, 95.0)
 	_build_monster_fortresses()
 	_spawn_rich_world_props()
 
@@ -313,6 +336,7 @@ func _create_soldier(u: UnitState) -> void:
 	s.add_child(col)
 	s.collision_layer = 4
 	s.collision_mask = 1
+	s.terrain_ref = _tgen
 	s.setup(u)
 	var model_path := "res://assets/models/soldier_infantry.glb"
 	if u.type == CombatRules.UnitType.ARCHER:
@@ -369,6 +393,9 @@ func _add_enemy_to_camp(camp: EnemyCamp, kind: String, pos: Vector3) -> void:
 	e.add_child(col)
 	e.collision_layer = 8
 	e.collision_mask = 1 | 16
+	e.terrain_ref = _tgen
+	e.grid_ref = construction.grid
+	e.territory_ref = territory_system
 	e.setup(_next_enemy_id, kind, pos)
 	_next_enemy_id += 1
 	var model_path := "res://assets/models/enemy_melee.glb"
@@ -425,6 +452,8 @@ func _spawn_resource_nodes() -> void:
 		elif item["type"] == "iron_ore":
 			model_path = "res://assets/models/resource_iron.glb"
 		var n := _place_glb(model_path, pos)
+		if n != null:
+			_configure_prop_culling(n, false, 95.0)
 		_add_box_collider(n, Vector3(1.2, 2.5, 1.2))
 		_resource_nodes.append({"type": item["type"], "pos": pos, "remaining": item["remaining"], "node": n})
 
@@ -727,7 +756,7 @@ func _gather_enemy_dicts() -> Array:
 				"type": re.unit_state.type,
 				"returning": false,
 				"is_raider": true,
-				"power": Power.enemy_power(re.kind_name),
+				"power": Power.enemy_power(re.kind_name) * re.elite_mul,
 			})
 	return arr
 
@@ -1056,14 +1085,52 @@ func _on_buy_sawmill() -> void:
 	_on_select_building("sawmill")
 
 
+func effective_worker_mul(kind: String) -> float:
+	var lvl := clampi(int(worker_mastery_level.get(kind, 1)), 1, MAX_MASTERY_LEVEL)
+	var lvl_mul := float(MASTERY_LEVEL_MULS.get(lvl, 1.0))
+	return maxf(maxf(1.0, float(worker_mastery_mul.get(kind, 1.0))), lvl_mul)
+
+
+func _sync_worker_mastery_systems() -> void:
+	if repair_system != null:
+		repair_system.builder_mastery_mul = effective_worker_mul("builder")
+
+
+func _try_upgrade_worker_mastery(kind: String, vn_name: String, cap_cnt: int) -> void:
+	var cur_mul := effective_worker_mul(kind)
+	var nxt_lvl := -1
+	for lv in [2, 3, 4]:
+		if float(MASTERY_LEVEL_MULS[lv]) > cur_mul + 0.01:
+			nxt_lvl = lv
+			break
+	if nxt_lvl < 0:
+		if hud != null:
+			hud.set_hint("Đã đạt tối đa %d %s & Tinh Thông tối đa (Hiệu suất x%.2f)!" % [cap_cnt, vn_name, cur_mul])
+		return
+	var ucost := int(MASTERY_UPGRADE_COSTS.get(nxt_lvl, 160))
+	if economy.spend(ucost):
+		worker_mastery_level[kind] = nxt_lvl
+		worker_mastery_mul[kind] = maxf(float(worker_mastery_mul.get(kind, 1.0)), float(MASTERY_LEVEL_MULS[nxt_lvl]))
+		_sync_worker_mastery_systems()
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("⚡ Đã nâng Tinh Thông %s lên Cấp %d (Sản lượng/Tốc độ x%.2f với %d thợ)!" % [vn_name, nxt_lvl, effective_worker_mul(kind), cap_cnt])
+		_auto_save()
+	elif hud != null:
+		hud.set_hint("Đã đủ %d %s — Cần %d Vàng để nâng Tinh Thông lên Cấp %d (x%.2f)!" % [cap_cnt, vn_name, ucost, nxt_lvl, float(MASTERY_LEVEL_MULS[nxt_lvl])])
+
+
 func _on_buy_woodcutter() -> void:
+	if _woodcutters.size() >= MAX_WOODCUTTERS:
+		_try_upgrade_worker_mastery("woodcutter", "Tiều phu", MAX_WOODCUTTERS)
+		return
 	if economy.spend(30):
 		var spawn_p := _get_dropoff_pos("sawmill") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
 		spawn_p.y = _ground_y(spawn_p.x, spawn_p.z)
 		var wc := _place_glb("res://assets/models/woodcutter.glb", spawn_p)
 		_woodcutters.append(_make_worker_dict(wc, "wood"))
 		sfx.play("gold")
-		if hud != null: hud.set_hint("Đã thuê thêm 1 Tiều phu!")
+		if hud != null: hud.set_hint("Đã thuê thêm 1 Tiều phu (%d/%d)!" % [_woodcutters.size(), MAX_WOODCUTTERS])
 		_auto_save()
 	elif hud != null:
 		hud.set_hint("Thiếu vàng (cần 30 Vàng)!")
@@ -1142,19 +1209,19 @@ func _step_consumption_rates(delta: float) -> void:
 func compute_needed_workers(kind: String, total_workers: int) -> int:
 	if total_workers <= 0 or stockpile == null:
 		return 0
-	const CARRY_PER_TRIP := 5.0
 	const AVG_TRIP_SEC := 10.0
+	var carry_per_trip := 5.0 * effective_worker_mul(kind)
 	var cap := stockpile.capacity()
 	if kind == "woodcutter":
 		var deficit := maxi(0, cap - stockpile.stored("wood"))
 		if deficit == 0:
 			return 0
 		var rate := float(_consume_rate_per_sec.get("wood", 0.0))
-		return clampi(int(ceil((float(deficit) + rate * AVG_TRIP_SEC) / CARRY_PER_TRIP)), 1, total_workers)
+		return clampi(int(ceil((float(deficit) + rate * AVG_TRIP_SEC) / carry_per_trip)), 1, total_workers)
 	var d_stone := maxi(0, cap - stockpile.stored("stone"))
 	var d_iron := maxi(0, cap - stockpile.stored("iron_ore"))
-	var n_stone := 0 if d_stone == 0 else int(ceil((float(d_stone) + float(_consume_rate_per_sec.get("stone", 0.0)) * AVG_TRIP_SEC) / CARRY_PER_TRIP))
-	var n_iron := 0 if d_iron == 0 else int(ceil((float(d_iron) + float(_consume_rate_per_sec.get("iron_ore", 0.0)) * AVG_TRIP_SEC) / CARRY_PER_TRIP))
+	var n_stone := 0 if d_stone == 0 else int(ceil((float(d_stone) + float(_consume_rate_per_sec.get("stone", 0.0)) * AVG_TRIP_SEC) / carry_per_trip))
+	var n_iron := 0 if d_iron == 0 else int(ceil((float(d_iron) + float(_consume_rate_per_sec.get("iron_ore", 0.0)) * AVG_TRIP_SEC) / carry_per_trip))
 	return clampi(n_stone + n_iron, 0, total_workers)
 
 
@@ -1255,12 +1322,15 @@ func _step_woodcutters(delta: float) -> void:
 				var tree_node: Node3D = target_rn.get("node")
 				if tree_node != null and int(target_rn["remaining"]) > 0:
 					tree_node.rotation.z = sin(Time.get_ticks_msec() * 0.035) * 0.08
+				var w_mul := effective_worker_mul("woodcutter")
+				var chop_dur := 2.0 / sqrt(w_mul)
+				var carry_cap := maxi(5, int(round(5.0 * w_mul)))
 				wc["timer"] = float(wc["timer"]) + delta
-				if float(wc["timer"]) >= 2.0:
+				if float(wc["timer"]) >= chop_dur:
 					wc["timer"] = 0.0
 					if tree_node != null:
 						tree_node.rotation.z = 0.0
-					var harvest_amt := mini(5, int(target_rn["remaining"]))
+					var harvest_amt := mini(carry_cap, int(target_rn["remaining"]))
 					wc["carry"] = harvest_amt
 					target_rn["remaining"] = int(target_rn["remaining"]) - harvest_amt
 					if int(target_rn["remaining"]) <= 0:
@@ -1302,13 +1372,16 @@ func _on_buy_ore_storage() -> void:
 
 
 func _on_buy_miner() -> void:
+	if _miners.size() >= MAX_MINERS:
+		_try_upgrade_worker_mastery("miner", "Thợ mỏ", MAX_MINERS)
+		return
 	if economy.spend(35):
 		var spawn_p := _get_dropoff_pos("stoneworks") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
 		spawn_p.y = _ground_y(spawn_p.x, spawn_p.z)
 		var m := _place_glb("res://assets/models/miner.glb", spawn_p)
 		_miners.append(_make_worker_dict(m, "stone"))
 		sfx.play("gold")
-		if hud != null: hud.set_hint("Đã thuê thêm 1 Thợ mỏ!")
+		if hud != null: hud.set_hint("Đã thuê thêm 1 Thợ mỏ (%d/%d)!" % [_miners.size(), MAX_MINERS])
 		_auto_save()
 	elif hud != null:
 		hud.set_hint("Thiếu vàng (cần 35 Vàng)!")
@@ -1404,10 +1477,13 @@ func _step_miners(delta: float) -> void:
 			if diff.length() <= 1.6:
 				n.position.y = _ground_y(n.global_position.x, n.global_position.z)
 				CombatFX.play_anim(n, "mine")
+				var m_mul := effective_worker_mul("miner")
+				var mine_dur := 2.5 / sqrt(m_mul)
+				var carry_cap := maxi(5, int(round(5.0 * m_mul)))
 				m["timer"] = float(m["timer"]) + delta
-				if float(m["timer"]) >= 2.5:
+				if float(m["timer"]) >= mine_dur:
 					m["timer"] = 0.0
-					var harvest_amt := mini(5, int(target_rn["remaining"]))
+					var harvest_amt := mini(carry_cap, int(target_rn["remaining"]))
 					m["carry"] = harvest_amt
 					m["res"] = str(target_rn["type"])
 					target_rn["remaining"] = int(target_rn["remaining"]) - harvest_amt
@@ -1462,7 +1538,7 @@ func _step_resource_respawns(delta: float) -> void:
 			rn["respawn_timer"] -= delta
 			if rn["respawn_timer"] <= 0.0:
 				rn.erase("respawn_timer")
-				rn["remaining"] = 30 if rn["type"] == "iron_ore" else 40
+				rn["remaining"] = 60 if rn["type"] == "iron_ore" else 80
 				var node: Node3D = rn.get("node")
 				if node != null:
 					node.rotation = Vector3.ZERO
@@ -1475,10 +1551,10 @@ func _on_recruit_pressed(unit_type: int) -> void:
 		var units := army.get_units()
 		_create_soldier(units[units.size() - 1])
 		sfx.play("gold")
-		if hud != null: hud.set_hint("Đã tuyển thêm 1 lính!")
+		if hud != null: hud.set_hint("Đã tuyển thêm 1 lính (%d/%d)!" % [army.total(), Army.MAX_SOLDIERS])
 		_auto_save()
 	elif hud != null:
-		hud.set_hint("Không đủ vàng hoặc đã đủ 30 lính!")
+		hud.set_hint("Không đủ vàng hoặc đã đạt tối đa %d binh sĩ (4 Đội)!" % Army.MAX_SOLDIERS)
 
 
 func _on_select_building(b_type: String) -> void:
@@ -1766,6 +1842,136 @@ func _get_wall_lv3_cross_mesh() -> ArrayMesh:
 	return out_mesh
 
 
+func _canonicalize_wall_lv3_material(mat: Material) -> Material:
+	if mat == null:
+		return null
+	if mat is StandardMaterial3D:
+		var sm := mat as StandardMaterial3D
+		var tex_key := sm.albedo_texture.resource_path if sm.albedo_texture != null else ""
+		var sig := "%s#%s#%.2f#%.2f#%d" % [
+			sm.albedo_color.to_html(true),
+			tex_key,
+			roundf(sm.roughness * 20.0) * 0.05,
+			roundf(sm.metallic * 20.0) * 0.05,
+			int(sm.shading_mode),
+		]
+		if _canonical_wall_lv3_mats.has(sig):
+			return _canonical_wall_lv3_mats[sig] as Material
+		_canonical_wall_lv3_mats[sig] = sm
+		return sm
+	return mat
+
+
+func _get_wall_lv3_shape_submeshes(shape_name: String) -> Array:
+	if _wall_lv3_submeshes.has(shape_name):
+		return _wall_lv3_submeshes[shape_name]
+	var entries: Array = []
+	if shape_name == "cross":
+		var cm := _get_wall_lv3_cross_mesh()
+		if cm != null:
+			entries.append({"mesh": cm, "xform": Transform3D.IDENTITY})
+		_wall_lv3_submeshes[shape_name] = entries
+		return entries
+	var path := "res://assets/models/wall_lv3_segment.glb"
+	if shape_name == "t_junction":
+		path = "res://assets/models/wall_lv3_access.glb"
+	elif shape_name == "corner":
+		path = "res://assets/models/wall_lv3_corner.glb"
+	if ResourceLoader.exists(path):
+		var sc := load(path) as PackedScene
+		if sc != null:
+			var inst := sc.instantiate() as Node3D
+			if inst != null:
+				_collect_submeshes(inst, Transform3D.IDENTITY, entries)
+				inst.free()
+	_wall_lv3_submeshes[shape_name] = entries
+	return entries
+
+
+func _mark_wall_lv3_plot_dirty(plot: Vector2i, flush_now: bool = false) -> void:
+	_dirty_wall_lv3_plots[plot] = true
+	if flush_now and not _bulk_wall_batching:
+		_flush_dirty_wall_lv3_plots()
+
+
+func _flush_dirty_wall_lv3_plots() -> void:
+	if _dirty_wall_lv3_plots.is_empty():
+		return
+	var plots := _dirty_wall_lv3_plots.keys()
+	_dirty_wall_lv3_plots.clear()
+	for p_v in plots:
+		_rebuild_wall_lv3_plot(p_v as Vector2i)
+
+
+func _rebuild_wall_lv3_plot(plot: Vector2i) -> void:
+	var c0_x := plot.x * TerritorySystem.PLOT_CELLS
+	var c0_y := plot.y * TerritorySystem.PLOT_CELLS
+	var st_by_mat: Dictionary = {}
+	var mat_order: Array = []
+	var merged_tiles := 0
+	for cy in range(c0_y, c0_y + TerritorySystem.PLOT_CELLS):
+		for cx in range(c0_x, c0_x + TerritorySystem.PLOT_CELLS):
+			var cell := Vector2i(cx, cy)
+			if not construction.grid._cells.has(cell):
+				continue
+			var bid := int(construction.grid._cells[cell].get("id", -1))
+			if bid <= 0 or not construction.buildings.has(bid):
+				continue
+			var b: Dictionary = construction.buildings[bid]
+			if str(b.get("type", "")) != "wall_stone" or int(b.get("level", 1)) < 3:
+				continue
+			if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
+				continue
+			var holder: Node3D = _building_nodes.get(bid)
+			if holder == null or not is_instance_valid(holder):
+				continue
+			var shape_name := str(holder.get_meta("wall_shape", "segment"))
+			var vis_rot := float(holder.get_meta("wall_visual_rot", 0.0))
+			var tile_xf := Transform3D(Basis(Vector3.UP, deg_to_rad(vis_rot)), holder.position)
+			var sub_entries := _get_wall_lv3_shape_submeshes(shape_name)
+			if sub_entries.is_empty():
+				continue
+			merged_tiles += 1
+			for entry in sub_entries:
+				var sub_mesh: Mesh = entry["mesh"]
+				var rel_xf: Transform3D = entry["xform"]
+				var full_xf := tile_xf * rel_xf
+				for si in range(sub_mesh.get_surface_count()):
+					var mat := _canonicalize_wall_lv3_material(sub_mesh.surface_get_material(si))
+					if not st_by_mat.has(mat):
+						var st := SurfaceTool.new()
+						st.begin(Mesh.PRIMITIVE_TRIANGLES)
+						st_by_mat[mat] = st
+						mat_order.append(mat)
+					(st_by_mat[mat] as SurfaceTool).append_from(sub_mesh, si, full_xf)
+
+	if merged_tiles <= 0 or mat_order.is_empty():
+		if _wall_lv3_plot_meshes.has(plot):
+			var old_mi: MeshInstance3D = _wall_lv3_plot_meshes[plot]
+			if is_instance_valid(old_mi):
+				old_mi.queue_free()
+			_wall_lv3_plot_meshes.erase(plot)
+		return
+
+	var out_mesh := ArrayMesh.new()
+	for si in range(mat_order.size()):
+		var mat = mat_order[si]
+		var st: SurfaceTool = st_by_mat[mat]
+		st.commit(out_mesh)
+		if mat != null:
+			out_mesh.surface_set_material(si, mat)
+
+	var plot_mi: MeshInstance3D = _wall_lv3_plot_meshes.get(plot)
+	if plot_mi == null or not is_instance_valid(plot_mi):
+		plot_mi = MeshInstance3D.new()
+		plot_mi.name = "PlotWallLv3_%d_%d" % [plot.x, plot.y]
+		plot_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(plot_mi)
+		_wall_lv3_plot_meshes[plot] = plot_mi
+	plot_mi.mesh = out_mesh
+	plot_mi.set_meta("merged_tile_count", merged_tiles)
+
+
 func _create_auto_wall_node(id: int, btype: String, wpos: Vector3, rot: int, lvl: int) -> Dictionary:
 	var cell := Vector2i(int(round((wpos.x + 19.0) / 2.0)), int(round((wpos.z + 19.0) / 2.0)))
 	if construction.buildings.has(id):
@@ -1787,28 +1993,18 @@ func _create_auto_wall_node(id: int, btype: String, wpos: Vector3, rot: int, lvl
 		if has_n and has_s and has_e and has_w:
 			shape_name = "cross"
 			vis_rot = 0.0
-			var mi := MeshInstance3D.new()
-			mi.name = "MergedWallMesh"
-			mi.mesh = _get_wall_lv3_cross_mesh()
-			holder.add_child(mi)
 		elif cnt == 3:
 			shape_name = "t_junction"
 			if not has_e: vis_rot = 0.0
 			elif not has_s: vis_rot = 90.0
 			elif not has_w: vis_rot = 180.0
 			else: vis_rot = 270.0
-			var tm := _attach_glb(holder, "res://assets/models/wall_lv3_access.glb")
-			if tm != null:
-				tm.rotation_degrees.y = vis_rot
 		elif is_junc:
 			shape_name = "corner"
 			if has_n and has_e: vis_rot = 0.0
 			elif has_n and has_w: vis_rot = 90.0
 			elif has_s and has_w: vis_rot = 180.0
 			else: vis_rot = 270.0
-			var cm := _attach_glb(holder, "res://assets/models/wall_lv3_corner.glb")
-			if cm != null:
-				cm.rotation_degrees.y = vis_rot
 		else:
 			shape_name = "segment"
 			if has_n or has_s:
@@ -1817,11 +2013,11 @@ func _create_auto_wall_node(id: int, btype: String, wpos: Vector3, rot: int, lvl
 				vis_rot = 90.0
 			else:
 				vis_rot = 90.0 if (rot % 180) == 0 else 0.0
-			var sm := _attach_glb(holder, "res://assets/models/wall_lv3_segment.glb")
-			if sm != null:
-				sm.rotation_degrees.y = vis_rot
 		holder.set_meta("wall_shape", shape_name)
 		holder.set_meta("wall_visual_rot", vis_rot)
+		holder.set_meta("wall_lv3_batched", true)
+		holder.set_meta("wall_cell", cell)
+		_mark_wall_lv3_plot_dirty(TerritorySystem.cell_to_plot(cell), false)
 		return {"node": holder, "is_corner": is_junc}
 
 	var glb_path := "res://assets/models/wall_wood_post.glb" if btype == "wall_wood" else "res://assets/models/wall_stone_post.glb"
@@ -1835,6 +2031,7 @@ func _create_auto_wall_node(id: int, btype: String, wpos: Vector3, rot: int, lvl
 			var mi := MeshInstance3D.new()
 			mi.name = "MergedWallMesh"
 			mi.mesh = baked
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(mi)
 		holder.set_meta("wall_shape", "junction_%d" % mask)
 		holder.set_meta("wall_visual_rot", 0.0)
@@ -1869,10 +2066,15 @@ func _refresh_wall_at_cell(cell: Vector2i) -> void:
 
 
 func _refresh_wall_and_neighbors(cell: Vector2i, include_center: bool = true) -> void:
+	var was_batch := _bulk_wall_batching
+	_bulk_wall_batching = true
 	if include_center:
 		_refresh_wall_at_cell(cell)
 	for off in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0)]:
 		_refresh_wall_at_cell(cell + off)
+	_bulk_wall_batching = was_batch
+	if not _bulk_wall_batching:
+		_flush_dirty_wall_lv3_plots()
 
 
 func _auto_outward_gate_rot(wpos: Vector3, rot: int) -> int:
@@ -1933,7 +2135,10 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 				"res": "",
 				"huddle_offset": Vector3(randf_range(-2.0, 2.0), 0.0, 4.2),
 			}
+	_raid_bldgs_dirty = true
 	_sync_building_damage_visual(id)
+	if not _bulk_wall_batching:
+		_flush_dirty_wall_lv3_plots()
 	return n
 
 
@@ -2004,6 +2209,7 @@ func _place_wall_4_merged(pos: Vector3, glb_path: String) -> Node3D:
 		var mi := MeshInstance3D.new()
 		mi.name = "MergedWallMesh"
 		mi.mesh = baked
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		holder.add_child(mi)
 		return holder
 	for ox in [-0.75, -0.25, 0.25, 0.75]:
@@ -2023,6 +2229,9 @@ func _confirm_drag_walls(a: Vector2i, b: Vector2i) -> void:
 	var used_bag := _placing_from_inventory
 	var bag_lvl := _placing_inv_level
 	var saved_type := _placing_type
+	var prev_batch := _bulk_wall_batching
+	_bulk_wall_batching = true
+	var placed_cells: Array[Vector2i] = []
 	for c in cells:
 		if used_bag:
 			if building_inventory.count_of(saved_type, bag_lvl) <= 0:
@@ -2035,16 +2244,22 @@ func _confirm_drag_walls(a: Vector2i, b: Vector2i) -> void:
 			var id_bag := construction.place_from_inventory(saved_type, bag_lvl, c, _placing_rot, item.get("paid", {}), stockpile)
 			if id_bag > 0:
 				var wpos_b := _placement_world_pos(saved_type, c, _placing_rot)
-				_spawn_building_visual(id_bag, saved_type, wpos_b, _placing_rot, bag_lvl)
+				_spawn_building_visual(id_bag, saved_type, wpos_b, _placing_rot, bag_lvl, true)
+				placed_cells.append(c)
 				placed += 1
 		else:
 			var id := construction.start(saved_type, c, _placing_rot, stockpile, economy)
 			if id > 0:
 				var wpos := _placement_world_pos(saved_type, c, _placing_rot)
-				_spawn_building_visual(id, saved_type, wpos, _placing_rot, 1)
+				_spawn_building_visual(id, saved_type, wpos, _placing_rot, 1, true)
+				placed_cells.append(c)
 				placed += 1
 			else:
 				break
+	for pc in placed_cells:
+		_refresh_wall_and_neighbors(pc, true)
+	_bulk_wall_batching = prev_batch
+	_flush_dirty_wall_lv3_plots()
 	if placed > 0:
 		sfx.play("gold")
 		_sync_hud_resources()
@@ -2584,6 +2799,7 @@ func _confirm_move_building() -> void:
 				wwn.position = new_hp
 		_moving_bid = -1
 		_ghost_node = null
+		_raid_bldgs_dirty = true
 		sfx.play("gold")
 		if hud != null: hud.set_hint("Đã di chuyển công trình!")
 		_auto_save()
@@ -2636,6 +2852,8 @@ func _on_edit_upgrade() -> void:
 					var wp_chk := _placement_world_pos(b_up["type"], b_up["cell"], b_up["rot"])
 					b_up["rot"] = _auto_outward_gate_rot(wp_chk, int(b_up["rot"]))
 				if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
+					if bool(_building_nodes[bid].get_meta("wall_lv3_batched", false)):
+						_mark_wall_lv3_plot_dirty(TerritorySystem.cell_to_plot(_building_nodes[bid].get_meta("wall_cell", b_up["cell"])), false)
 					_building_nodes[bid].queue_free()
 				var wpos_u := CAMP_CENTER if bid == 1 else _placement_world_pos(b_up["type"], b_up["cell"], b_up["rot"])
 				_spawn_building_visual(bid, b_up["type"], wpos_u, b_up["rot"], b_up["level"])
@@ -2663,6 +2881,8 @@ func _on_edit_upgrade() -> void:
 			var wp_chk2 := _placement_world_pos(b["type"], b["cell"], b["rot"])
 			b["rot"] = _auto_outward_gate_rot(wp_chk2, int(b["rot"]))
 		if _building_nodes.has(_selected_bid) and is_instance_valid(_building_nodes[_selected_bid]):
+			if bool(_building_nodes[_selected_bid].get_meta("wall_lv3_batched", false)):
+				_mark_wall_lv3_plot_dirty(TerritorySystem.cell_to_plot(_building_nodes[_selected_bid].get_meta("wall_cell", b["cell"])), false)
 			_building_nodes[_selected_bid].queue_free()
 		var wpos := CAMP_CENTER if _selected_bid == 1 else _placement_world_pos(b["type"], b["cell"], b["rot"])
 		_spawn_building_visual(_selected_bid, b["type"], wpos, b["rot"], b["level"])
@@ -2738,8 +2958,16 @@ func _on_edit_quick_repair() -> void:
 
 
 func _cleanup_removed_building_visuals(bid: int) -> void:
+	_raid_bldgs_dirty = true
 	if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
-		_building_nodes[bid].queue_free()
+		var old_bn: Node3D = _building_nodes[bid]
+		if bool(old_bn.get_meta("wall_lv3_batched", false)):
+			var old_c: Vector2i = old_bn.get_meta("wall_cell", Vector2i.ZERO)
+			_building_nodes.erase(bid)
+			old_bn.queue_free()
+			_mark_wall_lv3_plot_dirty(TerritorySystem.cell_to_plot(old_c), true)
+		else:
+			old_bn.queue_free()
 	_building_nodes.erase(bid)
 	_wall_colliders.erase(bid)
 	if _rubble_nodes.has(bid) and is_instance_valid(_rubble_nodes[bid]):
@@ -2869,20 +3097,24 @@ func _build_monster_fortresses() -> void:
 	# Camp 2 (-85, -100): Open Outpost (no walls, 2 watchtowers + archers)
 	_place_tower_archer(Vector3(-95, _ground_y(-95, -94), -94), "monster_watchtower_lv1", 1)
 	_place_tower_archer(Vector3(-75, _ground_y(-75, -94), -94), "monster_watchtower_lv1", 1)
-	_place_glb("res://assets/models/monster_barracks.glb", Vector3(-85, _ground_y(-85, -108), -108))
+	var mb2 := _place_glb("res://assets/models/monster_barracks.glb", Vector3(-85, _ground_y(-85, -108), -108))
+	if mb2 != null: _configure_prop_culling(mb2, false, 85.0)
 
 	# Camp 3 (85, -110): Dark Citadel WITH walls & gate
 	_build_fort_ring(Vector3(85, 0, -110), 14.0, "monster_wall_dark", "monster_gate_dark", 2)
 	_place_tower_archer(Vector3(75, _ground_y(75, -100), -100), "monster_watchtower_lv2", 2)
 	_place_tower_archer(Vector3(95, _ground_y(95, -100), -100), "monster_watchtower_lv2", 2)
-	_place_glb("res://assets/models/monster_altar.glb", Vector3(85, _ground_y(85, -110), -110))
-	_place_glb("res://assets/models/monster_barracks.glb", Vector3(85, _ground_y(85, -118), -118))
+	var ma3 := _place_glb("res://assets/models/monster_altar.glb", Vector3(85, _ground_y(85, -110), -110))
+	var mb3 := _place_glb("res://assets/models/monster_barracks.glb", Vector3(85, _ground_y(85, -118), -118))
+	if ma3 != null: _configure_prop_culling(ma3, false, 85.0)
+	if mb3 != null: _configure_prop_culling(mb3, false, 85.0)
 
 	# Boss Lair (0, -170): Grand Citadel WITH walls & gate
 	_build_fort_ring(Vector3(0, 0, -170), 15.0, "monster_wall_dark", "monster_gate_boss", 3)
 	_place_tower_archer(Vector3(-12, _ground_y(-12, -158), -158), "monster_watchtower_lv2", 3)
 	_place_tower_archer(Vector3(12, _ground_y(12, -158), -158), "monster_watchtower_lv2", 3)
-	_place_glb("res://assets/models/boss_throne.glb", Vector3(0, _ground_y(0, -176), -176))
+	var bt_throne := _place_glb("res://assets/models/boss_throne.glb", Vector3(0, _ground_y(0, -176), -176))
+	if bt_throne != null: _configure_prop_culling(bt_throne, false, 85.0)
 
 
 func _build_fort_ring(center: Vector3, half: float, wall_model: String, gate_model: String, camp_idx: int) -> void:
@@ -2890,6 +3122,7 @@ func _build_fort_ring(center: Vector3, half: float, wall_model: String, gate_mod
 	var g := _place_glb("res://assets/models/%s.glb" % gate_model, gpos)
 	if g != null:
 		g.scale = Vector3(1.4, 1.6, 1.4)
+		_configure_prop_culling(g, false, 85.0)
 		var anim := CombatFX.get_anim_player(g)
 		_gates.append({"node": g, "pos": g.position, "anim": anim, "open": false})
 	if camp_idx < _camps.size():
@@ -2903,27 +3136,33 @@ func _build_fort_ring(center: Vector3, half: float, wall_model: String, gate_mod
 			var w := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(x, _ground_y(x, center.z + half), center.z + half))
 			if w != null:
 				w.scale = Vector3(1.0, 1.5, 1.0)
+				_configure_prop_culling(w, false, 85.0)
 				_add_wall_collider(w, Vector3(2.0, 3.5, 1.5))
 		var wn := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(x, _ground_y(x, center.z - half), center.z - half))
 		if wn != null:
 			wn.scale = Vector3(1.0, 1.5, 1.0)
+			_configure_prop_culling(wn, false, 85.0)
 			_add_wall_collider(wn, Vector3(2.0, 3.5, 1.5))
 	for z in range(int(center.z - half + 2), int(center.z + half), 2):
 		var w1 := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(center.x - half, _ground_y(center.x - half, z), z))
 		if w1 != null:
 			w1.rotation_degrees.y = 90.0
 			w1.scale = Vector3(1.0, 1.5, 1.0)
+			_configure_prop_culling(w1, false, 85.0)
 			_add_wall_collider(w1, Vector3(2.0, 3.5, 1.5))
 		var w2 := _place_glb("res://assets/models/%s.glb" % wall_model, Vector3(center.x + half, _ground_y(center.x + half, z), z))
 		if w2 != null:
 			w2.rotation_degrees.y = 90.0
 			w2.scale = Vector3(1.0, 1.5, 1.0)
+			_configure_prop_culling(w2, false, 85.0)
 			_add_wall_collider(w2, Vector3(2.0, 3.5, 1.5))
 
 
 func _place_tower_archer(pos: Vector3, tower_model: String, camp_idx: int) -> void:
 	var t := _place_glb("res://assets/models/%s.glb" % tower_model, pos)
-	if t != null: t.scale = Vector3(1.5, 1.7, 1.5)
+	if t != null:
+		t.scale = Vector3(1.5, 1.7, 1.5)
+		_configure_prop_culling(t, false, 85.0)
 	if camp_idx < _camps.size():
 		var e := Enemy.new()
 		var col := CollisionShape3D.new()
@@ -2935,6 +3174,7 @@ func _place_tower_archer(pos: Vector3, tower_model: String, camp_idx: int) -> vo
 		e.add_child(col)
 		e.collision_layer = 8
 		e.collision_mask = 1
+		e.terrain_ref = _tgen
 		e.is_perched = true
 		e.setup(_next_enemy_id, "RANGED", pos + Vector3(0, 4.8, 0))
 		e.attack_range = 16.0
@@ -2978,25 +3218,10 @@ func _spawn_rich_world_props() -> void:
 	e.fog_light_color = Color(0.68, 0.84, 0.98)
 	env.environment = e
 	add_child(env)
+	_sky_initialized = false
 	_step_sky_and_clouds(0.0)
 
-	# Minecraft-style blocky clouds
-	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(0.96, 0.98, 1.0, 0.9)
-	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for i in range(18):
-		var c := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(randf_range(12.0, 26.0), 1.6, randf_range(8.0, 16.0))
-		c.mesh = bm
-		c.material_override = cmat
-		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		c.position = Vector3(randf_range(-130, 130), randf_range(36, 42), randf_range(-150, 50))
-		add_child(c)
-		_clouds.append(c)
-
-	# River & Road props
+	# River & Road props (Alpha cloud meshes removed to eliminate sky transparency overdraw on Intel UHD 620)
 	var br := _place_glb("res://assets/models/bridge_stone.glb", Vector3(0, 0.0, -30))
 	if br != null:
 		br.rotation_degrees.y = 90.0
@@ -3018,63 +3243,70 @@ func _spawn_rich_world_props() -> void:
 		deck_mi.material_override = deck_mat
 		deck_sb.add_child(deck_mi)
 		br.add_child(deck_sb)
-	_place_glb("res://assets/models/waterfall.glb", Vector3(-130, 0, -22))
+	var wf := _place_glb("res://assets/models/waterfall.glb", Vector3(-130, 0, -22))
+	if wf != null:
+		_configure_prop_culling(wf, false, 90.0)
 	for lz in [-24, -38, -56, -72, -92]:
-		_place_glb("res://assets/models/lantern_post.glb", Vector3(2.5, _ground_y(2.5, float(lz)), float(lz)))
+		var lp_post := _place_glb("res://assets/models/lantern_post.glb", Vector3(2.5, _ground_y(2.5, float(lz)), float(lz)))
+		if lp_post != null:
+			_configure_prop_culling(lp_post, false, 85.0)
 		var pb := _place_glb("res://assets/models/pebbles.glb", Vector3(-1.5, _ground_y(-1.5, float(lz)), float(lz)))
 		if pb != null:
-			_configure_prop_culling(pb, false, 58.0)
+			_configure_prop_culling(pb, false, 48.0)
 			_small_deco_props.append(pb)
 
-	# Environment scatter (skip river & lakes, track in _env_props so expanded territory clears them)
+	# Environment scatter (reduced clutter count by ~50% + shadow OFF for UHD 620, tracked in _env_props)
 	var tgen := _tgen if _tgen != null else TerrainGen.new({}, 20261223)
-	for i in range(25):
+	for i in range(12):
 		var p := Vector3(randf_range(-100, 100), 0, randf_range(-110, 35))
 		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
 		p.y = roundf(tgen.height_at(p.x, p.z))
 		var tp := _place_glb("res://assets/models/tree_pine.glb", p)
 		var dg := _place_glb("res://assets/models/deco_grass.glb", p + Vector3(1.5, 0, 1.0))
 		if tp != null:
-			_configure_prop_culling(tp, true, 115.0)
+			_configure_prop_culling(tp, false, 95.0)
 			_env_props.append(tp)
 		if dg != null:
-			_configure_prop_culling(dg, false, 58.0)
+			_configure_prop_culling(dg, false, 48.0)
 			_env_props.append(dg)
 			_small_deco_props.append(dg)
-	for i in range(12):
+	for i in range(6):
 		var p := Vector3(randf_range(-80, 80), 0, randf_range(-100, 20))
 		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
 		p.y = roundf(tgen.height_at(p.x, p.z))
 		var df := _place_glb("res://assets/models/deco_flowers.glb", p)
 		var db := _place_glb("res://assets/models/deco_bush.glb", p + Vector3(2, 0, 0))
 		if df != null:
-			_configure_prop_culling(df, false, 58.0)
+			_configure_prop_culling(df, false, 48.0)
 			_env_props.append(df)
 			_small_deco_props.append(df)
 		if db != null:
-			_configure_prop_culling(db, false, 58.0)
+			_configure_prop_culling(db, false, 48.0)
 			_env_props.append(db)
 			_small_deco_props.append(db)
-	for i in range(8):
+	for i in range(4):
 		var rp := Vector3(randf_range(-90, 90), 0, randf_range(-120, -25))
 		if tgen.surface_at(rp.x, rp.z) != TerrainGen.Surface.WATER:
 			var rb := _place_glb("res://assets/models/rock_big.glb", Vector3(rp.x, _ground_y(rp.x, rp.z), rp.z))
 			if rb != null:
-				_configure_prop_culling(rb, true, 115.0)
+				_configure_prop_culling(rb, false, 95.0)
 				_env_props.append(rb)
 		var lp := Vector3(randf_range(-70, 70), 0, randf_range(-80, 20))
 		if tgen.surface_at(lp.x, lp.z) != TerrainGen.Surface.WATER and CityZone.distance_to_edge(lp) >= 6.0:
 			var dl := _place_glb("res://assets/models/deco_log.glb", Vector3(lp.x, _ground_y(lp.x, lp.z), lp.z))
 			if dl != null:
-				_configure_prop_culling(dl, false, 58.0)
+				_configure_prop_culling(dl, false, 48.0)
 				_env_props.append(dl)
 				_small_deco_props.append(dl)
 
 	# Border cliffs & distant mountains
 	for bx in range(-180, 181, 20):
-		_place_glb("res://assets/models/cliff_segment.glb", Vector3(bx, 0, -210))
-	_place_glb("res://assets/models/mountain_peak.glb", Vector3(-160, 0, -215))
-	_place_glb("res://assets/models/mountain_peak.glb", Vector3(160, 0, -215))
+		var cs := _place_glb("res://assets/models/cliff_segment.glb", Vector3(bx, 0, -210))
+		if cs != null: _configure_prop_culling(cs, false, 155.0)
+	var mp1 := _place_glb("res://assets/models/mountain_peak.glb", Vector3(-160, 0, -215))
+	var mp2 := _place_glb("res://assets/models/mountain_peak.glb", Vector3(160, 0, -215))
+	if mp1 != null: _configure_prop_culling(mp1, false, 175.0)
+	if mp2 != null: _configure_prop_culling(mp2, false, 175.0)
 
 	# Enemy camp & boss lair props (loaded dynamically from _wcfg so relocated camps carry their props!)
 	var camps_cfg: Dictionary = _wcfg.get("camps", {})
@@ -3091,10 +3323,15 @@ func _spawn_rich_world_props() -> void:
 		for cprop in [pt, ps, pb2, pf]:
 			if cprop != null:
 				cprop.set_meta("camp_prop", true)
-	_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, _ground_y(-6, -170), -170))
-	_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -170), -170))
-	_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -165), -165))
-	_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -165), -165))
+				_configure_prop_culling(cprop, false, 85.0)
+	for bl_p in [
+		_place_glb("res://assets/models/crystal_red.glb", Vector3(-6, _ground_y(-6, -170), -170)),
+		_place_glb("res://assets/models/crystal_red.glb", Vector3(6, _ground_y(6, -170), -170)),
+		_place_glb("res://assets/models/tree_dead.glb", Vector3(-12, _ground_y(-12, -165), -165)),
+		_place_glb("res://assets/models/tree_dead.glb", Vector3(12, _ground_y(12, -165), -165)),
+	]:
+		if bl_p != null:
+			_configure_prop_culling(bl_p, false, 85.0)
 	apply_graphics_preset(graphics_preset)
 
 
@@ -3102,8 +3339,11 @@ func apply_graphics_preset(preset: String) -> void:
 	graphics_preset = preset
 	if hud != null:
 		hud.set_graphics_preset(preset)
+	var vp := get_viewport() if is_inside_tree() else null
 	match preset:
 		"high":
+			if vp != null:
+				vp.scaling_3d_scale = 1.0
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
 				_sun_light.directional_shadow_max_distance = 58.0
@@ -3111,6 +3351,8 @@ func apply_graphics_preset(preset: String) -> void:
 				_world_env.environment.fog_enabled = true
 			_set_small_deco_state(true, 58.0)
 		"low":
+			if vp != null:
+				vp.scaling_3d_scale = 0.65
 			if _sun_light != null:
 				_sun_light.shadow_enabled = false
 			if _world_env != null and _world_env.environment != null:
@@ -3118,6 +3360,8 @@ func apply_graphics_preset(preset: String) -> void:
 			_set_small_deco_state(false, 0.0)
 		_:
 			graphics_preset = "medium"
+			if vp != null:
+				vp.scaling_3d_scale = 0.80
 			if _sun_light != null:
 				_sun_light.shadow_enabled = true
 				_sun_light.directional_shadow_max_distance = 42.0
@@ -3144,22 +3388,15 @@ func _update_vis_range_recursive(node: Node, vis_end: float) -> void:
 
 func _step_sky_and_clouds(delta: float) -> void:
 	_day_night.advance(delta)
-	var elev := DayNight.sun_elevation_deg(_day_night.t)
-	var nf := DayNight.night_factor(_day_night.t)
-	if _sun_light != null:
-		_sun_light.rotation_degrees.x = -elev
-		_sun_light.light_energy = DayNight.light_energy(_day_night.t)
-	if _sky_mat != null:
-		var day_top := Color(0.32, 0.62, 0.95)
-		var night_top := Color(0.04, 0.06, 0.16)
-		var day_hor := Color(0.68, 0.84, 0.98)
-		var night_hor := Color(0.10, 0.12, 0.25)
-		_sky_mat.sky_top_color = day_top.lerp(night_top, nf)
-		_sky_mat.sky_horizon_color = day_hor.lerp(night_hor, nf)
-	for c in _clouds:
-		c.position.x += 2.0 * delta
-		if c.position.x > 150.0:
-			c.position.x = -150.0
+	# Lock clean daytime sun & sky material once to avoid 60 Hz GPU sky radiance cubemap & shadow cascade re-bakes!
+	if not _sky_initialized:
+		_sky_initialized = true
+		if _sun_light != null:
+			_sun_light.rotation_degrees.x = -55.0
+			_sun_light.light_energy = 1.15
+		if _sky_mat != null:
+			_sky_mat.sky_top_color = Color(0.32, 0.62, 0.95)
+			_sky_mat.sky_horizon_color = Color(0.68, 0.84, 0.98)
 
 
 func _step_gates() -> void:
@@ -3265,7 +3502,9 @@ func _on_authenticated(username: String, save_path: String) -> void:
 			if hud != null:
 				hud.refresh_inventory_ui(building_inventory)
 
-			# Restore buildings
+			# Restore buildings (batch wall neighbor refresh & Lv3 plot mesh merging once at end of restore!)
+			_bulk_wall_batching = true
+			var restored_wall_cells: Array[Vector2i] = []
 			for b in st.get("buildings", []):
 				var bt: String = b.get("type", "")
 				if bt == "town_hall":
@@ -3301,7 +3540,10 @@ func _on_authenticated(username: String, save_path: String) -> void:
 						var wpos := _placement_world_pos(bt, cell, rot)
 						if bt == "sawmill": _sawmill_pos = wpos
 						elif bt == "stoneworks": _ore_storage_pos = wpos
-						_spawn_building_visual(new_id, bt, wpos, rot, blvl)
+						var is_w := bt.begins_with("wall_")
+						_spawn_building_visual(new_id, bt, wpos, rot, blvl, is_w)
+						if is_w:
+							restored_wall_cells.append(cell)
 						if bt == "watchtower": _watchtowers.append({"id": new_id, "pos": BaseGrid.cell_to_world(cell), "cooldown": 0.0, "level": blvl})
 						elif bt == "guard_post":
 							# Ensure city guard_post is registered in command_center if not already in command save
@@ -3312,21 +3554,41 @@ func _on_authenticated(username: String, save_path: String) -> void:
 									break
 							if not has_linked:
 								command_center.register_post(wpos, rot, new_id)
+			for rwc in restored_wall_cells:
+				_refresh_wall_at_cell(rwc)
+			_bulk_wall_batching = false
+			_flush_dirty_wall_lv3_plots()
+			_raid_bldgs_dirty = true
 			_recalc_warehouse_count()
 
-			# Restore workers (woodcutter, miner, builder)
+			# Restore workers with CAP-02 caps (4 / 5 / 4) & automatic zero-loss Mastery Multiplier conversion!
 			var wk: Dictionary = st.get("workers", {})
-			for i in range(int(wk.get("woodcutter", 0))):
+			var saved_wm: Dictionary = st.get("worker_mastery", {}) if st.get("worker_mastery", {}) is Dictionary else {}
+			var raw_wc := maxi(0, int(wk.get("woodcutter", 0)))
+			var raw_mn := maxi(0, int(wk.get("miner", 0)))
+			var raw_bd := maxi(0, int(wk.get("builder", 0)))
+			worker_mastery_level["woodcutter"] = clampi(int(saved_wm.get("woodcutter_lvl", 1)), 1, MAX_MASTERY_LEVEL)
+			worker_mastery_level["miner"] = clampi(int(saved_wm.get("miner_lvl", 1)), 1, MAX_MASTERY_LEVEL)
+			worker_mastery_level["builder"] = clampi(int(saved_wm.get("builder_lvl", 1)), 1, MAX_MASTERY_LEVEL)
+			var conv_wc := (float(raw_wc) / float(MAX_WOODCUTTERS)) if raw_wc > MAX_WOODCUTTERS else 1.0
+			var conv_mn := (float(raw_mn) / float(MAX_MINERS)) if raw_mn > MAX_MINERS else 1.0
+			var conv_bd := (float(raw_bd) / float(MAX_BUILDERS)) if raw_bd > MAX_BUILDERS else 1.0
+			worker_mastery_mul["woodcutter"] = maxf(maxf(1.0, float(saved_wm.get("woodcutter_mul", 1.0))), conv_wc)
+			worker_mastery_mul["miner"] = maxf(maxf(1.0, float(saved_wm.get("miner_mul", 1.0))), conv_mn)
+			worker_mastery_mul["builder"] = maxf(maxf(1.0, float(saved_wm.get("builder_mul", 1.0))), conv_bd)
+			_sync_worker_mastery_systems()
+
+			for i in range(mini(raw_wc, MAX_WOODCUTTERS)):
 				var wsp := _get_dropoff_pos("sawmill") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
 				wsp.y = _ground_y(wsp.x, wsp.z)
 				var wc := _place_glb("res://assets/models/woodcutter.glb", wsp)
 				_woodcutters.append(_make_worker_dict(wc, "wood"))
-			for i in range(int(wk.get("miner", 0))):
+			for i in range(mini(raw_mn, MAX_MINERS)):
 				var msp := _get_dropoff_pos("stoneworks") + Vector3(randf_range(-1.5, 1.5), 0, 2.0)
 				msp.y = _ground_y(msp.x, msp.z)
 				var m := _place_glb("res://assets/models/miner.glb", msp)
 				_miners.append(_make_worker_dict(m, "stone"))
-			for i in range(int(wk.get("builder", 0))):
+			for i in range(mini(raw_bd, MAX_BUILDERS)):
 				_spawn_builder_worker()
 
 			# Restore auto_repair, command_center (posts, squads, lieutenants), and raid_director
@@ -3412,6 +3674,14 @@ func flush_auto_save_now() -> bool:
 		})
 	st["buildings"] = blist
 	st["workers"] = {"woodcutter": _woodcutters.size(), "miner": _miners.size(), "builder": _builders.size()}
+	st["worker_mastery"] = {
+		"woodcutter_mul": effective_worker_mul("woodcutter"),
+		"miner_mul": effective_worker_mul("miner"),
+		"builder_mul": effective_worker_mul("builder"),
+		"woodcutter_lvl": int(worker_mastery_level.get("woodcutter", 1)),
+		"miner_lvl": int(worker_mastery_level.get("miner", 1)),
+		"builder_lvl": int(worker_mastery_level.get("builder", 1)),
+	}
 	st["auto_repair"] = repair_system.auto_repair
 	st["command"] = command_center.to_save_dict()
 	st["raid_director"] = raid_director.to_save_dict()
@@ -3432,10 +3702,13 @@ func flush_auto_save_now() -> bool:
 # ==============================================================================
 
 func _on_buy_builder() -> void:
-	var max_b := repair_system.max_builders_for_hall(construction.town_hall_level())
+	var max_b := mini(MAX_BUILDERS, repair_system.max_builders_for_hall(construction.town_hall_level()))
+	if _builders.size() >= MAX_BUILDERS:
+		_try_upgrade_worker_mastery("builder", "Thợ xây", MAX_BUILDERS)
+		return
 	if _builders.size() >= max_b:
 		if hud != null:
-			hud.set_hint("Nhà chính Cấp %d tối đa %d Thợ xây (nâng Nhà chính để thuê thêm)!" % [construction.town_hall_level(), max_b])
+			hud.set_hint("Nhà chính Cấp %d tối đa %d Thợ xây (nâng Nhà chính để mở tới %d Thợ xây)!" % [construction.town_hall_level(), max_b, MAX_BUILDERS])
 		return
 	var cost := repair_system.builder_cost()
 	if economy.spend(cost):
@@ -3519,9 +3792,20 @@ func _sync_building_damage_visual(bid: int) -> void:
 	var mhp := maxi(1, int(b.get("max_hp", 500)))
 	if _building_nodes.has(bid) and is_instance_valid(_building_nodes[bid]):
 		var bn: Node3D = _building_nodes[bid]
+		var was_vis := bn.visible
 		bn.visible = not ruined
 		if not ruined:
 			CombatFX.update_overhead_hp(bn, hp, mhp)
+		if was_vis != bn.visible:
+			_raid_bldgs_dirty = true
+			if bool(bn.get_meta("wall_lv3_batched", false)):
+				_mark_wall_lv3_plot_dirty(TerritorySystem.cell_to_plot(bn.get_meta("wall_cell", b.get("cell", Vector2i.ZERO))), true)
+	if _cached_raid_bldg_by_id.has(bid):
+		var c_entry: Dictionary = _cached_raid_bldg_by_id[bid]
+		c_entry["hp"] = hp
+		c_entry["ruined"] = ruined
+		if ruined:
+			_raid_bldgs_dirty = true
 	if _wall_colliders.has(bid) and is_instance_valid(_wall_colliders[bid]):
 		var wc: CollisionShape3D = _wall_colliders[bid]
 		wc.disabled = ruined
@@ -3554,6 +3838,7 @@ func _on_repair_material_shortage(bid: int, res_id: String) -> void:
 
 
 func _on_building_repaired(bid: int) -> void:
+	_raid_bldgs_dirty = true
 	_recalc_warehouse_count()
 	_sync_building_damage_visual(bid)
 	sfx.play("hold")
@@ -4103,19 +4388,40 @@ func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
 
 
 func _on_raid_group_due(group: Dictionary) -> void:
-	var dir_idx := int(group.get("direction", 0))
-	var spawn_center := _find_dry_raid_spawn(dir_idx)
 	var counts: Dictionary = group.get("counts", {})
-	var spawned_n := 0
+	var req_kinds: Array[String] = []
 	for kind in ["BRUTE", "MELEE", "RANGED"]:
 		var cnt := int(counts.get(kind, 0))
-		for i in range(cnt):
-			var offset := Vector3(cos(float(spawned_n) * 1.1) * 2.2, 0, sin(float(spawned_n) * 1.1) * 2.2)
-			var sp_pos := spawn_center + offset
-			sp_pos.x = clampf(sp_pos.x, -170.0, 170.0)
-			sp_pos.z = clampf(sp_pos.z, -180.0, 138.0)
-			_spawn_raider_enemy(kind, sp_pos, int(group.get("index", 0)))
-			spawned_n += 1
+		for _i in range(cnt):
+			req_kinds.append(kind)
+	if req_kinds.is_empty():
+		return
+
+	var avail := maxi(0, MAX_ACTIVE_RAIDERS - _living_raider_count())
+	if avail <= 0:
+		_pending_capped_groups.append(group.duplicate(true))
+		_refresh_tactical_hud_now()
+		return
+
+	var dir_idx := int(group.get("direction", 0))
+	var spawn_center := _find_dry_raid_spawn(dir_idx)
+	var total_req := req_kinds.size()
+	var spawn_cnt := mini(total_req, avail)
+	var grp_idx := int(group.get("index", 0))
+	for s_i in range(spawn_cnt):
+		var i0 := int(floor(float(s_i * total_req) / float(spawn_cnt)))
+		var i1 := maxi(i0 + 1, int(floor(float((s_i + 1) * total_req) / float(spawn_cnt))))
+		var primary_kind: String = req_kinds[i0]
+		var merged_pow := 0.0
+		for k_i in range(i0, mini(i1, total_req)):
+			merged_pow += Power.enemy_power(req_kinds[k_i])
+		var base_pow := maxf(1.0, Power.enemy_power(primary_kind))
+		var e_mul := maxf(1.0, merged_pow / base_pow)
+		var offset := Vector3(cos(float(s_i) * 1.1) * 2.2, 0, sin(float(s_i) * 1.1) * 2.2)
+		var sp_pos := spawn_center + offset
+		sp_pos.x = clampf(sp_pos.x, -170.0, 170.0)
+		sp_pos.z = clampf(sp_pos.z, -180.0, 138.0)
+		_spawn_raider_enemy(primary_kind, sp_pos, grp_idx, e_mul)
 	# Fog of War: Do NOT auto-report threat at spawn! Guard Post scouts or city perimeter detection will trigger Alert.
 	_refresh_tactical_hud_now()
 
@@ -4285,7 +4591,7 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 			alert_system.report_threat(ep, 1, float(ed.get("power", 10.0)), _ally_power_near(ep), false)
 
 
-func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
+func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int, elite_mul: float = 1.0) -> Enemy:
 	pos.y = _ground_y(pos.x, pos.z) + 0.25
 	var e := Enemy.new()
 	e.is_raider = true
@@ -4299,7 +4605,12 @@ func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
 	e.add_child(col)
 	e.collision_layer = 8
 	e.collision_mask = 1 | 16 # Blocked by intact player walls on layer 16!
+	e.terrain_ref = _tgen
+	e.grid_ref = construction.grid
+	e.territory_ref = territory_system
 	e.setup(_next_enemy_id, kind, pos)
+	if elite_mul > 1.02:
+		e.apply_elite_multiplier(elite_mul)
 	e.state = Enemy.State.CHASE
 	_next_enemy_id += 1
 
@@ -4316,6 +4627,7 @@ func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int) -> void:
 	e.downed.connect(_on_raider_downed)
 	add_child(e)
 	_raiders.append(e)
+	return e
 
 
 func _living_raider_count() -> int:
@@ -4359,7 +4671,11 @@ func _check_raid_completion_now() -> void:
 	if bool(th.get("ruined", false)) or int(th.get("hp", 1500)) <= 0:
 		_conclude_active_raid(false)
 		return
-	var all_spawned := true
+	if not _pending_capped_groups.is_empty() and _living_raider_count() <= MAX_ACTIVE_RAIDERS - 2:
+		var nxt_g: Dictionary = _pending_capped_groups.pop_front()
+		_on_raid_group_due(nxt_g)
+		return
+	var all_spawned := _pending_capped_groups.is_empty()
 	for g in raid_director.planned_groups:
 		if not bool(g["spawned"]):
 			all_spawned = false
@@ -4415,11 +4731,9 @@ func _ally_power_near(pos: Vector3) -> float:
 	return p
 
 
-func _step_raiders(delta: float, player_dicts: Array) -> void:
-	if _raiders.is_empty() and raid_director.state != RaidDirector.State.ACTIVE:
-		return
-
-	var target_bldgs: Array = []
+func _rebuild_cached_raid_target_bldgs() -> void:
+	_cached_raid_target_bldgs.clear()
+	_cached_raid_bldg_by_id.clear()
 	for bid in construction.buildings.keys():
 		var b: Dictionary = construction.buildings[bid]
 		if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
@@ -4435,17 +4749,27 @@ func _step_raiders(delta: float, player_dicts: Array) -> void:
 			prio = 5.0; rad = 2.0
 		elif bt.begins_with("gate_") or bt.begins_with("wall_"):
 			prio = 3.5; rad = 1.3
-		target_bldgs.append({
+		var entry := {
 			"id": int(bid),
 			"pos": _building_world_pos(int(bid)),
 			"radius": rad,
 			"hp": int(b["hp"]),
 			"ruined": false,
 			"priority": prio,
-		})
+		}
+		_cached_raid_target_bldgs.append(entry)
+		_cached_raid_bldg_by_id[int(bid)] = entry
+	_raid_bldgs_dirty = false
+
+
+func _step_raiders(delta: float, player_dicts: Array) -> void:
+	if _raiders.is_empty() and raid_director.state != RaidDirector.State.ACTIVE:
+		return
+
+	if _raid_bldgs_dirty:
+		_rebuild_cached_raid_target_bldgs()
 
 	var exposed_civs := _gather_exposed_civilian_dicts()
-	var alive_raiders := 0
 	for i in range(_raiders.size() - 1, -1, -1):
 		var re := _raiders[i]
 		if not is_instance_valid(re) or re.unit_state.is_down():
@@ -4453,8 +4777,7 @@ func _step_raiders(delta: float, player_dicts: Array) -> void:
 				re.queue_free()
 			_raiders.remove_at(i)
 			continue
-		alive_raiders += 1
-		re.step_raid(delta, player_dicts, target_bldgs, exposed_civs)
+		re.step_raid(delta, player_dicts, _cached_raid_target_bldgs, exposed_civs)
 
 	_check_raid_completion_now()
 
@@ -4464,6 +4787,7 @@ func _conclude_active_raid(won: bool) -> void:
 		if is_instance_valid(re):
 			re.queue_free()
 	_raiders.clear()
+	_pending_capped_groups.clear()
 	# Clear all raid alerts & any in-flight scout messengers immediately so UI & minimap clear on the exact frame!
 	var active_aids := alert_system.alerts.keys()
 	for aid in active_aids:
@@ -4532,8 +4856,6 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 
 	if tactical_hud != null:
 		tactical_hud.update_edge_indicator(get_viewport().get_camera_3d())
-		if raid_director.state == RaidDirector.State.ACTIVE or raid_director.state == RaidDirector.State.WARNING:
-			_refresh_tactical_hud_now()
 
 	if _sos_flare_timer > 0.0:
 		_sos_flare_timer -= delta
@@ -4559,7 +4881,7 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 				"id": re.unit_state.id,
 				"position": rp,
 				"hp": re.unit_state.hp,
-				"power": Power.enemy_power(re.kind_name),
+				"power": Power.enemy_power(re.kind_name) * re.elite_mul,
 			})
 
 	alert_system.step(step_dt, active_raider_dicts, _ally_power_near)
@@ -4660,7 +4982,8 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 			army,
 			construction.town_hall_level(),
 			garrison_commander,
-			stockpile
+			stockpile,
+			civilian_shelter
 		)
 
 

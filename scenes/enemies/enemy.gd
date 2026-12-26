@@ -21,15 +21,26 @@ var gold_drop: int = 10
 var is_boss: bool = false
 var is_perched: bool = false
 var is_raider: bool = false
+var is_elite: bool = false
+var elite_mul: float = 1.0
 var raid_group_id: int = -1
 var gate_pos: Vector3 = Vector3.ZERO
 var has_gate: bool = false
+var terrain_ref: TerrainGen = null
+var grid_ref: BaseGrid = null
+var territory_ref: TerritorySystem = null
 
 var cooldown_remaining: float = 0.0
 var _retarget_timer: float = 0.0
+var _raid_retarget_timer: float = 0.0
 var _target_unit: Dictionary = {}
+var _cached_raid_unit: Dictionary = {}
+var _cached_raid_bldg: Dictionary = {}
+var _cached_raid_is_unit: bool = false
 var _avoid_sign: float = 1.0
 var _avoid_timer: float = 0.0
+var _steer_timer: float = 0.0
+var _cached_steer_dir: Vector3 = Vector3.ZERO
 
 
 func setup(p_id: int, kind: String, p_home: Vector3) -> void:
@@ -73,6 +84,19 @@ func setup(p_id: int, kind: String, p_home: Vector3) -> void:
 			body_radius = 1.5
 			gold_drop = 500
 			is_boss = true
+
+
+func apply_elite_multiplier(mul: float) -> void:
+	if mul <= 1.02 or unit_state == null:
+		return
+	is_elite = true
+	elite_mul = mul
+	unit_state.max_hp = maxi(1, int(round(float(unit_state.max_hp) * mul)))
+	unit_state.hp = unit_state.max_hp
+	base_damage = maxi(1, int(round(float(base_damage) * mul)))
+	gold_drop = maxi(1, int(round(float(gold_drop) * mul)))
+	var v_scale := clampf(1.0 + (mul - 1.0) * 0.16, 1.15, 1.42)
+	scale = Vector3(v_scale, v_scale, v_scale)
 
 
 func take_damage(amount: int) -> void:
@@ -222,48 +246,86 @@ func _apply_ground_move(dir: Vector3, delta: float) -> void:
 	if dir.length_squared() < 0.0001:
 		velocity = Vector3.ZERO
 		return
-	var jump_step := _is_jumpable_step(dir)
-	var steer := dir if jump_step else _steer_around_obstacles(dir)
+	var cur_pos := global_position if is_inside_tree() else position
+	var jump_step := _ram_is_jumpable_step(cur_pos, dir)
+	var steer := dir if jump_step else _ram_steer_around_obstacles(cur_pos, dir, delta)
 	var hvel := steer * move_speed
 	velocity.x = hvel.x
 	velocity.z = hvel.z
-	if not is_on_floor():
-		velocity.y -= 20.0 * delta
-	elif jump_step or (is_on_wall() and steer == dir):
-		velocity.y = 9.0
 	var flat_vel := Vector3(hvel.x, 0.0, hvel.z)
 	if is_inside_tree() and flat_vel.length_squared() > 0.0001:
 		look_at(global_position + flat_vel.normalized(), Vector3.UP)
-	move_and_slide()
+
+	if terrain_ref != null:
+		var near_walls := false
+		if is_raider:
+			near_walls = territory_ref.is_world_owned(cur_pos, 6.0) if territory_ref != null else CityZone.contains(cur_pos, 45.0)
+		else:
+			near_walls = has_gate
+		if not near_walls:
+			velocity.y = 0.0
+			var nxt := Vector3(cur_pos.x + hvel.x * delta, 0.0, cur_pos.z + hvel.z * delta)
+			nxt.y = terrain_ref.quantized_height_at(nxt.x, nxt.z) + 0.18
+			if is_inside_tree():
+				global_position = nxt
+			else:
+				position = nxt
+			return
+
+	if is_inside_tree():
+		if not is_on_floor():
+			velocity.y -= 20.0 * delta
+		elif jump_step or (is_on_wall() and steer == dir):
+			velocity.y = 9.0
+		move_and_slide()
+	else:
+		position += Vector3(hvel.x, 0.0, hvel.z) * delta
 
 
-func _is_jumpable_step(dir: Vector3) -> bool:
-	if not is_inside_tree() or dir.length_squared() < 0.0001:
+func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist: float) -> bool:
+	if terrain_ref == null:
 		return false
-	var low_xf := global_transform
-	low_xf.origin.y += 0.35
-	if not test_move(low_xf, dir * 0.95):
+	var p := cur_pos + cand_dir * dist
+	if terrain_ref.cached_surface_at(p.x, p.z) == TerrainGen.Surface.WATER:
+		if absf(p.x) > 3.6 or p.z < -33.0 or p.z > -27.0:
+			return true
+	var dh := terrain_ref.quantized_height_at(p.x, p.z) - cur_h
+	return dh > 1.25
+
+
+func _ram_is_jumpable_step(cur_pos: Vector3, dir: Vector3) -> bool:
+	if terrain_ref == null or dir.length_squared() < 0.0001:
 		return false
-	var high_xf := global_transform
-	high_xf.origin.y += 1.55
-	return not test_move(high_xf, dir * 1.5)
+	var cur_h := terrain_ref.quantized_height_at(cur_pos.x, cur_pos.z)
+	var p := cur_pos + dir * 1.1
+	var dh := terrain_ref.quantized_height_at(p.x, p.z) - cur_h
+	return dh >= 0.45 and dh <= 1.25
 
 
-func _steer_around_obstacles(dir: Vector3) -> Vector3:
-	if not is_inside_tree() or dir.length_squared() < 0.0001:
+func _ram_steer_around_obstacles(cur_pos: Vector3, dir: Vector3, delta: float) -> Vector3:
+	if terrain_ref == null or dir.length_squared() < 0.0001:
 		return dir
-	var high_xf := global_transform
-	high_xf.origin.y += 1.55
-	if not test_move(high_xf, dir * 1.6):
+	if _steer_timer > 0.0:
+		_steer_timer = maxf(0.0, _steer_timer - delta)
+		if _cached_steer_dir.length_squared() > 0.0001:
+			return _cached_steer_dir
+	var cur_h := terrain_ref.quantized_height_at(cur_pos.x, cur_pos.z)
+	if not _is_dir_blocked_ram(cur_pos, cur_h, dir, 1.6):
+		_cached_steer_dir = Vector3.ZERO
 		return dir
-	for a in [30.0, 60.0, 90.0, 120.0, 150.0]:
+	for a in [35.0, 70.0, 105.0, 140.0]:
 		for s in [_avoid_sign, -_avoid_sign]:
 			var cand := dir.rotated(Vector3.UP, deg_to_rad(a * s))
-			if not test_move(high_xf, cand * 2.0):
+			if not _is_dir_blocked_ram(cur_pos, cur_h, cand, 2.0):
 				_avoid_sign = s
 				_avoid_timer = 1.0
+				_steer_timer = 0.20
+				_cached_steer_dir = cand
 				return cand
-	return dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
+	var fallback := dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
+	_steer_timer = 0.20
+	_cached_steer_dir = fallback
+	return fallback
 
 
 func _pick_nearest_player_unit(player_units: Array) -> Dictionary:
@@ -291,51 +353,95 @@ func step_raid(delta: float, player_units: Array, target_buildings: Array, expos
 
 	var cur_pos := global_position if is_inside_tree() else position
 
-	# 1. Find nearest alive soldier/general by edge distance
+	var need_retarget := _raid_retarget_timer <= 0.0
+	if _raid_retarget_timer > 0.0:
+		_raid_retarget_timer = maxf(0.0, _raid_retarget_timer - delta)
 	var best_u: Dictionary = {}
-	var best_u_edge := INF
-	for u in player_units:
-		if int(u.get("hp", 0)) <= 0:
-			continue
-		var upos: Vector3 = u.get("position", Vector3.ZERO)
-		var urad: float = float(u.get("radius", 0.4))
-		var u_edge := maxf(0.0, cur_pos.distance_to(upos) - urad)
-		if u_edge < best_u_edge:
-			best_u_edge = u_edge
-			best_u = u
-
-	# 2. Find nearest intact building/wall/gate by edge distance
 	var best_b: Dictionary = {}
-	var best_b_edge := INF
-	for b in target_buildings:
-		if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
-			continue
-		var bpos: Vector3 = b.get("pos", Vector3.ZERO)
-		var brad: float = float(b.get("radius", 1.8))
-		var b_edge := maxf(0.0, cur_pos.distance_to(bpos) - brad)
-		if b_edge < best_b_edge:
-			best_b_edge = b_edge
-			best_b = b
+	var target_is_unit := false
 
-	# 3. Check exposed civilians within 6.5m if closer than soldiers and not behind an closer wall
-	var best_civ: Dictionary = {}
-	var best_civ_edge := INF
-	for civ in exposed_civilians:
-		if int(civ.get("hp", 0)) <= 0:
-			continue
-		var cpos: Vector3 = civ.get("position", Vector3.ZERO)
-		var crad: float = float(civ.get("radius", 0.4))
-		var c_edge := maxf(0.0, cur_pos.distance_to(cpos) - crad)
-		if c_edge <= 6.5 and c_edge < best_civ_edge:
-			best_civ_edge = c_edge
-			best_civ = civ
+	if not need_retarget:
+		if _cached_raid_is_unit and not _cached_raid_unit.is_empty():
+			var cuid := int(_cached_raid_unit.get("id", -999999))
+			for u in player_units:
+				if int(u.get("id", -1)) == cuid and int(u.get("hp", 0)) > 0:
+					best_u = u
+					break
+			if best_u.is_empty():
+				for civ in exposed_civilians:
+					if int(civ.get("id", -1)) == cuid and int(civ.get("hp", 0)) > 0:
+						best_u = civ
+						break
+			if best_u.is_empty():
+				need_retarget = true
+			else:
+				target_is_unit = true
+		elif not _cached_raid_is_unit and not _cached_raid_bldg.is_empty():
+			if bool(_cached_raid_bldg.get("ruined", false)) or int(_cached_raid_bldg.get("hp", 0)) <= 0:
+				need_retarget = true
+			else:
+				best_b = _cached_raid_bldg
+				# Quick check if any defender stepped closer than the building so melee clash responds immediately
+				var b_edge_now := maxf(0.0, cur_pos.distance_to(best_b.get("pos", Vector3.ZERO)) - float(best_b.get("radius", 1.8)))
+				for u in player_units:
+					if int(u.get("hp", 0)) <= 0:
+						continue
+					var u_edge_now := maxf(0.0, cur_pos.distance_to(u.get("position", Vector3.ZERO)) - float(u.get("radius", 0.4)))
+					if u_edge_now <= b_edge_now:
+						need_retarget = true
+						break
+		else:
+			need_retarget = true
 
-	if not best_civ.is_empty() and best_civ_edge < best_u_edge and (best_b.is_empty() or best_civ_edge <= best_b_edge + 1.0):
-		best_u = best_civ
-		best_u_edge = best_civ_edge
+	if need_retarget:
+		_raid_retarget_timer = 0.35
+		# 1. Find nearest alive soldier/general by edge distance
+		best_u = {}
+		var best_u_edge := INF
+		for u in player_units:
+			if int(u.get("hp", 0)) <= 0:
+				continue
+			var upos: Vector3 = u.get("position", Vector3.ZERO)
+			var urad: float = float(u.get("radius", 0.4))
+			var u_edge := maxf(0.0, cur_pos.distance_to(upos) - urad)
+			if u_edge < best_u_edge:
+				best_u_edge = u_edge
+				best_u = u
 
-	# Attack whichever is strictly closer (unit/civilian or building/wall)!
-	var target_is_unit := (not best_u.is_empty()) and (best_b.is_empty() or best_u_edge <= best_b_edge)
+		# 2. Find nearest intact building/wall/gate by edge distance
+		best_b = {}
+		var best_b_edge := INF
+		for b in target_buildings:
+			if bool(b.get("ruined", false)) or int(b.get("hp", 0)) <= 0:
+				continue
+			var bpos: Vector3 = b.get("pos", Vector3.ZERO)
+			var brad: float = float(b.get("radius", 1.8))
+			var b_edge := maxf(0.0, cur_pos.distance_to(bpos) - brad)
+			if b_edge < best_b_edge:
+				best_b_edge = b_edge
+				best_b = b
+
+		# 3. Check exposed civilians within 6.5m if closer than soldiers and not behind a closer wall
+		var best_civ: Dictionary = {}
+		var best_civ_edge := INF
+		for civ in exposed_civilians:
+			if int(civ.get("hp", 0)) <= 0:
+				continue
+			var cpos: Vector3 = civ.get("position", Vector3.ZERO)
+			var crad: float = float(civ.get("radius", 0.4))
+			var c_edge := maxf(0.0, cur_pos.distance_to(cpos) - crad)
+			if c_edge <= 6.5 and c_edge < best_civ_edge:
+				best_civ_edge = c_edge
+				best_civ = civ
+
+		if not best_civ.is_empty() and best_civ_edge < best_u_edge and (best_b.is_empty() or best_civ_edge <= best_b_edge + 1.0):
+			best_u = best_civ
+			best_u_edge = best_civ_edge
+
+		target_is_unit = (not best_u.is_empty()) and (best_b.is_empty() or best_u_edge <= best_b_edge)
+		_cached_raid_is_unit = target_is_unit
+		_cached_raid_unit = best_u if target_is_unit else {}
+		_cached_raid_bldg = best_b if not target_is_unit else {}
 	if target_is_unit:
 		var tpos: Vector3 = best_u.get("position", Vector3.ZERO)
 		var tradius: float = float(best_u.get("radius", 0.4))

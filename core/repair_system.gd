@@ -7,6 +7,7 @@ signal material_shortage(id: int, resource_id: String)
 var auto_repair: bool = true
 var manual_queue: Dictionary = {} # bid -> true (priority_override)
 var cfg: Dictionary = {}
+var builder_mastery_mul: float = 1.0
 
 
 func _init(custom_cfg: Dictionary = {}) -> void:
@@ -19,7 +20,7 @@ func _init(custom_cfg: Dictionary = {}) -> void:
 
 
 func max_builders_for_hall(hall_level: int) -> int:
-	var by_hall: Dictionary = cfg.get("builders_by_hall", {"1": 4, "2": 8, "3": 12})
+	var by_hall: Dictionary = cfg.get("builders_by_hall", {"1": 2, "2": 3, "3": 4})
 	return int(by_hall.get(str(clampi(hall_level, 1, 3)), 4))
 
 
@@ -332,7 +333,7 @@ func step_building_repair(
 	var start_hp := int(b["repair_start_hp"])
 	var all_bldgs: Dictionary = construction.buildings if construction != null else {}
 	var cost_mul := 0.5 * (builder_hut_cost_multiplier(all_bldgs) if not all_bldgs.is_empty() else 1.0)
-	var speed_mul := builder_hut_speed_multiplier(all_bldgs) if not all_bldgs.is_empty() else 1.0
+	var speed_mul := (builder_hut_speed_multiplier(all_bldgs) if not all_bldgs.is_empty() else 1.0) * maxf(1.0, builder_mastery_mul)
 	var total_cost := repair_cost_for(btype, lvl, start_hp, max_hp, cost_mul)
 	var work_total := maxf(0.5, work_total_for(btype, lvl, start_hp, max_hp))
 	var capped_n := mini(n_workers_on_site, worker_cap_for(btype))
@@ -430,7 +431,7 @@ func estimate_summary(buildings: Dictionary, total_builders: int, stockpile: Sto
 				total_work += work_total_for(str(b.get("type", "")), int(b.get("level", 1)), hp, mhp)
 	var est_sec := 0.0
 	if total_work > 0.0 and total_builders > 0:
-		var speed_mul := builder_hut_speed_multiplier(buildings)
+		var speed_mul := builder_hut_speed_multiplier(buildings) * maxf(1.0, builder_mastery_mul)
 		est_sec = total_work / maxf(1.0, rate_for_workers(total_builders) * speed_mul)
 	return {
 		"damaged_count": count,

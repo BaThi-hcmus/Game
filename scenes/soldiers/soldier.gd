@@ -20,12 +20,15 @@ var aura_dmg_mul: float = 1.0
 var aura_speed_mul: float = 1.0
 var aura_dr_mul: float = 1.0
 var move_speed_mul: float = 1.0
+var terrain_ref: TerrainGen = null
 var _disengage_timer: float = 0.0
 var _regen_accum: float = 0.0
 var _stuck_timer: float = 0.0
 var _stuck_anchor: Vector3 = Vector3.ZERO
 var _avoid_sign: float = 1.0
 var _avoid_timer: float = 0.0
+var _steer_timer: float = 0.0
+var _cached_steer_dir: Vector3 = Vector3.ZERO
 
 
 func setup(p_state: UnitState) -> void:
@@ -261,20 +264,26 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_tele
 	var dir := diff.normalized()
 	if _avoid_timer > 0.0:
 		_avoid_timer = maxf(0.0, _avoid_timer - delta)
-	var jump_step := _is_jumpable_step(dir)
-	var steer := dir if jump_step else _steer_around_obstacles(dir)
+	var jump_step := _ram_is_jumpable_step(cur_pos, dir)
+	var steer := dir if jump_step else _ram_steer_around_obstacles(cur_pos, dir, delta)
 	var hvel := steer * (move_speed * move_speed_mul)
 	velocity.x = hvel.x
 	velocity.z = hvel.z
 	if is_inside_tree():
-		if not is_on_floor():
-			velocity.y -= 20.0 * delta
-		elif jump_step or (is_on_wall() and steer == dir):
-			velocity.y = 9.0
 		var flat_vel := Vector3(hvel.x, 0.0, hvel.z)
 		if flat_vel.length_squared() > 0.0001:
 			look_at(global_position + flat_vel.normalized(), Vector3.UP)
-		move_and_slide()
+		if terrain_ref != null and cur_pos.z > -90.0:
+			velocity.y = 0.0
+			var nxt := Vector3(cur_pos.x + hvel.x * delta, 0.0, cur_pos.z + hvel.z * delta)
+			nxt.y = terrain_ref.quantized_height_at(nxt.x, nxt.z) + 0.18
+			global_position = nxt
+		else:
+			if not is_on_floor():
+				velocity.y -= 20.0 * delta
+			elif jump_step or (is_on_wall() and steer == dir):
+				velocity.y = 9.0
+			move_and_slide()
 	else:
 		position += Vector3(velocity.x, 0.0, velocity.z) * delta
 
@@ -290,32 +299,47 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_tele
 		_stuck_anchor = after_pos
 
 
-func _is_jumpable_step(dir: Vector3) -> bool:
-	if not is_inside_tree() or dir.length_squared() < 0.0001:
+func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist: float) -> bool:
+	if terrain_ref == null:
 		return false
-	var low_xf := global_transform
-	low_xf.origin.y += 0.35
-	if not test_move(low_xf, dir * 0.95):
+	var p := cur_pos + cand_dir * dist
+	if terrain_ref.cached_surface_at(p.x, p.z) == TerrainGen.Surface.WATER:
+		if absf(p.x) > 3.6 or p.z < -33.0 or p.z > -27.0:
+			return true
+	var dh := terrain_ref.quantized_height_at(p.x, p.z) - cur_h
+	return dh > 1.25
+
+
+func _ram_is_jumpable_step(cur_pos: Vector3, dir: Vector3) -> bool:
+	if terrain_ref == null or dir.length_squared() < 0.0001:
 		return false
-	var high_xf := global_transform
-	high_xf.origin.y += 1.55
-	return not test_move(high_xf, dir * 1.5)
+	var cur_h := terrain_ref.quantized_height_at(cur_pos.x, cur_pos.z)
+	var p := cur_pos + dir * 1.1
+	var dh := terrain_ref.quantized_height_at(p.x, p.z) - cur_h
+	return dh >= 0.45 and dh <= 1.25
 
 
-func _steer_around_obstacles(dir: Vector3) -> Vector3:
-	if not is_inside_tree() or dir.length_squared() < 0.0001:
+func _ram_steer_around_obstacles(cur_pos: Vector3, dir: Vector3, delta: float) -> Vector3:
+	if terrain_ref == null or dir.length_squared() < 0.0001:
 		return dir
-	var high_xf := global_transform
-	high_xf.origin.y += 1.55
-	if not test_move(high_xf, dir * 1.6):
+	if _steer_timer > 0.0:
+		_steer_timer = maxf(0.0, _steer_timer - delta)
+		if _cached_steer_dir.length_squared() > 0.0001:
+			return _cached_steer_dir
+	var cur_h := terrain_ref.quantized_height_at(cur_pos.x, cur_pos.z)
+	if not _is_dir_blocked_ram(cur_pos, cur_h, dir, 1.6):
+		_cached_steer_dir = Vector3.ZERO
 		return dir
-
-	var angles := [30.0, 60.0, 90.0, 120.0, 150.0]
-	for a in angles:
+	for a in [35.0, 70.0, 105.0, 140.0]:
 		for s in [_avoid_sign, -_avoid_sign]:
 			var cand := dir.rotated(Vector3.UP, deg_to_rad(a * s))
-			if not test_move(high_xf, cand * 2.0):
+			if not _is_dir_blocked_ram(cur_pos, cur_h, cand, 2.0):
 				_avoid_sign = s
 				_avoid_timer = 1.0
+				_steer_timer = 0.20
+				_cached_steer_dir = cand
 				return cand
-	return dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
+	var fallback := dir.rotated(Vector3.UP, deg_to_rad(90.0 * _avoid_sign))
+	_steer_timer = 0.20
+	_cached_steer_dir = fallback
+	return fallback

@@ -46,5 +46,5 @@ func test_ac29_8_resource_layout_deterministic() -> void:
 	var t := TerrainGen.new(cfg, 20261223)
 	var r1 := ResourceLayout.generate(20261223, t, cfg)
 	var r2 := ResourceLayout.generate(20261223, t, cfg)
-	assert_eq(r1.size(), 56, "AC29.8: 30 trees + 16 stone + 10 iron = 56")
+	assert_eq(r1.size(), 30, "AC29.8 / CAP-03: 16 trees + 8 stone + 6 iron = 30 high-yield nodes")
 	assert_eq(r1[0]["pos"], r2[0]["pos"], "AC29.8: Deterministic positions")

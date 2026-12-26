@@ -19,6 +19,7 @@ var cam_pitch: float = -0.75
 var target_yaw: float = 0.0
 var target_pitch: float = -0.75
 var cam_dist: float = 18.0
+var terrain_ref: TerrainGen = null
 
 
 func _input(event: InputEvent) -> void:
@@ -71,11 +72,28 @@ func step_move(input: Vector2, delta: float) -> void:
 	var vel := move_vector(input)
 	velocity.x = vel.x
 	velocity.z = vel.z
-	if not is_on_floor():
-		velocity.y -= 20.0 * delta
-	elif Input.is_key_pressed(KEY_SPACE):
-		velocity.y = 8.5
-	move_and_slide()
+	if terrain_ref != null and is_inside_tree():
+		var floor_y := terrain_ref.quantized_height_at(global_position.x, global_position.z) + 0.18
+		var on_ground := is_on_floor() or (global_position.y <= floor_y + 0.08 and velocity.y <= 0.0)
+		if not on_ground:
+			velocity.y -= 20.0 * delta
+		elif Input.is_key_pressed(KEY_SPACE):
+			velocity.y = 8.5
+		else:
+			velocity.y = 0.0
+			global_position.y = floor_y
+		move_and_slide()
+		var after_floor_y := terrain_ref.quantized_height_at(global_position.x, global_position.z) + 0.18
+		if global_position.y < after_floor_y:
+			global_position.y = after_floor_y
+			if velocity.y < 0.0:
+				velocity.y = 0.0
+	else:
+		if not is_on_floor():
+			velocity.y -= 20.0 * delta
+		elif Input.is_key_pressed(KEY_SPACE):
+			velocity.y = 8.5
+		move_and_slide()
 	if vel.length_squared() > 0.0001:
 		move_heading = vel.normalized()
 		facing = move_heading

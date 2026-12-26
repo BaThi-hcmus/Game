@@ -8,6 +8,7 @@ static var _shared_mats: Array[StandardMaterial3D] = []
 
 var _chunks: Dictionary = {} # Vector2i(cx, cz) -> {"node": Node3D, "tris": int, "rect": Rect2}
 var _water_node: MeshInstance3D = null
+var water_triangles: int = 0
 var _bounds_x_min: int = -200
 var _bounds_x_max: int = 200
 var _bounds_z_min: int = -220
@@ -29,6 +30,7 @@ func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int =
 	_chunks.clear()
 	_water_node = null
 	total_triangles = 0
+	water_triangles = 0
 	build(tgen, x_min, x_max, z_min, z_max, step)
 
 
@@ -52,20 +54,7 @@ func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 200, z_min: int = -
 			cz_idx += 1
 		cx_idx += 1
 	last_rebuilt_chunks = rebuilt
-
-	# Water plane at y = -0.62 (avoids Z-fighting with 0.5m terrain steps)
-	if _water_node == null or not is_instance_valid(_water_node):
-		_water_node = MeshInstance3D.new()
-		var pm := PlaneMesh.new()
-		pm.size = Vector2(float(x_max - x_min), float(z_max - z_min))
-		_water_node.mesh = pm
-		_water_node.position = Vector3(float(x_min + x_max) * 0.5, -0.62, float(z_min + z_max) * 0.5)
-		var wmat := StandardMaterial3D.new()
-		wmat.albedo_color = Color(0.15, 0.52, 0.78, 0.72)
-		wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		wmat.roughness = 0.2
-		_water_node.material_override = wmat
-		add_child(_water_node)
+	_rebuild_localized_water_mesh(tgen)
 
 
 func rebuild_chunks_in_rect(tgen: TerrainGen, dirty_rect: Rect2) -> int:
@@ -85,7 +74,93 @@ func rebuild_chunks_in_rect(tgen: TerrainGen, dirty_rect: Rect2) -> int:
 			_build_chunk(tgen, key, cx0, cx1, cz0, cz1, _step)
 			rebuilt += 1
 	last_rebuilt_chunks = rebuilt
+	if rebuilt > 0:
+		_rebuild_localized_water_mesh(tgen)
 	return rebuilt
+
+
+func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
+	if tgen == null:
+		return
+	var cols := maxi(1, (_bounds_x_max - _bounds_x_min) / _step)
+	var rows := maxi(1, (_bounds_z_max - _bounds_z_min) / _step)
+	var n_cells := cols * rows
+	var is_water := PackedByteArray()
+	is_water.resize(n_cells)
+	var half_s := float(_step) * 0.5
+	for rz in range(rows):
+		var cz := float(_bounds_z_min + rz * _step) + half_s
+		var row_off := rz * cols
+		for rx in range(cols):
+			var cx := float(_bounds_x_min + rx * _step) + half_s
+			if tgen.cached_surface_at(cx, cz) == TerrainGen.Surface.WATER or tgen.quantized_height_at(cx, cz) < -0.62:
+				is_water[row_off + rx] = 1
+
+	var visited := PackedByteArray()
+	visited.resize(n_cells)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w_tris := 0
+	const WATER_Y := -0.62
+	for rz in range(rows):
+		for rx in range(cols):
+			var idx0 := rz * cols + rx
+			if is_water[idx0] == 0 or visited[idx0] != 0:
+				continue
+			var w := 1
+			while rx + w < cols:
+				var n_idx := rz * cols + (rx + w)
+				if is_water[n_idx] == 0 or visited[n_idx] != 0:
+					break
+				w += 1
+			var d := 1
+			while rz + d < rows:
+				var row_ok := true
+				var next_off := (rz + d) * cols
+				for k in range(w):
+					var c_idx := next_off + (rx + k)
+					if is_water[c_idx] == 0 or visited[c_idx] != 0:
+						row_ok = false
+						break
+				if not row_ok:
+					break
+				d += 1
+			for dz in range(d):
+				var v_off := (rz + dz) * cols
+				for dx in range(w):
+					visited[v_off + rx + dx] = 1
+			var wx := float(_bounds_x_min + rx * _step)
+			var wz := float(_bounds_z_min + rz * _step)
+			var ww := float(w * _step)
+			var wd := float(d * _step)
+			_emit_quad_uv(
+				st,
+				Vector3(wx, WATER_Y, wz),
+				Vector3(wx + ww, WATER_Y, wz),
+				Vector3(wx + ww, WATER_Y, wz + wd),
+				Vector3(wx, WATER_Y, wz + wd),
+				float(w),
+				float(d)
+			)
+			w_tris += 2
+
+	water_triangles = w_tris
+	var wmesh := ArrayMesh.new()
+	if w_tris > 0:
+		st.generate_normals()
+		st.commit(wmesh)
+	if _water_node == null or not is_instance_valid(_water_node):
+		_water_node = MeshInstance3D.new()
+		_water_node.name = "LocalizedWaterMesh"
+		_water_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var wmat := StandardMaterial3D.new()
+		wmat.albedo_color = Color(0.15, 0.50, 0.76, 1.0)
+		wmat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_water_node.material_override = wmat
+		add_child(_water_node)
+	_water_node.position = Vector3.ZERO
+	_water_node.mesh = wmesh
 
 
 func _ensure_shared_materials() -> void:
@@ -352,15 +427,8 @@ func _build_chunk(tgen: TerrainGen, key: Vector2i, x0: int, x1: int, z0: int, z1
 	chunk_node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	chunk_node.add_child(mi)
-
-	if mesh.get_surface_count() > 0:
-		var sb := StaticBody3D.new()
-		sb.collision_layer = 1
-		var col_shape := CollisionShape3D.new()
-		col_shape.shape = mesh.create_trimesh_shape()
-		sb.add_child(col_shape)
-		chunk_node.add_child(sb)
 
 	add_child(chunk_node)
 	_chunks[key] = {

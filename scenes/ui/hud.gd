@@ -418,9 +418,9 @@ func _ready() -> void:
 	# Tab 2: Khai thác & Thợ
 	var tab_eco_sc := _make_tab_scroll("Khai thác")
 	var tab_eco := tab_eco_sc.get_child(0) as VBoxContainer
-	_add_btn(tab_eco, "Thuê Tiều phu — 30 Vàng", "woodcutter", func(): buy_woodcutter_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_woodcutter"])
-	_add_btn(tab_eco, "Thuê Thợ mỏ — 35 Vàng", "miner", func(): buy_miner_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_miner"])
-	_add_btn(tab_eco, "Thuê Thợ xây — 40 Vàng", "builder", func(): buy_builder_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_builder"])
+	_add_btn(tab_eco, "Thuê / Nâng Tinh Thông Tiều phu — 30 Vàng (Tối đa 4 người, Tinh Thông tới x3.0)", "woodcutter", func(): buy_woodcutter_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_woodcutter"])
+	_add_btn(tab_eco, "Thuê / Nâng Tinh Thông Thợ mỏ — 35 Vàng (Tối đa 5 người, Tinh Thông tới x3.0)", "miner", func(): buy_miner_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_miner"])
+	_add_btn(tab_eco, "Thuê / Nâng Tinh Thông Thợ xây — 40 Vàng (Tối đa 4 người, Tinh Thông tới x3.0)", "builder", func(): buy_builder_pressed.emit(), GameCatalog.SHOP_DESCRIPTIONS["buy_builder"])
 	tabs.add_child(tab_eco_sc)
 
 	# Tab 3: Thành trì

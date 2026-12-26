@@ -3,7 +3,7 @@ extends RefCounted
 
 signal army_changed
 
-const MAX_SOLDIERS := 30
+const MAX_SOLDIERS := 40
 const MAX_LEVEL := 3
 
 const BASE_HP := {
