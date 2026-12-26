@@ -130,13 +130,14 @@ func step(delta: float, active_enemies: Array, ally_power_near_fn: Callable = Ca
 				epow += float(e.get("power", 6.0))
 				centroid += ep
 		if cnt == 0:
-			# Track fast-moving raiders on the same front before they outrun clear_r
+			# Track fast-moving raiders on the same front (including diagonal outposts like (-50, -50) where |x|≈|z|)
 			var adir := int(a.get("direction", 0))
 			for e in active_enemies:
 				if int(e.get("hp", 0)) <= 0:
 					continue
 				var ep: Vector3 = e.get("position", Vector3.ZERO)
-				if direction_from_pos(ep) == adir and Vector2(ep.x - apos.x, ep.z - apos.z).length() <= 75.0:
+				var dist_a := Vector2(ep.x - apos.x, ep.z - apos.z).length()
+				if dist_a <= 65.0 or (direction_from_pos(ep) == adir and dist_a <= 85.0):
 					cnt += 1
 					epow += float(e.get("power", 6.0))
 					centroid += ep

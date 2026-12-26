@@ -11,6 +11,7 @@ var posts: Dictionary = {}             # post_id -> {"id": int, "pos": Vector3, 
 var lieutenants: Array[int] = []       # unit_ids
 var expedition_ids: Array[int] = []    # unit_ids following General
 var unit_tasks: Dictionary = {}        # unit_id -> {"pool": int, "squad_id": int, "state": int, "home_state": int, "post_id": int, "alert_id": int, "alert_pos": Vector3, "slot_idx": int, "manual_override": bool}
+var commander_delegated: bool = false  # M39: Default false (user controls army); toggle to delegate to GarrisonCommander
 
 var _next_squad_id: int = 1
 var _next_post_id: int = 1
@@ -63,12 +64,51 @@ func ensure_unit_task(uid: int) -> Dictionary:
 
 func is_free_follower(uid: int) -> bool:
 	var t := ensure_unit_task(uid)
-	return int(t["pool"]) == Pool.EXPEDITION and int(t["squad_id"]) < 0
+	return int(t["pool"]) == Pool.EXPEDITION
 
 
 func is_garrison(uid: int) -> bool:
 	var t := ensure_unit_task(uid)
 	return int(t["pool"]) == Pool.GARRISON and int(t["squad_id"]) < 0
+
+
+func is_reserve(uid: int) -> bool:
+	var t := ensure_unit_task(uid)
+	return int(t["squad_id"]) <= 0
+
+
+func reserve_unit_ids_by_type(unit_type: int, army: Army) -> Array[int]:
+	var out: Array[int] = []
+	if army == null:
+		return out
+	var candidates: Array[UnitState] = []
+	for u in army.get_units():
+		if u != null and u.type == unit_type and is_reserve(u.id):
+			candidates.append(u)
+	candidates.sort_custom(func(a: UnitState, b: UnitState) -> bool:
+		if a.is_down() != b.is_down():
+			return not a.is_down()
+		if a.level != b.level:
+			return a.level > b.level
+		return a.hp > b.hp
+	)
+	for c in candidates:
+		out.append(c.id)
+	return out
+
+
+func reserve_counts_by_type(army: Army) -> Dictionary:
+	var counts := {
+		CombatRules.UnitType.INFANTRY: 0,
+		CombatRules.UnitType.ARCHER: 0,
+		CombatRules.UnitType.CAVALRY: 0,
+	}
+	if army == null:
+		return counts
+	for u in army.get_units():
+		if u != null and is_reserve(u.id):
+			counts[u.type] = int(counts.get(u.type, 0)) + 1
+	return counts
 
 
 func garrison_count_by_type(unit_type: int, army: Army) -> int:
@@ -279,14 +319,25 @@ func pick_messenger_unit_id(pid: int, army: Army) -> int:
 	return best_uid
 
 
+func _clear_post_messenger_for_member(post_id: int, uid: int) -> void:
+	if post_id > 0 and posts.has(post_id):
+		if int(posts[post_id].get("messenger_uid", -1)) == uid:
+			posts[post_id]["messenger_uid"] = -1
+			posts[post_id]["pending_intel"] = {}
+
+
 func remove_post(post_id: int) -> void:
 	if not posts.has(post_id):
 		return
 	posts.erase(post_id)
 	for sid in squads.keys():
 		var sq: Squad = squads[sid]
+		if int(sq.saved_deployment.get("post_id", -1)) == post_id:
+			sq.saved_deployment.clear()
 		if sq.post_id == post_id:
 			sq.post_id = -1
+			sq.order_type = Squad.OrderType.IN_CAMP
+			sq.player_pinned = false
 			for uid in sq.member_ids:
 				var ut := ensure_unit_task(uid)
 				ut["post_id"] = -1
@@ -327,7 +378,7 @@ func post_slot_pos(post_id: int, slot_idx: int, unit_type: int = CombatRules.Uni
 
 
 func create_squad(unit_ids: Array, p_name: String = "", p_post_id: int = -1) -> Squad:
-	var max_sq := int(cfg.get("max_squads", 6))
+	var max_sq := int(cfg.get("max_squads", 12))
 	var max_sz := int(cfg.get("max_squad_size", 10))
 	if squads.size() >= max_sq or unit_ids.is_empty():
 		return null
@@ -335,18 +386,22 @@ func create_squad(unit_ids: Array, p_name: String = "", p_post_id: int = -1) -> 
 	_next_squad_id += 1
 	var sq_name := p_name if p_name != "" else ("Đội %d" % sid)
 	var sq := Squad.new(sid, sq_name)
+	sq.role = Squad.Role.GARRISON
+	sq.order_type = Squad.OrderType.IN_CAMP
 	for raw_id in unit_ids:
 		if sq.size() >= max_sz:
 			break
 		var uid := int(raw_id)
-		# Remove from previous squad if reassigned (Edge case #2)
 		var prev_t := ensure_unit_task(uid)
 		var prev_sid := int(prev_t["squad_id"])
 		if prev_sid > 0 and squads.has(prev_sid):
 			var old_sq: Squad = squads[prev_sid]
 			old_sq.remove_member(uid)
 		expedition_ids.erase(uid)
-		prev_t["pool"] = Pool.GUARD_SQUAD
+		prev_t["pool"] = Pool.GARRISON
+		prev_t["squad_id"] = sid
+		prev_t["home_state"] = AssignState.GARRISON
+		prev_t["state"] = AssignState.GARRISON
 		sq.add_member(uid)
 		if uid in lieutenants and sq.leader_id < 0:
 			sq.leader_id = uid
@@ -359,13 +414,231 @@ func create_squad(unit_ids: Array, p_name: String = "", p_post_id: int = -1) -> 
 	return sq
 
 
+func create_squad_by_counts(counts: Dictionary, army: Army, p_name: String = "", p_role: int = Squad.Role.GARRISON) -> Dictionary:
+	var max_sq := int(cfg.get("max_squads", 12))
+	var max_sz := int(cfg.get("max_squad_size", 10))
+	if army == null:
+		return {"ok": false, "reason": "Không tìm thấy quân đội!"}
+	if squads.size() >= max_sq:
+		return {"ok": false, "reason": "Đã đạt tối đa %d Đội!" % max_sq}
+	var total_want := 0
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		total_want += maxi(0, int(counts.get(ut, 0)))
+	if total_want <= 0:
+		return {"ok": false, "reason": "Hãy chọn ít nhất 1 binh sĩ để lập Đội!"}
+	if total_want > max_sz:
+		return {"ok": false, "reason": "Mỗi Đội tối đa %d binh sĩ!" % max_sz}
+
+	var picked_ids: Array[int] = []
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		var want_ut := maxi(0, int(counts.get(ut, 0)))
+		if want_ut == 0:
+			continue
+		var avail := reserve_unit_ids_by_type(ut, army)
+		if avail.size() < want_ut:
+			return {"ok": false, "reason": "Không đủ Quân Dự Bị cho binh chủng đã chọn!"}
+		for i in range(want_ut):
+			picked_ids.append(avail[i])
+
+	var sq := create_squad(picked_ids, p_name, -1)
+	if sq == null:
+		return {"ok": false, "reason": "Không thể tạo Đội mới!"}
+	if p_role == Squad.Role.EXPEDITION:
+		set_squad_role(sq.id, Squad.Role.EXPEDITION, 0.0)
+	return {"ok": true, "squad": sq, "reason": "🛡️ Đã tạo %s (%d binh sĩ)!" % [sq.name, sq.size()]}
+
+
+func edit_squad_counts(squad_id: int, target_counts: Dictionary, army: Army, new_name: String = "", ground_clamp_fn: Callable = Callable()) -> Dictionary:
+	if not squads.has(squad_id) or army == null:
+		return {"ok": false, "reason": "Không tìm thấy Đội!"}
+	var sq: Squad = squads[squad_id]
+	var max_sz := int(cfg.get("max_squad_size", 10))
+	var total_want := 0
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		total_want += maxi(0, int(target_counts.get(ut, 0)))
+	if total_want <= 0 or total_want > max_sz:
+		return {"ok": false, "reason": "Tổng quân số Đội phải từ 1 đến %d binh sĩ!" % max_sz}
+
+	var u_map := {}
+	for u in army.get_units():
+		u_map[u.id] = u
+
+	var cur_by_type := {
+		CombatRules.UnitType.INFANTRY: [],
+		CombatRules.UnitType.ARCHER: [],
+		CombatRules.UnitType.CAVALRY: [],
+	}
+	for uid in sq.member_ids:
+		var u: UnitState = u_map.get(uid)
+		if u != null:
+			(cur_by_type[u.type] as Array).append(uid)
+
+	var new_members: Array[int] = []
+	var added_ids: Array[int] = []
+	var removed_ids: Array[int] = []
+
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		var want_ut := maxi(0, int(target_counts.get(ut, 0)))
+		var cur_list: Array = cur_by_type[ut]
+		# Keep leader first when trimming
+		cur_list.sort_custom(func(a: int, b: int) -> bool:
+			if a == sq.leader_id:
+				return true
+			if b == sq.leader_id:
+				return false
+			return a < b
+		)
+		if want_ut <= cur_list.size():
+			for i in range(want_ut):
+				new_members.append(int(cur_list[i]))
+			for i in range(want_ut, cur_list.size()):
+				removed_ids.append(int(cur_list[i]))
+		else:
+			for uid in cur_list:
+				new_members.append(int(uid))
+			var need := want_ut - cur_list.size()
+			var avail := reserve_unit_ids_by_type(ut, army)
+			if avail.size() < need:
+				return {"ok": false, "reason": "Không đủ Quân Dự Bị để bổ sung vào Đội!"}
+			for i in range(need):
+				new_members.append(avail[i])
+				added_ids.append(avail[i])
+
+	for r_uid in removed_ids:
+		sq.remove_member(r_uid)
+		expedition_ids.erase(r_uid)
+		var rt := ensure_unit_task(r_uid)
+		rt["pool"] = Pool.GARRISON
+		rt["squad_id"] = -1
+		rt["post_id"] = -1
+		rt["alert_id"] = -1
+		rt["home_state"] = AssignState.GARRISON
+		rt["state"] = AssignState.GARRISON
+		rt["manual_override"] = false
+
+	for a_uid in added_ids:
+		sq.add_member(a_uid)
+		var at := ensure_unit_task(a_uid)
+		at["squad_id"] = sq.id
+		if sq.role == Squad.Role.EXPEDITION:
+			if not (a_uid in expedition_ids):
+				expedition_ids.append(a_uid)
+			at["pool"] = Pool.EXPEDITION
+			at["post_id"] = -1
+			at["home_state"] = AssignState.FOLLOW
+			at["state"] = AssignState.FOLLOW
+		else:
+			at["pool"] = Pool.GUARD_SQUAD if sq.order_type == Squad.OrderType.GUARD_POST else Pool.GARRISON
+			at["post_id"] = sq.post_id
+			at["home_state"] = AssignState.GUARD if sq.order_type != Squad.OrderType.IN_CAMP else AssignState.GARRISON
+			at["state"] = AssignState.MOVING_TO_POST if sq.order_type != Squad.OrderType.IN_CAMP else AssignState.GARRISON
+
+	if new_name.strip_edges() != "":
+		sq.name = new_name.strip_edges()
+	_refresh_squad_slots(sq)
+	if sq.role == Squad.Role.GARRISON:
+		if sq.order_type == Squad.OrderType.LINE_FORMATION:
+			sq.slot_map = compute_line_slots(sq.member_ids, sq.line_start, sq.line_end, sq.facing_dir, u_map, sq.leader_id, ground_clamp_fn)
+		elif sq.order_type == Squad.OrderType.POINT_GUARD:
+			sq.slot_map = compute_point_slots(sq.member_ids, sq.anchor_pos, sq.facing_dir, u_map, sq.leader_id, ground_clamp_fn)
+	changed.emit()
+	return {"ok": true, "reason": "✅ Đã cập nhật %s (%d binh sĩ)!" % [sq.name, sq.size()]}
+
+
+func auto_group_reserve_into_squads(army: Army) -> Array[Squad]:
+	var created: Array[Squad] = []
+	if army == null:
+		return created
+	var max_sq := int(cfg.get("max_squads", 12))
+	var max_sz := int(cfg.get("max_squad_size", 10))
+	var inf := reserve_unit_ids_by_type(CombatRules.UnitType.INFANTRY, army)
+	var cav := reserve_unit_ids_by_type(CombatRules.UnitType.CAVALRY, army)
+	var arc := reserve_unit_ids_by_type(CombatRules.UnitType.ARCHER, army)
+	var melee := []
+	melee.append_array(inf)
+	melee.append_array(cav)
+
+	while squads.size() < max_sq and (not melee.is_empty() or not arc.is_empty()):
+		var batch: Array[int] = []
+		var want_melee := mini(6, melee.size())
+		for _i in range(want_melee):
+			batch.append(int(melee.pop_front()))
+		var want_arc := mini(max_sz - batch.size(), arc.size())
+		for _i in range(want_arc):
+			batch.append(int(arc.pop_front()))
+		while batch.size() < max_sz and not melee.is_empty():
+			batch.append(int(melee.pop_front()))
+		while batch.size() < max_sz and not arc.is_empty():
+			batch.append(int(arc.pop_front()))
+		if batch.is_empty():
+			break
+		var sq := create_squad(batch, "", -1)
+		if sq != null:
+			created.append(sq)
+	return created
+
+
+func set_squad_role(squad_id: int, new_role: int, general_dist_to_camp: float = 0.0) -> Dictionary:
+	if not squads.has(squad_id):
+		return {"ok": false, "reason": "Không tìm thấy Đội!"}
+	var sq: Squad = squads[squad_id]
+	if sq.role == new_role:
+		return {"ok": true, "reason": ""}
+	if new_role == Squad.Role.EXPEDITION:
+		if general_dist_to_camp > 45.0:
+			return {"ok": false, "reason": "Tướng đang ở quá xa thành (>45m)! Hãy quay lại gần thành để đón %s đi Viễn chinh." % sq.name}
+		var old_pid := sq.post_id
+		sq.capture_deployment_snapshot()
+		sq.role = Squad.Role.EXPEDITION
+		sq.order_type = Squad.OrderType.IN_CAMP
+		sq.post_id = -1
+		sq.slot_map.clear()
+		sq.player_pinned = false
+		for uid in sq.member_ids:
+			_clear_post_messenger_for_member(old_pid, uid)
+			if not (uid in expedition_ids):
+				expedition_ids.append(uid)
+			var t := ensure_unit_task(uid)
+			t["pool"] = Pool.EXPEDITION
+			t["post_id"] = -1
+			t["alert_id"] = -1
+			t["home_state"] = AssignState.FOLLOW
+			t["state"] = AssignState.FOLLOW
+			t["manual_override"] = false
+		changed.emit()
+		return {"ok": true, "reason": "🏇 %s đã gia nhập Đội hình Viễn Chinh theo Tướng!" % sq.name}
+	else:
+		sq.role = Squad.Role.GARRISON
+		sq.order_type = Squad.OrderType.IN_CAMP
+		sq.post_id = -1
+		sq.slot_map.clear()
+		for uid in sq.member_ids:
+			expedition_ids.erase(uid)
+			var t := ensure_unit_task(uid)
+			t["pool"] = Pool.GARRISON
+			t["post_id"] = -1
+			t["alert_id"] = -1
+			t["home_state"] = AssignState.GARRISON
+			t["state"] = AssignState.GARRISON
+			t["manual_override"] = false
+		changed.emit()
+		return {"ok": true, "reason": "🏰 %s đã chuyển về Trực Thành phòng thủ!" % sq.name}
+
+
 func assign_squad_to_post(squad_id: int, post_id: int) -> bool:
 	if not squads.has(squad_id) or not posts.has(post_id):
 		return false
 	var sq: Squad = squads[squad_id]
+	sq.role = Squad.Role.GARRISON
+	sq.order_type = Squad.OrderType.GUARD_POST
 	sq.post_id = post_id
+	sq.anchor_pos = posts[post_id]["pos"]
+	sq.slot_map.clear()
+	sq.player_pinned = true
+	sq.capture_deployment_snapshot()
 	var idx := 0
 	for uid in sq.member_ids:
+		expedition_ids.erase(uid)
 		var t := ensure_unit_task(uid)
 		t["pool"] = Pool.GUARD_SQUAD
 		t["squad_id"] = squad_id
@@ -377,6 +650,208 @@ func assign_squad_to_post(squad_id: int, post_id: int) -> bool:
 		idx += 1
 	changed.emit()
 	return true
+
+
+static func compute_line_slots(
+	members: Array,
+	p_start: Vector3,
+	p_end: Vector3,
+	facing_dir: Vector3,
+	unit_states: Dictionary,
+	leader_id: int = -1,
+	ground_clamp_fn: Callable = Callable()
+) -> Dictionary:
+	var out: Dictionary = {}
+	if members.is_empty():
+		return out
+	var flat_diff := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
+	var L_raw := flat_diff.length()
+	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
+	if fdir.length_squared() < 0.0001:
+		fdir = Vector3(0.0, 0.0, -1.0)
+	else:
+		fdir = fdir.normalized()
+	var u_vec := flat_diff.normalized() if L_raw > 0.01 else Vector3(-fdir.z, 0.0, fdir.x).normalized()
+	var mid := Vector3((p_start.x + p_end.x) * 0.5, 0.0, (p_start.z + p_end.z) * 0.5)
+
+	var front_units: Array[int] = []
+	var back_units: Array[int] = []
+	for uid_v in members:
+		var uid := int(uid_v)
+		var ust: UnitState = unit_states.get(uid)
+		if ust != null and ust.type == CombatRules.UnitType.ARCHER:
+			back_units.append(uid)
+		else:
+			front_units.append(uid)
+
+	# Place lieutenant in center of front row if present
+	if leader_id > 0 and (leader_id in front_units) and front_units.size() > 2:
+		front_units.erase(leader_id)
+		front_units.insert(front_units.size() / 2, leader_id)
+
+	var place_row := func(row_uids: Array[int], row_offset: Vector3) -> void:
+		var k := row_uids.size()
+		if k == 0:
+			return
+		var spacing := clampf(L_raw / float(maxi(1, k - 1)), 1.4, 4.5) if k > 1 else 0.0
+		var width := spacing * float(maxi(0, k - 1))
+		for i in range(k):
+			var p := mid + u_vec * (-width * 0.5 + float(i) * spacing) + row_offset
+			if ground_clamp_fn.is_valid():
+				p = ground_clamp_fn.call(p, fdir)
+			out[row_uids[i]] = p
+
+	place_row.call(front_units, Vector3.ZERO)
+	var archer_offset := (-fdir * 3.0) if not front_units.is_empty() else Vector3.ZERO
+	place_row.call(back_units, archer_offset)
+	return out
+
+
+static func compute_point_slots(
+	members: Array,
+	center: Vector3,
+	facing_dir: Vector3,
+	unit_states: Dictionary,
+	leader_id: int = -1,
+	ground_clamp_fn: Callable = Callable()
+) -> Dictionary:
+	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
+	if fdir.length_squared() < 0.0001:
+		fdir = Vector3(0.0, 0.0, -1.0)
+	else:
+		fdir = fdir.normalized()
+	var right := Vector3(-fdir.z, 0.0, fdir.x).normalized()
+	var span := maxf(4.0, float(mini(5, members.size())) * 1.8)
+	return compute_line_slots(members, center - right * (span * 0.5), center + right * (span * 0.5), fdir, unit_states, leader_id, ground_clamp_fn)
+
+
+func assign_squad_point(squad_id: int, pos: Vector3, facing_dir: Vector3, army: Army, ground_clamp_fn: Callable = Callable(), pin: bool = true) -> bool:
+	if not squads.has(squad_id) or army == null:
+		return false
+	var sq: Squad = squads[squad_id]
+	var u_map := {}
+	for u in army.get_units():
+		u_map[u.id] = u
+	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
+	if fdir.length_squared() < 0.0001:
+		var out_v := Vector3(pos.x, 0.0, pos.z)
+		fdir = out_v.normalized() if out_v.length_squared() > 0.01 else Vector3(0, 0, -1)
+	else:
+		fdir = fdir.normalized()
+
+	var old_pid_pt := sq.post_id
+	sq.role = Squad.Role.GARRISON
+	sq.order_type = Squad.OrderType.POINT_GUARD
+	sq.post_id = -1
+	sq.anchor_pos = pos
+	sq.line_start = pos
+	sq.line_end = pos
+	sq.facing_dir = fdir
+	sq.player_pinned = pin
+	sq.slot_map = compute_point_slots(sq.member_ids, pos, fdir, u_map, sq.leader_id, ground_clamp_fn)
+	sq.capture_deployment_snapshot()
+	for uid in sq.member_ids:
+		_clear_post_messenger_for_member(old_pid_pt, uid)
+		expedition_ids.erase(uid)
+		var t := ensure_unit_task(uid)
+		t["pool"] = Pool.GARRISON
+		t["post_id"] = -1
+		t["alert_id"] = -1
+		t["home_state"] = AssignState.GUARD
+		t["state"] = AssignState.MOVING_TO_POST
+		t["manual_override"] = false
+	changed.emit()
+	return true
+
+
+func assign_squad_line(squad_id: int, p_start: Vector3, p_end: Vector3, facing_dir: Vector3, army: Army, ground_clamp_fn: Callable = Callable(), pin: bool = true) -> bool:
+	if not squads.has(squad_id) or army == null:
+		return false
+	var sq: Squad = squads[squad_id]
+	var u_map := {}
+	for u in army.get_units():
+		u_map[u.id] = u
+	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
+	fdir = fdir.normalized() if fdir.length_squared() > 0.0001 else Vector3(0, 0, -1)
+
+	var old_pid_ln := sq.post_id
+	sq.role = Squad.Role.GARRISON
+	sq.order_type = Squad.OrderType.LINE_FORMATION
+	sq.post_id = -1
+	sq.line_start = p_start
+	sq.line_end = p_end
+	sq.anchor_pos = (p_start + p_end) * 0.5
+	sq.facing_dir = fdir
+	sq.player_pinned = pin
+	sq.slot_map = compute_line_slots(sq.member_ids, p_start, p_end, fdir, u_map, sq.leader_id, ground_clamp_fn)
+	sq.capture_deployment_snapshot()
+	for uid in sq.member_ids:
+		_clear_post_messenger_for_member(old_pid_ln, uid)
+		expedition_ids.erase(uid)
+		var t := ensure_unit_task(uid)
+		t["pool"] = Pool.GARRISON
+		t["post_id"] = -1
+		t["alert_id"] = -1
+		t["home_state"] = AssignState.GUARD
+		t["state"] = AssignState.MOVING_TO_POST
+		t["manual_override"] = false
+	changed.emit()
+	return true
+
+
+func recall_all_garrison_to_camp() -> int:
+	var recalled := 0
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq.role != Squad.Role.GARRISON:
+			continue
+		var old_pid_rc := sq.post_id
+		if sq.order_type != Squad.OrderType.IN_CAMP:
+			sq.capture_deployment_snapshot()
+			sq.order_type = Squad.OrderType.IN_CAMP
+			sq.post_id = -1
+			sq.slot_map.clear()
+			sq.player_pinned = false
+			recalled += 1
+		for uid in sq.member_ids:
+			_clear_post_messenger_for_member(old_pid_rc, uid)
+			var t := ensure_unit_task(uid)
+			t["pool"] = Pool.GARRISON
+			t["post_id"] = -1
+			t["alert_id"] = -1
+			t["home_state"] = AssignState.GARRISON
+			t["state"] = AssignState.GARRISON
+			t["manual_override"] = false
+	if recalled > 0:
+		changed.emit()
+	return recalled
+
+
+func restore_previous_deployments(army: Army, ground_clamp_fn: Callable = Callable()) -> int:
+	var restored := 0
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq.role != Squad.Role.GARRISON or sq.saved_deployment.is_empty():
+			continue
+		var sd := sq.saved_deployment
+		var ot := int(sd.get("order_type", Squad.OrderType.IN_CAMP))
+		if ot == Squad.OrderType.GUARD_POST:
+			var pid := int(sd.get("post_id", -1))
+			if pid > 0 and posts.has(pid):
+				if assign_squad_to_post(sq.id, pid):
+					restored += 1
+		elif ot == Squad.OrderType.POINT_GUARD:
+			var ap := Squad._vec3_from_arr(sd.get("anchor_pos", null), Vector3.ZERO)
+			var fd := Squad._vec3_from_arr(sd.get("facing_dir", null), Vector3(0, 0, -1))
+			if assign_squad_point(sq.id, ap, fd, army, ground_clamp_fn, true):
+				restored += 1
+		elif ot == Squad.OrderType.LINE_FORMATION:
+			var ls := Squad._vec3_from_arr(sd.get("line_start", null), Vector3.ZERO)
+			var le := Squad._vec3_from_arr(sd.get("line_end", null), Vector3.ZERO)
+			var fd2 := Squad._vec3_from_arr(sd.get("facing_dir", null), Vector3(0, 0, -1))
+			if assign_squad_line(sq.id, ls, le, fd2, army, ground_clamp_fn, true):
+				restored += 1
+	return restored
 
 
 func _refresh_squad_slots(sq: Squad) -> void:
@@ -393,7 +868,10 @@ func disband_squad(squad_id: int) -> void:
 	if not squads.has(squad_id):
 		return
 	var sq: Squad = squads[squad_id]
+	var old_pid := sq.post_id
 	for uid in sq.member_ids:
+		_clear_post_messenger_for_member(old_pid, uid)
+		expedition_ids.erase(uid)
 		var t := ensure_unit_task(uid)
 		t["pool"] = Pool.GARRISON
 		t["squad_id"] = -1
@@ -566,8 +1044,13 @@ func on_alert_resolved(alert_id: int) -> void:
 		if int(t["state"]) == AssignState.RESPOND and int(t["alert_id"]) == alert_id:
 			t["alert_id"] = -1
 			t["manual_override"] = false
-			if int(t["home_state"]) == AssignState.GUARD and int(t["post_id"]) > 0 and posts.has(int(t["post_id"])):
-				t["state"] = AssignState.MOVING_TO_POST
+			if int(t["home_state"]) == AssignState.GUARD:
+				var sid := int(t.get("squad_id", -1))
+				var sq_ok := sid > 0 and squads.has(sid) and (squads[sid] as Squad).order_type in [Squad.OrderType.POINT_GUARD, Squad.OrderType.LINE_FORMATION]
+				if (int(t["post_id"]) > 0 and posts.has(int(t["post_id"]))) or sq_ok:
+					t["state"] = AssignState.MOVING_TO_POST
+				else:
+					t["state"] = AssignState.GARRISON
 			elif int(t["pool"]) == Pool.EXPEDITION:
 				t["state"] = AssignState.FOLLOW
 			else:
@@ -635,10 +1118,11 @@ func to_save_dict() -> Dictionary:
 		"expedition_ids": expedition_ids.duplicate(),
 		"squads": sq_list,
 		"posts": post_list,
+		"commander_delegated": commander_delegated,
 	}
 
 
-func load_save_dict(d: Dictionary, army: Army) -> void:
+func load_save_dict(d: Dictionary, army: Army, ground_clamp_fn: Callable = Callable()) -> void:
 	squads.clear()
 	posts.clear()
 	lieutenants.clear()
@@ -646,6 +1130,7 @@ func load_save_dict(d: Dictionary, army: Army) -> void:
 	unit_tasks.clear()
 	_next_squad_id = 1
 	_next_post_id = 1
+	commander_delegated = bool(d.get("commander_delegated", false))
 
 	for pv in d.get("posts", []):
 		var pd: Dictionary = pv
@@ -678,22 +1163,74 @@ func load_save_dict(d: Dictionary, army: Army) -> void:
 			var lu: UnitState = u_by_id[lid]
 			lu.set_lieutenant(true)
 
+	var squad_member_set: Dictionary = {}
 	for sqv in d.get("squads", []):
 		var sq := Squad.from_dict(sqv)
-		# Keep only existing unit IDs
 		var valid_members: Array[int] = []
 		for uid in sq.member_ids:
 			if u_by_id.has(uid):
 				valid_members.append(uid)
+				squad_member_set[uid] = true
 		sq.member_ids = valid_members
 		if not (sq.leader_id in valid_members):
 			sq.leader_id = -1
 		if not sq.member_ids.is_empty():
 			squads[sq.id] = sq
 			_next_squad_id = maxi(_next_squad_id, sq.id + 1)
-			if sq.post_id > 0 and posts.has(sq.post_id):
+			if sq.role == Squad.Role.EXPEDITION:
+				for uid in sq.member_ids:
+					if not (uid in expedition_ids):
+						expedition_ids.append(uid)
+					var et := ensure_unit_task(uid)
+					et["pool"] = Pool.EXPEDITION
+					et["squad_id"] = sq.id
+					et["post_id"] = -1
+					et["home_state"] = AssignState.FOLLOW
+					et["state"] = AssignState.FOLLOW
+				_refresh_squad_slots(sq)
+			elif sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id > 0 and posts.has(sq.post_id):
 				assign_squad_to_post(sq.id, sq.post_id)
+			elif sq.order_type == Squad.OrderType.LINE_FORMATION:
+				_refresh_squad_slots(sq)
+				sq.slot_map = compute_line_slots(sq.member_ids, sq.line_start, sq.line_end, sq.facing_dir, u_by_id, sq.leader_id, ground_clamp_fn)
+				for uid in sq.member_ids:
+					var lt_task := ensure_unit_task(uid)
+					lt_task["pool"] = Pool.GARRISON
+					lt_task["squad_id"] = sq.id
+					lt_task["home_state"] = AssignState.GUARD
+					lt_task["state"] = AssignState.MOVING_TO_POST
+			elif sq.order_type == Squad.OrderType.POINT_GUARD:
+				_refresh_squad_slots(sq)
+				sq.slot_map = compute_point_slots(sq.member_ids, sq.anchor_pos, sq.facing_dir, u_by_id, sq.leader_id, ground_clamp_fn)
+				for uid in sq.member_ids:
+					var pt_task := ensure_unit_task(uid)
+					pt_task["pool"] = Pool.GARRISON
+					pt_task["squad_id"] = sq.id
+					pt_task["home_state"] = AssignState.GUARD
+					pt_task["state"] = AssignState.MOVING_TO_POST
 			else:
+				sq.order_type = Squad.OrderType.IN_CAMP
 				sq.post_id = -1
 				_refresh_squad_slots(sq)
+				for uid in sq.member_ids:
+					var ct := ensure_unit_task(uid)
+					ct["pool"] = Pool.GARRISON
+					ct["squad_id"] = sq.id
+					ct["home_state"] = AssignState.GARRISON
+					ct["state"] = AssignState.GARRISON
+
+	# Migrate legacy loose expedition_ids (from pre-M39 saves) into Expedition squads (<=10 each)
+	var loose_exp: Array[int] = []
+	for eid in expedition_ids:
+		if not squad_member_set.has(eid) and u_by_id.has(eid):
+			loose_exp.append(eid)
+	var exp_idx := 1
+	while not loose_exp.is_empty() and squads.size() < int(cfg.get("max_squads", 12)):
+		var batch: Array[int] = []
+		for _i in range(mini(10, loose_exp.size())):
+			batch.append(int(loose_exp.pop_front()))
+		var m_sq := create_squad(batch, "Đội Viễn Chinh %d" % exp_idx, -1)
+		if m_sq != null:
+			set_squad_role(m_sq.id, Squad.Role.EXPEDITION, 0.0)
+			exp_idx += 1
 	changed.emit()

@@ -56,9 +56,13 @@ func test_ac03_3_attack_cooldown_ignores_early_press() -> void:
 	assert_eq(first, 1, "First attack hits target 1")
 
 	gen._physics_process(0.5)
+	gen.global_position = Vector3.ZERO
+	gen.velocity = Vector3.ZERO
 	var second := gen.try_attack(Vector3.FORWARD, candidates)
 	assert_eq(second, -1, "AC03.3: Attack at 0.5s is ignored due to 0.8s cooldown")
 
 	gen._physics_process(0.31)
+	gen.global_position = Vector3.ZERO
+	gen.velocity = Vector3.ZERO
 	var third := gen.try_attack(Vector3.FORWARD, candidates)
 	assert_eq(third, 1, "Attack after 0.8s cooldown succeeds")

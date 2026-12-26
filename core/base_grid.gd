@@ -44,6 +44,10 @@ static func cell_to_world(cell: Vector2i) -> Vector3:
 	return Vector3(-19.0 + 2.0 * float(cell.x), 0.0, -19.0 + 2.0 * float(cell.y))
 
 
+static func world_to_cell(pos: Vector3) -> Vector2i:
+	return Vector2i(int(round((pos.x + 19.0) * 0.5)), int(round((pos.z + 19.0) * 0.5)))
+
+
 static func get_footprint(type: String, cell: Vector2i, rot: int) -> Array[Vector2i]:
 	var sz: Vector2i = SIZES.get(type, Vector2i(1, 1))
 	if rot % 180 != 0:

@@ -122,7 +122,8 @@ func step_tactical(
 	detect_r: float,
 	leash_r: float,
 	regen_rate: float,
-	enemies: Array
+	enemies: Array,
+	facing_dir: Vector3 = Vector3.ZERO
 ) -> void:
 	if unit_state == null or unit_state.is_down():
 		velocity = Vector3.ZERO
@@ -197,6 +198,9 @@ func step_tactical(
 	if dist_slot <= 1.2:
 		velocity = Vector3.ZERO
 		task["state"] = CommandCenter.AssignState.GUARD
+		if is_inside_tree() and Vector2(facing_dir.x, facing_dir.z).length_squared() > 0.001:
+			var flat_f := Vector3(facing_dir.x, 0.0, facing_dir.z).normalized()
+			look_at(global_position + flat_f, Vector3.UP)
 		if unit_state.hp < unit_state.max_hp and regen_rate > 0.0:
 			_regen_accum += float(unit_state.max_hp) * regen_rate * delta
 			if _regen_accum >= 1.0:

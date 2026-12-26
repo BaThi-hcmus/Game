@@ -362,6 +362,7 @@ func test_soldiers_continuously_pivot_across_fronts_without_clustering_or_stalli
 	# Appoint Garrison Commander Lv2 (previously had 7.0s decision_cooldown + 5.5s reaction_delay + 95m radius cap!)
 	assert_true(bool(w.garrison_commander.appoint_or_upgrade(3, ["smelter"], w.economy, w.stockpile)["ok"]), "Appoint Garrison Commander Lv1")
 	assert_true(bool(w.garrison_commander.appoint_or_upgrade(3, ["smelter"], w.economy, w.stockpile)["ok"]), "Upgrade Garrison Commander Lv2")
+	w.command_center.commander_delegated = true
 	w.garrison_commander.state = GarrisonCommander.State.COMMANDING
 	w.garrison_commander._battle_warm_timer = 35.0
 	w.garrison_commander.decision_cooldown_timer = 7.0
@@ -381,9 +382,14 @@ func test_soldiers_continuously_pivot_across_fronts_without_clustering_or_stalli
 
 	var aid_north := w.alert_system.report_threat(Vector3(0, 0, -55), 1, 12.0, 20.0, false)
 	var responders: Array[Soldier] = []
+	var start_x_by_uid: Dictionary = {}
 	for s in w._soldier_nodes:
 		if not s.unit_state.is_down():
-			s.global_position = Vector3(0.0, w._ground_y(0, -54) + 0.35, -54.0)
+			var idx_r := responders.size()
+			var rx := float((idx_r % 5) - 2) * 1.6
+			var rz := -54.0 - float(idx_r / 5) * 1.6
+			s.global_position = Vector3(rx, w._ground_y(rx, rz) + 0.35, rz)
+			start_x_by_uid[s.unit_state.id] = rx
 			responders.append(s)
 	var resp_uids: Array[int] = []
 	for rs in responders:
@@ -435,8 +441,8 @@ func test_soldiers_continuously_pivot_across_fronts_without_clustering_or_stalli
 		if int(t_end.get("state", 0)) == CommandCenter.AssignState.RESPOND:
 			assert_eq(rs.current_target_id, east_raider.unit_state.id, "Responder locks onto East raider continuously")
 			assert_gt(rs.velocity.x, 3.0, "Responder keeps positive East velocity without stalling")
-			var dist_from_old_north := Vector2(rs.global_position.x - 0.0, rs.global_position.z - (-55.0)).length()
-			if rs.global_position.x > 7.5 and dist_from_old_north > 8.5:
+			var dx_traveled := rs.global_position.x - float(start_x_by_uid.get(rs.unit_state.id, 0.0))
+			if dx_traveled > 7.5:
 				moved_east_count += 1
 	assert_gte(moved_east_count, 2, "Dispatched soldiers continuously march past 6m rubber-band toward East front within 2.0s")
 

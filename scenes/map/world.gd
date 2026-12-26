@@ -23,6 +23,7 @@ var battle_tracker: BattleTracker = BattleTracker.new()
 var army_controller: ArmyController = ArmyController.new()
 var sfx: SoundFX = SoundFX.new()
 var tactical_hud: TacticalHUD = null
+var strategic_map: StrategicMap = null
 var was_in_camp: bool = true
 
 @onready var general: General = get_node_or_null("General")
@@ -188,34 +189,54 @@ func _ready() -> void:
 		hud.upgrade_armor_pressed.connect(_on_upgrade_armor_pressed)
 		tactical_hud = TacticalHUD.new()
 		hud.add_child(tactical_hud)
-		hud.shop_opened.connect(func(): tactical_hud.close_all_modals())
-		tactical_hud.modal_opened.connect(func(): hud.close_shop())
+		strategic_map = StrategicMap.new()
+		hud.add_child(strategic_map)
+		hud.shop_opened.connect(func():
+			tactical_hud.close_all_modals()
+			strategic_map.close_map()
+		)
+		tactical_hud.modal_opened.connect(func():
+			hud.close_shop()
+			strategic_map.close_map()
+		)
 		hud.toggle_command_pressed.connect(func(): tactical_hud.toggle_command_panel())
+		hud.open_strategic_map_pressed.connect(_on_open_strategic_map)
+		hud.commander_action_pressed.connect(_on_appoint_or_upgrade_commander)
 		hud.toggle_auto_repair_pressed.connect(_on_toggle_auto_repair)
 		hud.toggle_shelter_alarm_pressed.connect(_on_toggle_shelter_alarm)
 		hud.toggle_rules_pressed.connect(func(): tactical_hud.toggle_rules_panel())
 		hud.audio_volume_changed.connect(func(bv: float, sv: float): sfx.set_volumes(bv, sv))
 		hud.graphics_preset_changed.connect(apply_graphics_preset)
-		tactical_hud.create_squad_requested.connect(_on_create_squad_requested)
+		tactical_hud.create_squad_by_counts_requested.connect(_on_create_squad_by_counts_requested)
+		tactical_hud.edit_squad_counts_requested.connect(_on_edit_squad_counts_requested)
+		tactical_hud.auto_group_reserve_requested.connect(_on_auto_group_reserve_requested)
+		tactical_hud.set_squad_role_requested.connect(_on_set_squad_role_requested)
+		tactical_hud.toggle_commander_delegation_requested.connect(_on_toggle_commander_delegation)
+		tactical_hud.open_strategic_map_requested.connect(_on_open_strategic_map)
 		tactical_hud.place_guard_post_requested.connect(func(): _on_select_building("guard_post"))
 		tactical_hud.delete_guard_post_requested.connect(_on_delete_guard_post_by_pid)
 		tactical_hud.appoint_lieutenant_requested.connect(_on_appoint_lieutenant_requested)
-		tactical_hud.assign_squad_post_requested.connect(_on_assign_squad_post_requested)
 		tactical_hud.disband_squad_requested.connect(_on_disband_squad_requested)
 		tactical_hud.dispatch_support_requested.connect(_on_dispatch_support_requested)
 		tactical_hud.lead_general_to_alert_requested.connect(_on_lead_general_to_alert)
 		tactical_hud.trigger_test_raid_requested.connect(_on_trigger_test_raid)
 		tactical_hud.skip_raid_warning_requested.connect(_on_skip_raid_warning)
 		tactical_hud.repair_all_requested.connect(_on_repair_all_requested)
-		tactical_hud.appoint_or_upgrade_commander_requested.connect(_on_appoint_or_upgrade_commander)
-		tactical_hud.set_expedition_count_requested.connect(_on_set_expedition_count)
-		tactical_hud.recall_expedition_requested.connect(_on_recall_expedition)
 		tactical_hud.sos_retreat_to_camp_requested.connect(_on_sos_retreat_to_camp)
+		strategic_map.assign_post_requested.connect(_on_assign_squad_post_requested)
+		strategic_map.assign_point_requested.connect(_on_assign_squad_point_requested)
+		strategic_map.assign_line_requested.connect(_on_assign_squad_line_requested)
+		strategic_map.deploy_reserve_point_requested.connect(_on_deploy_reserve_point_requested)
+		strategic_map.deploy_reserve_line_requested.connect(_on_deploy_reserve_line_requested)
+		strategic_map.recall_all_to_camp_requested.connect(_on_recall_all_garrison_requested)
+		strategic_map.restore_previous_deployments_requested.connect(_on_restore_previous_deployments_requested)
+		strategic_map.toggle_delegation_requested.connect(_on_toggle_commander_delegation)
 		building_inventory.inventory_changed.connect(func():
 			if hud != null:
 				hud.refresh_inventory_ui(building_inventory)
 		)
 		hud.refresh_inventory_ui(building_inventory)
+		hud.refresh_commander_shop_ui(garrison_commander)
 
 	_init_terrain()
 	if general != null:
@@ -460,7 +481,9 @@ func _physics_process(delta: float) -> void:
 		_confirm_drag_walls(_drag_wall_start, _hovered_grid_cell())
 		_drag_wall_start = Vector2i(-9999, -9999)
 	elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _just_pressed_key(KEY_ESCAPE):
-		if hud != null and hud.is_shop_open():
+		if strategic_map != null and strategic_map.visible and _just_pressed_key(KEY_ESCAPE):
+			strategic_map.close_map()
+		elif hud != null and hud.is_shop_open():
 			hud.close_shop()
 		elif hud != null and hud._menu_dropdown != null and hud._menu_dropdown.visible:
 			hud.close_feature_menu()
@@ -482,7 +505,9 @@ func _physics_process(delta: float) -> void:
 		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
 
 	if _just_pressed_key(KEY_R):
-		if _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
+		if strategic_map != null and strategic_map.visible:
+			strategic_map.flip_pending_facing()
+		elif _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
 			var cur_bt := _placing_type
 			if cur_bt == "" and _moving_bid > 0 and construction.buildings.has(_moving_bid):
 				cur_bt = str(construction.buildings[_moving_bid].get("type", ""))
@@ -496,7 +521,9 @@ func _physics_process(delta: float) -> void:
 			_on_edit_rotate()
 
 	# Tactical, Territory & Bag hotkeys
-	if _just_pressed_key(KEY_L):
+	if _just_pressed_key(KEY_M) and not _edit_mode and (hud == null or not hud.is_shop_open()):
+		_on_toggle_strategic_map()
+	elif _just_pressed_key(KEY_L):
 		_on_toggle_territory_mode()
 	elif _just_pressed_key(KEY_I):
 		_on_toggle_inventory_modal()
@@ -510,8 +537,11 @@ func _physics_process(delta: float) -> void:
 		tactical_hud.toggle_rules_panel()
 	elif _just_pressed_key(KEY_TAB) and tactical_hud != null:
 		tactical_hud.toggle_dispatch_dialog()
-	elif (_just_pressed_key(KEY_ENTER) or _just_pressed_key(KEY_KP_ENTER)) and tactical_hud != null:
-		tactical_hud.confirm_if_dispatch_open()
+	elif (_just_pressed_key(KEY_ENTER) or _just_pressed_key(KEY_KP_ENTER)):
+		if strategic_map != null and strategic_map.visible and strategic_map.has_pending_order():
+			strategic_map.confirm_pending_order()
+		elif tactical_hud != null:
+			tactical_hud.confirm_if_dispatch_open()
 	elif _just_pressed_key(KEY_F1):
 		_quick_hotkey_dispatch(0.25)
 	elif _just_pressed_key(KEY_F2):
@@ -596,23 +626,28 @@ func _physics_process(delta: float) -> void:
 		else:
 			s.move_speed_mul = 1.0
 
+		var sid_s := int(task.get("squad_id", -1))
+		var sq_s: Squad = command_center.squads.get(sid_s) if sid_s > 0 else null
 		if pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
 			var t := s.unit_state.type
 			var idx: int = idx_by_type.get(t, 0)
 			idx_by_type[t] = idx + 1
 			var slot := ArmyController.formation_slot(t, idx, general.global_position, general.move_heading)
 			s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
-		elif pid > 0 and command_center.posts.has(pid):
+		elif sq_s != null and sq_s.role == Squad.Role.GARRISON and sq_s.order_type == Squad.OrderType.GUARD_POST and pid > 0 and command_center.posts.has(pid):
 			var pcenter: Vector3 = command_center.posts[pid]["pos"]
 			var pslot := CAMP_CENTER if ast == CommandCenter.AssignState.MESSENGER else command_center.post_slot_pos(pid, int(task["slot_idx"]), s.unit_state.type)
 			var p_det := command_center.post_detect_radius(pid)
 			var p_lsh := command_center.post_leash_radius(pid)
 			var p_reg := command_center.post_regen_per_sec(pid)
 			s.step_tactical(delta, task, pcenter, pslot, p_det, p_lsh, p_reg, enemy_dicts)
-		elif pool_val == CommandCenter.Pool.GARRISON:
+		elif sq_s != null and sq_s.role == Squad.Role.GARRISON and (sq_s.order_type == Squad.OrderType.LINE_FORMATION or sq_s.order_type == Squad.OrderType.POINT_GUARD):
+			var fslot: Vector3 = sq_s.slot_map.get(uid, sq_s.anchor_pos)
+			s.step_tactical(delta, task, fslot, fslot, 22.0, 28.0, reg_r, enemy_dicts, sq_s.facing_dir)
+		elif pool_val == CommandCenter.Pool.GARRISON or (sq_s != null and sq_s.role == Squad.Role.GARRISON):
 			var gslot := command_center.garrison_slot_pos(gar_slot_idx, s.unit_state.type, CAMP_CENTER)
 			gar_slot_idx += 1
-			s.step_tactical(delta, task, CAMP_CENTER, gslot, 14.0, 20.0, reg_r, enemy_dicts)
+			s.step_tactical(delta, task, CAMP_CENTER, gslot, 20.0, 26.0, reg_r, enemy_dicts)
 		else:
 			s.step_tactical(delta, task, general.global_position, general.global_position, det_r, lsh_r, reg_r, enemy_dicts)
 
@@ -959,6 +994,9 @@ func check_camp_entry(general_pos: Vector3) -> void:
 		if not battle_tracker.in_battle():
 			expedition.return_to_camp()
 	elif in_camp and raid_director.state != RaidDirector.State.ACTIVE and not battle_tracker.in_battle():
+		if economy.pending > 0 or not expedition._session_chests.is_empty():
+			stockpile.bank_pending()
+			expedition.return_to_camp()
 		# Guarantee any downed/hidden/lost soldiers revive even if General was already standing inside the Stronghold!
 		var need_revive := false
 		for s in _soldier_nodes:
@@ -3296,7 +3334,7 @@ func _on_authenticated(username: String, save_path: String) -> void:
 			if hud != null:
 				hud.set_auto_repair_ui(repair_system.auto_repair)
 			if st.has("command") and st["command"] is Dictionary:
-				command_center.load_save_dict(st["command"], army)
+				command_center.load_save_dict(st["command"], army, _clamp_slot_to_valid_ground)
 				for pid in command_center.posts.keys():
 					var pinfo: Dictionary = command_center.posts[pid]
 					if int(pinfo.get("building_id", -1)) < 0 and not _outpost_post_nodes.has(pid):
@@ -3309,6 +3347,8 @@ func _on_authenticated(username: String, save_path: String) -> void:
 			if st.has("garrison_commander") and st["garrison_commander"] is Dictionary:
 				garrison_commander.load_save_dict(st["garrison_commander"])
 			_sync_commander_visuals()
+			if hud != null:
+				hud.refresh_commander_shop_ui(garrison_commander)
 
 			if hud != null:
 				_sync_hud_resources()
@@ -3643,32 +3683,222 @@ func _refresh_lieutenant_badges() -> void:
 			existing.queue_free()
 
 
-func _on_create_squad_requested(want_count: int, preferred_post_id: int) -> void:
-	var free_ids: Array[int] = []
-	for s in _soldier_nodes:
-		if not s.unit_state.is_down() and command_center.is_free_follower(s.unit_state.id):
-			free_ids.append(s.unit_state.id)
-			if free_ids.size() >= want_count:
-				break
-	if free_ids.is_empty():
-		if hud != null:
-			hud.set_hint("Không còn quân tự do! Hãy tuyển thêm lính trong Cửa hàng [B] hoặc giải tán đội cũ.")
-		return
+func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 0, -1)) -> Vector3:
+	var p := Vector3(clampf(pos.x, -196.0, 196.0), 0.0, clampf(pos.z, -216.0, 152.0))
+	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
+	fdir = fdir.normalized() if fdir.length_squared() > 0.001 else Vector3(0, 0, -1)
+	var is_valid := func(cand: Vector3) -> bool:
+		if _tgen != null and _tgen.surface_at(cand.x, cand.z) == TerrainGen.Surface.WATER:
+			return false
+		var cell := BaseGrid.world_to_cell(cand)
+		if construction.grid._cells.has(cell):
+			return construction.grid.is_passable(cell)
+		return true
+	if is_valid.call(p):
+		p.y = _ground_y(p.x, p.z) + 0.2
+		return p
+	for step_r in [1.5, 3.0, 4.5, 6.0]:
+		var back: Vector3 = p - fdir * step_r
+		back.x = clampf(back.x, -196.0, 196.0)
+		back.z = clampf(back.z, -216.0, 152.0)
+		if is_valid.call(back):
+			back.y = _ground_y(back.x, back.z) + 0.2
+			return back
+		for ang_i in range(8):
+			var a := float(ang_i) * (TAU / 8.0)
+			var cand := Vector3(clampf(p.x + cos(a) * step_r, -196.0, 196.0), 0.0, clampf(p.z + sin(a) * step_r, -216.0, 152.0))
+			if is_valid.call(cand):
+				cand.y = _ground_y(cand.x, cand.z) + 0.2
+				return cand
+	p.y = _ground_y(p.x, p.z) + 0.2
+	return p
 
-	var target_pid := preferred_post_id
-	if target_pid <= 0 or not command_center.posts.has(target_pid):
-		if not command_center.posts.is_empty():
-			target_pid = int(command_center.posts.keys()[0])
-	var sq := command_center.create_squad(free_ids, "", target_pid)
-	if sq == null:
-		if hud != null: hud.set_hint("Đã đạt tối đa 6 Đội canh gác!")
+
+func _on_create_squad_by_counts_requested(counts: Dictionary, squad_name: String) -> void:
+	var res := command_center.create_squad_by_counts(counts, army, squad_name, Squad.Role.GARRISON)
+	if bool(res.get("ok", false)):
+		sfx.play("advance")
+		_refresh_tactical_hud_now()
+		_auto_save()
+	if hud != null:
+		hud.set_hint(str(res.get("reason", "")))
+
+
+func _on_edit_squad_counts_requested(squad_id: int, counts: Dictionary, squad_name: String) -> void:
+	var res := command_center.edit_squad_counts(squad_id, counts, army, squad_name, _clamp_slot_to_valid_ground)
+	if bool(res.get("ok", false)):
+		_refresh_lieutenant_badges()
+		sfx.play("hold")
+		_refresh_tactical_hud_now()
+		_auto_save()
+	if hud != null:
+		hud.set_hint(str(res.get("reason", "")))
+
+
+func _on_auto_group_reserve_requested() -> void:
+	var created := command_center.auto_group_reserve_into_squads(army)
+	if created.is_empty():
+		if hud != null:
+			hud.set_hint("Không có Quân Dự Bị hoặc đã đạt tối đa số Đội!")
 		return
 	sfx.play("advance")
 	if hud != null:
-		if sq.post_id > 0:
-			hud.set_hint("🛡️ Đã lập %s (%d lính) tiến ra canh giữ Trạm #%d!" % [sq.name, sq.size(), sq.post_id])
+		hud.set_hint("⚡ Đã tự động lập %d Đội mới từ Quân Dự Bị! Mở Bản đồ Chiến lược [M] để dàn quân." % created.size())
+	_refresh_tactical_hud_now()
+	_auto_save()
+
+
+func _on_set_squad_role_requested(squad_id: int, new_role: int) -> void:
+	var gen_dist := general.global_position.distance_to(CAMP_CENTER) if general != null else 0.0
+	var res := command_center.set_squad_role(squad_id, new_role, gen_dist)
+	if bool(res.get("ok", false)):
+		sfx.play("advance" if new_role == Squad.Role.EXPEDITION else "retreat")
+		_refresh_tactical_hud_now()
+		_auto_save()
+	if hud != null and str(res.get("reason", "")) != "":
+		hud.set_hint(str(res.get("reason", "")))
+
+
+func _on_toggle_commander_delegation() -> void:
+	if not garrison_commander.is_appointed():
+		if hud != null:
+			hud.set_hint("Bạn chưa chiêu mộ Đồn Trưởng! Hãy vào Cửa hàng [B] → Tab Quân lính để chiêu mộ.")
+		return
+	command_center.commander_delegated = not command_center.commander_delegated
+	if command_center.commander_delegated:
+		for sid_d in command_center.squads.keys():
+			(command_center.squads[sid_d] as Squad).player_pinned = false
+		garrison_commander.decision_cooldown_timer = 0.0
+		_tactical_tick_timer = 0.25
+	sfx.play("advance" if command_center.commander_delegated else "hold")
+	if hud != null:
+		if command_center.commander_delegated:
+			hud.set_hint("🤝 Đã ỦY QUYỀN cho Đồn Trưởng tự động điều quân giữ thành đánh chặn tập kích!")
 		else:
-			hud.set_hint("🛡️ Đã lập %s (%d lính)! Hãy đặt Trạm gác để cử đội ra đóng chốt." % [sq.name, sq.size()])
+			hud.set_hint("👑 Đã thu hồi quyền về Chỉ huy: Bạn toàn quyền điều binh trên Bản đồ Chiến lược [M]!")
+	_refresh_tactical_hud_now()
+	_sync_strategic_map_now()
+	_auto_save()
+
+
+func _on_toggle_strategic_map() -> void:
+	if strategic_map == null:
+		return
+	if strategic_map.visible:
+		strategic_map.close_map()
+	else:
+		_on_open_strategic_map()
+
+
+func _on_open_strategic_map() -> void:
+	if strategic_map == null:
+		return
+	if hud != null:
+		hud.close_shop()
+		hud.close_feature_menu()
+	if tactical_hud != null:
+		tactical_hud.close_all_modals()
+	strategic_map.bake_terrain_texture(_tgen, territory_system)
+	strategic_map.open_map()
+	_sync_strategic_map_now()
+
+
+func _sync_strategic_map_now() -> void:
+	if strategic_map == null or not strategic_map.visible:
+		return
+	var upos := {}
+	for s in _soldier_nodes:
+		if is_instance_valid(s) and not s.unit_state.is_down():
+			upos[s.unit_state.id] = s.global_position
+	var rpts: Array = []
+	for re in _raiders:
+		if is_instance_valid(re) and not re.unit_state.is_down():
+			rpts.append(re.global_position)
+	var apts: Array = []
+	for aid in alert_system.alerts.keys():
+		apts.append(alert_system.alerts[aid]["pos"])
+	strategic_map.sync_world_state(
+		command_center,
+		army,
+		garrison_commander,
+		construction.buildings,
+		_building_world_pos,
+		_camps,
+		general.global_position if general != null else Vector3.ZERO,
+		upos,
+		rpts,
+		apts,
+		_clamp_slot_to_valid_ground
+	)
+
+
+func _on_assign_squad_point_requested(squad_id: int, pos: Vector3, facing_dir: Vector3) -> void:
+	if command_center.assign_squad_point(squad_id, pos, facing_dir, army, _clamp_slot_to_valid_ground, true):
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("📍 Đội #%d đã nhận lệnh chốt chặn tại (%.0f, %.0f)!" % [squad_id, pos.x, pos.z])
+		_refresh_tactical_hud_now()
+		_sync_strategic_map_now()
+		_auto_save()
+
+
+func _on_assign_squad_line_requested(squad_id: int, p_start: Vector3, p_end: Vector3, facing_dir: Vector3) -> void:
+	if command_center.assign_squad_line(squad_id, p_start, p_end, facing_dir, army, _clamp_slot_to_valid_ground, true):
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("➖ Đội #%d đang hành quân dàn hàng theo đường phòng tuyến vừa vẽ!" % squad_id)
+		_refresh_tactical_hud_now()
+		_sync_strategic_map_now()
+		_auto_save()
+
+
+func _on_deploy_reserve_point_requested(pos: Vector3, facing_dir: Vector3) -> void:
+	var batch := _take_reserve_batch_up_to_10()
+	if batch.is_empty():
+		return
+	var sq := command_center.create_squad(batch, "", -1)
+	if sq != null:
+		_on_assign_squad_point_requested(sq.id, pos, facing_dir)
+
+
+func _on_deploy_reserve_line_requested(p_start: Vector3, p_end: Vector3, facing_dir: Vector3) -> void:
+	var batch := _take_reserve_batch_up_to_10()
+	if batch.is_empty():
+		return
+	var sq := command_center.create_squad(batch, "", -1)
+	if sq != null:
+		_on_assign_squad_line_requested(sq.id, p_start, p_end, facing_dir)
+
+
+func _take_reserve_batch_up_to_10() -> Array[int]:
+	var batch: Array[int] = []
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.CAVALRY, CombatRules.UnitType.ARCHER]:
+		for uid in command_center.reserve_unit_ids_by_type(ut, army):
+			if batch.size() < 10:
+				batch.append(uid)
+	return batch
+
+
+func _on_recall_all_garrison_requested() -> void:
+	var n := command_center.recall_all_garrison_to_camp()
+	sfx.play("retreat")
+	if hud != null:
+		hud.set_hint("🏰 Đã triệu hồi %d Đội Trực Thành rút về phòng thủ trong Thành (đã lưu vị trí cũ)!" % n)
+	_refresh_tactical_hud_now()
+	_sync_strategic_map_now()
+	_auto_save()
+
+
+func _on_restore_previous_deployments_requested() -> void:
+	var n := command_center.restore_previous_deployments(army, _clamp_slot_to_valid_ground)
+	if n > 0:
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("↩️ %d Đội đang hành quân quay trở lại đúng vị trí chốt / dàn hàng cũ!" % n)
+	elif hud != null:
+		hud.set_hint("Chưa có vị trí thế trận cũ nào được lưu!")
+	_refresh_tactical_hud_now()
+	_sync_strategic_map_now()
 	_auto_save()
 
 
@@ -3677,14 +3907,22 @@ func _on_assign_squad_post_requested(squad_id: int, post_id: int) -> void:
 		sfx.play("advance")
 		if hud != null:
 			hud.set_hint("🚩 Đội #%d đang di chuyển sang đóng quân tại Trạm #%d!" % [squad_id, post_id])
+		_refresh_tactical_hud_now()
+		_sync_strategic_map_now()
 		_auto_save()
 
 
 func _on_disband_squad_requested(squad_id: int) -> void:
 	command_center.disband_squad(squad_id)
+	for s_b in _soldier_nodes:
+		var st_b := int(command_center.ensure_unit_task(s_b.unit_state.id).get("state", 0))
+		if st_b != CommandCenter.AssignState.MESSENGER:
+			_set_messenger_badge(s_b, false)
 	sfx.play("retreat")
 	if hud != null:
-		hud.set_hint("Đã giải tán Đội #%d – Binh lính quay về đi theo Tướng." % squad_id)
+		hud.set_hint("Đã giải tán Đội #%d – Binh lính quay về Quân Dự Bị." % squad_id)
+	_refresh_tactical_hud_now()
+	_sync_strategic_map_now()
 	_auto_save()
 
 
@@ -3937,12 +4175,16 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 		var muid := int(p.get("messenger_uid", -1))
 		if muid > 0:
 			var ms: Soldier = soldier_by_uid.get(muid)
+			var m_cur_st := int(command_center.ensure_unit_task(muid).get("state", 0))
 			if ms == null or ms.unit_state.is_down():
 				if ms != null:
 					_set_messenger_badge(ms, false)
 				p["messenger_uid"] = -1
 				p["pending_retry_timer"] = 3.0
 				p["scout_cooldown"] = 0.0
+			elif m_cur_st != CommandCenter.AssignState.MESSENGER:
+				_set_messenger_badge(ms, false)
+				p["messenger_uid"] = -1
 			else:
 				var d_hall := Vector2(ms.global_position.x - hall_pos.x, ms.global_position.z - hall_pos.z).length()
 				if d_hall <= 22.0:
@@ -4002,18 +4244,21 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 				seen_cnt += 1
 				seen_pow += float(ed.get("power", 6.0))
 				sum_epos += ep
-		if seen_cnt > 0:
+		var saved_intel: Dictionary = p.get("pending_intel", {})
+		var has_relay_intel := not saved_intel.is_empty() and _living_raider_count() > 0
+		if seen_cnt > 0 or has_relay_intel:
 			var picked_uid := command_center.pick_messenger_unit_id(int(pid), army)
 			if picked_uid > 0:
 				var ptask := command_center.ensure_unit_task(picked_uid)
 				ptask["state"] = CommandCenter.AssignState.MESSENGER
 				p["messenger_uid"] = picked_uid
 				p["scout_cooldown"] = 18.0
-				p["pending_intel"] = {
-					"pos": sum_epos / float(seen_cnt),
-					"count": seen_cnt,
-					"power": seen_pow,
-				}
+				if seen_cnt > 0:
+					p["pending_intel"] = {
+						"pos": sum_epos / float(seen_cnt),
+						"count": seen_cnt,
+						"power": seen_pow,
+					}
 				var ms2: Soldier = soldier_by_uid.get(picked_uid)
 				_set_messenger_badge(ms2, true)
 				for uid in command_center.squad_unit_ids_at_post(int(pid)):
@@ -4319,7 +4564,7 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 
 	alert_system.step(step_dt, active_raider_dicts, _ally_power_near)
 
-	# Immediately resolve cleared raid fronts (0 living raiders left on that front) instead of holding soldiers on empty ground for 8s!
+	# Immediately resolve cleared raid fronts (0 living raiders left within 65m / 85m on that front)
 	if raid_director.state == RaidDirector.State.ACTIVE and not alert_system.alerts.is_empty():
 		var cleared_aids: Array[int] = []
 		for aid_chk in alert_system.alerts.keys():
@@ -4387,7 +4632,8 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 	garrison_commander.step_recovery(step_dt, threats_in_city)
 	var th_b: Dictionary = construction.buildings.get(1, {})
 	var th_frac := float(th_b.get("hp", 1500)) / float(maxi(1, int(th_b.get("max_hp", 1500))))
-	garrison_commander.step_ai(step_dt, alert_system.active_list(), command_center, army, unit_pos_map, _tower_power_near, th_frac)
+	garrison_commander.step_ai(step_dt, alert_system.active_list(), command_center, army, unit_pos_map, _tower_power_near, th_frac, command_center.commander_delegated)
+	_sync_strategic_map_now()
 
 	if tactical_hud != null:
 		var post_pts: Array = []
@@ -4513,6 +4759,8 @@ func _on_appoint_or_upgrade_commander() -> void:
 			CombatFX.play_anim(_commander_node, "command", true)
 		sfx.play("advance")
 		_sync_hud_resources()
+		if hud != null:
+			hud.refresh_commander_shop_ui(garrison_commander)
 		_auto_save()
 	if hud != null:
 		hud.set_hint(str(res["reason"]))
@@ -5331,6 +5579,8 @@ func _apply_all_owned_territory_flattening(dirty_rect: Rect2 = Rect2()) -> void:
 	construction.grid.set_owned_plots(territory_system.owned_plots)
 	if _tgen != null:
 		_tgen.set_owned_plots(territory_system.owned_plots)
+	if strategic_map != null:
+		strategic_map.mark_terrain_dirty()
 	if _tview != null and _tgen != null:
 		if dirty_rect.has_area():
 			_tview.rebuild_chunks_in_rect(_tgen, dirty_rect)

@@ -195,7 +195,8 @@ func step_ai(
 	army: Army,
 	unit_positions: Dictionary,
 	tower_power_near_fn: Callable = Callable(),
-	town_hall_hp_frac: float = 1.0
+	town_hall_hp_frac: float = 1.0,
+	delegated: bool = true
 ) -> void:
 	if sos_cooldown_timer > 0.0:
 		sos_cooldown_timer = maxf(0.0, sos_cooldown_timer - delta)
@@ -203,6 +204,13 @@ func step_ai(
 		attack_cooldown = maxf(0.0, attack_cooldown - delta)
 
 	if not is_active():
+		return
+
+	if not delegated:
+		if state == State.ASSESSING or state == State.COMMANDING:
+			state = State.STANDBY
+			reaction_timer = 0.0
+			decision_cooldown_timer = 0.0
 		return
 
 	var max_alert_r := float(cfg.get("alert_radius_from_hall", 220.0))
@@ -254,19 +262,46 @@ func step_ai(
 			_execute_dispatch(valid_alerts, command_center, army, unit_positions, tower_power_near_fn, town_hall_hp_frac)
 
 
+func _is_delegatable_garrison_unit(u: UnitState, command_center: CommandCenter, include_guard_posts: bool = false) -> bool:
+	if u == null or u.is_down() or command_center == null:
+		return false
+	var t := command_center.ensure_unit_task(u.id)
+	if int(t.get("pool", CommandCenter.Pool.GARRISON)) == CommandCenter.Pool.EXPEDITION:
+		return false
+	if int(t.get("state", 0)) == CommandCenter.AssignState.MESSENGER:
+		return false
+	var sid := int(t.get("squad_id", -1))
+	if sid > 0 and command_center.squads.has(sid):
+		var sq: Squad = command_center.squads[sid]
+		if sq.role == Squad.Role.EXPEDITION:
+			return false
+		if sq.order_type == Squad.OrderType.GUARD_POST and not include_guard_posts:
+			return false
+		return true
+	return int(t.get("pool", CommandCenter.Pool.GARRISON)) == CommandCenter.Pool.GARRISON
+
+
+func _has_non_post_garrison(command_center: CommandCenter, army: Army) -> bool:
+	if command_center == null or army == null:
+		return false
+	for u in army.get_units():
+		if _is_delegatable_garrison_unit(u, command_center, false):
+			return true
+	return false
+
+
 func _has_unanswered_front(valid_alerts: Array[Dictionary], command_center: CommandCenter, army: Army) -> bool:
 	if command_center == null or army == null or valid_alerts.is_empty():
 		return false
+	var use_post_fallback := not _has_non_post_garrison(command_center, army)
 	var garrison_total := 0
 	var idle_available := 0
 	var responding_by_alert: Dictionary = {}
 	var total_responding := 0
 	for u in army.get_units():
-		if u.is_down():
+		if not _is_delegatable_garrison_unit(u, command_center, use_post_fallback):
 			continue
 		var t := command_center.ensure_unit_task(u.id)
-		if int(t.get("pool", CommandCenter.Pool.GARRISON)) != CommandCenter.Pool.GARRISON:
-			continue
 		garrison_total += 1
 		if int(t.get("state", CommandCenter.AssignState.GARRISON)) == CommandCenter.AssignState.RESPOND:
 			total_responding += 1
@@ -334,16 +369,16 @@ func _execute_dispatch(
 		if bool(a.get("hitting_hall", false)):
 			any_hitting_hall = true
 
-	# Gather ONLY Garrison units (never Expedition units, never manual-overridden units, never Guard Squad unless Lv3 emergency)
+	# Gather all delegatable Garrison units (Reserve + Garrison-role squads in camp / point-guard / line-formation;
+	# plus Guard Post squads if Town Hall is hit or no non-post garrison exists). Never touch Expedition units!
+	var use_post_fallback := any_hitting_hall or not _has_non_post_garrison(command_center, army)
 	var garrison_units: Array[UnitState] = []
 	var available_garrison: Array[UnitState] = []
 	var total_garrison_pow := 0.0
 	for u in army.get_units():
-		if u.is_down():
+		if not _is_delegatable_garrison_unit(u, command_center, use_post_fallback):
 			continue
 		var t := command_center.ensure_unit_task(u.id)
-		if int(t.get("pool", CommandCenter.Pool.GARRISON)) != CommandCenter.Pool.GARRISON:
-			continue
 		var upow := Power.unit_power(u.type, u.level, u.weapon_level, u.armor_level, u.id in command_center.lieutenants)
 		garrison_units.append(u)
 		total_garrison_pow += upow

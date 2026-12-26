@@ -26,9 +26,11 @@ signal upgrade_unit_pressed(unit_type: int)
 signal upgrade_weapon_pressed(unit_type: int)
 signal upgrade_armor_pressed(unit_type: int)
 signal toggle_command_pressed
+signal open_strategic_map_pressed
 signal toggle_auto_repair_pressed
 signal toggle_shelter_alarm_pressed
 signal toggle_rules_pressed
+signal commander_action_pressed
 signal audio_volume_changed(bgm_vol: float, sfx_vol: float)
 signal graphics_preset_changed(preset: String)
 signal shop_opened
@@ -76,6 +78,10 @@ var _bag_backdrop: ColorRect
 var _bag_panel: PanelContainer
 var _bag_list_vbox: VBoxContainer
 var _bag_empty_label: Label
+var _gc_recruit_btn: Button
+var _gc_recruit_desc: Label
+var _gc_upgrade_btn: Button
+var _gc_upgrade_desc: Label
 var _preview_viewports: Array[SubViewport] = []
 var _bag_preview_viewports: Array[SubViewport] = []
 static var _thumb_cache: Dictionary = {}
@@ -165,10 +171,10 @@ func _ready() -> void:
 	menu_vb.add_child(_bag_btn)
 
 	var cmd_btn := Button.new()
-	cmd_btn.text = "🎖️ Chỉ huy [T]"
+	cmd_btn.text = "🎖️ Chỉ huy & Đội quân [T]"
 	cmd_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	cmd_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cmd_btn.tooltip_text = "Lập Đội canh gác, bổ nhiệm Phó chỉ huy và điều quân phòng thủ"
+	cmd_btn.tooltip_text = "Tạo Đội quân (≤10 lính), phân công Viễn chinh và bầu Phó chỉ huy"
 	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 15, 36.0)
 	cmd_btn.pressed.connect(func():
 		close_feature_menu()
@@ -177,6 +183,20 @@ func _ready() -> void:
 		toggle_command_pressed.emit()
 	)
 	menu_vb.add_child(cmd_btn)
+
+	var map_btn := Button.new()
+	map_btn.text = "🗺️ Bản đồ Chiến lược [M]"
+	map_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	map_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_btn.tooltip_text = "Mở Bản đồ lớn để click chốt hoặc kéo vạch dàn quân đánh chặn"
+	UITheme.style_button(map_btn, Color(0.18, 0.34, 0.42), Color(0.45, 0.85, 0.95), 15, 36.0)
+	map_btn.pressed.connect(func():
+		close_feature_menu()
+		close_shop()
+		close_bag()
+		open_strategic_map_pressed.emit()
+	)
+	menu_vb.add_child(map_btn)
 
 	_auto_repair_btn = Button.new()
 	_auto_repair_btn.text = "🔧 Tự sửa: BẬT [G]"
@@ -390,6 +410,9 @@ func _ready() -> void:
 	_add_btn(tab_army, "Tuyển Bộ binh — 50 Vàng", "soldier_infantry", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["recruit_infantry"])
 	_add_btn(tab_army, "Tuyển Cung thủ — 70 Vàng", "soldier_archer", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["recruit_archer"])
 	_add_btn(tab_army, "Tuyển Kỵ binh — 100 Vàng", "soldier_cavalry", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["recruit_cavalry"])
+	var gc_rec_refs := _add_btn(tab_army, "🎖️ Chiêu mộ Đồn Trưởng — 300 Vàng, 30 Ván, 20 Đá khối", "garrison_commander", func(): commander_action_pressed.emit(), "Nhân vật chỉ huy phòng thủ nội thành (tối đa 1 người). Có thể nhận Ủy quyền tự điều quân và phát hào quang thủ thành ở C2–C3.")
+	_gc_recruit_btn = gc_rec_refs["button"]
+	_gc_recruit_desc = gc_rec_refs["desc"]
 	tabs.add_child(tab_army_sc)
 
 	# Tab 2: Khai thác & Thợ
@@ -431,9 +454,12 @@ func _ready() -> void:
 	_add_btn(tab_craft, "Luyện 5 Thỏi sắt (10 Quặng sắt + 5 Gỗ)", "item_iron_ingot", func(): craft_pressed.emit("iron_ingot", 5), "Đặt hàng loạt 5 Thỏi sắt để rèn Vũ khí, Giáp & Cổng đá.")
 	tabs.add_child(tab_craft_sc)
 
-	# Tab 5: Rèn & Quân (Nâng cấp lính, vũ khí, giáp)
+	# Tab 5: Rèn & Quân (Nâng cấp lính, vũ khí, giáp & Đồn Trưởng)
 	var tab_upg_sc := _make_tab_scroll("Rèn & Quân")
 	var tab_upg := tab_upg_sc.get_child(0) as VBoxContainer
+	var gc_upg_refs := _add_btn(tab_upg, "🎖️ Thăng cấp Đồn Trưởng (Cần chiêu mộ trước)", "garrison_commander", func(): commander_action_pressed.emit(), "Thăng cấp Đồn Trưởng tại đây để tăng Máu, Hào quang thủ thành và giảm độ trễ phản ứng khi Ủy quyền.")
+	_gc_upgrade_btn = gc_upg_refs["button"]
+	_gc_upgrade_desc = gc_upg_refs["desc"]
 	_add_btn(tab_upg, "⬆️ Nâng cấp Bộ binh (Lên C2: 200 Vàng | C3: 500 Vàng)", "soldier_infantry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_unit"])
 	_add_btn(tab_upg, "⬆️ Nâng cấp Cung thủ (Lên C2: 200 Vàng | C3: 500 Vàng)", "soldier_archer", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["upgrade_unit"])
 	_add_btn(tab_upg, "⬆️ Nâng cấp Kỵ binh (Lên C2: 200 Vàng | C3: 500 Vàng)", "soldier_cavalry", func(): upgrade_unit_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["upgrade_unit"])
@@ -466,7 +492,7 @@ func _make_tab_scroll(tab_title: String) -> ScrollContainer:
 	return sc
 
 
-func _add_btn(parent: Control, label_text: String, model_name: String, cb: Callable, desc_text: String = "") -> void:
+func _add_btn(parent: Control, label_text: String, model_name: String, cb: Callable, desc_text: String = "") -> Dictionary:
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.14, 0.19, 0.27, 0.99), Color(0.32, 0.44, 0.60, 0.9), 12, 10))
@@ -494,8 +520,9 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 	b.pressed.connect(cb)
 	col.add_child(b)
 
+	var dl: Label = null
 	if desc_text != "":
-		var dl := Label.new()
+		dl = Label.new()
 		dl.text = desc_text
 		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		dl.add_theme_font_size_override("font_size", 14)
@@ -505,6 +532,50 @@ func _add_btn(parent: Control, label_text: String, model_name: String, cb: Calla
 	row.add_child(col)
 	card.add_child(row)
 	parent.add_child(card)
+	return {"button": b, "desc": dl}
+
+
+func refresh_commander_shop_ui(gc: GarrisonCommander) -> void:
+	if gc == null:
+		return
+	if _gc_recruit_btn != null:
+		if not gc.is_appointed():
+			var c1: Dictionary = gc.level_cfg(1).get("cost", {})
+			_gc_recruit_btn.text = "🎖️ Chiêu mộ Đồn Trưởng — %d Vàng, %d Ván, %d Đá khối" % [int(c1.get("gold", 300)), int(c1.get("plank", 30)), int(c1.get("stone_block", 20))]
+			_gc_recruit_btn.disabled = false
+			if _gc_recruit_desc != null:
+				_gc_recruit_desc.text = "Nhân vật chỉ huy phòng thủ nội thành (tối đa 1 người). Khi bật Ủy quyền sẽ tự điều Đội trực thành & Quân Dự Bị đánh chặn."
+		else:
+			var cname := str(gc.level_cfg(gc.level).get("name", "Đồn Trưởng"))
+			_gc_recruit_btn.text = "✅ Đã chiêu mộ: %s (Cấp %d)" % [cname, gc.level]
+			_gc_recruit_btn.disabled = true
+			if _gc_recruit_desc != null:
+				_gc_recruit_desc.text = "Đồn Trưởng đang túc trực tại Bàn Sa Bàn. Hãy sang tab [Rèn & Quân] để thăng cấp!"
+	if _gc_upgrade_btn != null:
+		if not gc.is_appointed():
+			_gc_upgrade_btn.text = "🔒 Thăng cấp Đồn Trưởng (Cần chiêu mộ ở tab Quân lính trước)"
+			_gc_upgrade_btn.disabled = true
+			if _gc_upgrade_desc != null:
+				_gc_upgrade_desc.text = "Hãy chiêu mộ Đồn Trưởng ở tab Quân lính trước khi thăng cấp."
+		else:
+			var nxt := gc.next_upgrade_info()
+			if nxt.is_empty():
+				_gc_upgrade_btn.text = "👑 Đồn Trưởng đã đạt Cấp tối đa (Đại Đô Đốc Cấp 3)"
+				_gc_upgrade_btn.disabled = true
+				if _gc_upgrade_desc != null:
+					_gc_upgrade_desc.text = "❤️ %d HP • Hào quang +15%% Công & -15%% Sát thương nhận (45m) • Chỉ huy 3 mặt trận." % gc.max_hp
+			else:
+				var nc: Dictionary = nxt.get("cost", {})
+				var req_b := str(nxt.get("require_building", ""))
+				var req_txt := "Nhà chính C%d + %s" % [int(nxt.get("min_hall_level", 2)), GameCatalog.building_name(req_b)]
+				_gc_upgrade_btn.text = "⬆️ Thăng cấp %s (C%d) — %dV, %d Ván, %d ĐáK, %d Thỏi" % [
+					str(nxt.get("name", "")), gc.level + 1, int(nc.get("gold", 600)), int(nc.get("plank", 60)), int(nc.get("stone_block", 50)), int(nc.get("iron_ingot", 30))
+				]
+				_gc_upgrade_btn.disabled = false
+				if _gc_upgrade_desc != null:
+					_gc_upgrade_desc.text = "Yêu cầu: %s • Máu %d→%d • Phản ứng %.1fs→%.1fs • Chỉ huy %d mặt trận." % [
+						req_txt, gc.max_hp, int(nxt.get("hp", 750)), gc.reaction_delay(), float(nxt.get("reaction_delay_sec", 5.5)), int(nxt.get("max_fronts", 2))
+					]
 
 
 func on_gold_changed(banked: int, pending: int) -> void:

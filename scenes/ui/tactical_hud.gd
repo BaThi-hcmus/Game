@@ -1,11 +1,15 @@
 class_name TacticalHUD
 extends Control
 
-signal create_squad_requested(count: int, post_id: int)
+signal create_squad_by_counts_requested(counts: Dictionary, squad_name: String)
+signal edit_squad_counts_requested(squad_id: int, counts: Dictionary, squad_name: String)
+signal auto_group_reserve_requested
+signal set_squad_role_requested(squad_id: int, new_role: int)
+signal toggle_commander_delegation_requested
+signal open_strategic_map_requested
 signal place_guard_post_requested
 signal delete_guard_post_requested(post_id: int)
 signal appoint_lieutenant_requested(squad_id: int)
-signal assign_squad_post_requested(squad_id: int, post_id: int)
 signal disband_squad_requested(squad_id: int)
 signal dispatch_support_requested(alert_id: int, count: int, reserve: int, include_lt: bool)
 signal lead_general_to_alert_requested(alert_pos: Vector3)
@@ -13,9 +17,6 @@ signal trigger_test_raid_requested
 signal skip_raid_warning_requested
 signal repair_all_requested
 signal modal_opened
-signal appoint_or_upgrade_commander_requested
-signal set_expedition_count_requested(unit_type: int, count: int)
-signal recall_expedition_requested
 signal sos_retreat_to_camp_requested
 
 
@@ -79,10 +80,15 @@ var _edge_arrow_label: Label
 
 var _modal_backdrop: ColorRect
 var _command_panel: PanelContainer
-var _commander_status_label: Label
-var _commander_btn: Button
-var _exp_labels: Dictionary = {}
-var _exp_counts: Dictionary = {1: 0, 2: 0, 3: 0}
+var _reserve_status_label: Label
+var _delegate_btn: Button
+var _squad_editor_card: PanelContainer
+var _editor_title_label: Label
+var _editor_name_input: LineEdit
+var _editor_count_labels: Dictionary = {}
+var _editor_counts: Dictionary = {1: 0, 2: 0, 3: 0}
+var _editor_avail: Dictionary = {1: 0, 2: 0, 3: 0}
+var _editing_squad_id: int = -1
 var _lt_status_label: Label
 var _post_select_btn: Button
 var _squad_list_box: VBoxContainer
@@ -124,7 +130,12 @@ func _ready() -> void:
 	map_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_minimap = MiniMapCanvas.new()
 	_minimap.custom_minimum_size = Vector2(172, 172)
-	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap.mouse_filter = Control.MOUSE_FILTER_STOP
+	_minimap.tooltip_text = "Click vào Bản đồ nhỏ để mở Bản Đồ Chiến Lược Toàn Cục [Phím M]!"
+	_minimap.gui_input.connect(func(ev_mm: InputEvent):
+		if ev_mm is InputEventMouseButton and ev_mm.pressed and ev_mm.button_index == MOUSE_BUTTON_LEFT:
+			open_strategic_map_requested.emit()
+	)
 	map_holder.add_child(_minimap)
 	right_box.add_child(map_holder)
 
@@ -295,82 +306,110 @@ func _build_command_panel() -> void:
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 14)
 
-	# Card 0A: Đồn Trưởng (Phó Doanh Trại)
-	var gc_card := PanelContainer.new()
-	gc_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.18, 0.12, 0.12, 0.99), Color(0.90, 0.56, 0.30, 0.95), 16, 14))
-	var gc_vb := VBoxContainer.new()
-	gc_vb.add_theme_constant_override("separation", 10)
-	var gc_info := Label.new()
-	gc_info.text = GameCatalog.GARRISON_COMMANDER_INFO
-	gc_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	gc_info.add_theme_font_size_override("font_size", 13)
-	gc_info.add_theme_color_override("font_color", Color(1.0, 0.92, 0.82))
-	gc_vb.add_child(gc_info)
+	# Card 0: Quân Dự Bị Doanh Trại & Quyền Chỉ Huy + Tạo Đội (Squad Roster Hub)
+	var res_card := PanelContainer.new()
+	res_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.10, 0.16, 0.24, 0.99), Color(0.36, 0.72, 0.92, 0.94), 16, 14))
+	var res_vb := VBoxContainer.new()
+	res_vb.add_theme_constant_override("separation", 10)
 
-	var gc_row := HBoxContainer.new()
-	gc_row.add_theme_constant_override("separation", 12)
-	_commander_status_label = Label.new()
-	_commander_status_label.text = "Chưa bổ nhiệm Đồn Trưởng (Đồn trú phản ứng thủ công)"
-	_commander_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_commander_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_commander_status_label.add_theme_font_size_override("font_size", 14)
-	_commander_status_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	gc_row.add_child(_commander_status_label)
-	_commander_btn = Button.new()
-	_commander_btn.text = "🛡️ Bổ nhiệm Đồn Trưởng C1"
-	UITheme.style_button(_commander_btn, Color(0.48, 0.24, 0.14), Color(0.98, 0.72, 0.34), 15, 42.0)
-	_commander_btn.pressed.connect(func(): appoint_or_upgrade_commander_requested.emit())
-	gc_row.add_child(_commander_btn)
-	gc_vb.add_child(gc_row)
-	gc_card.add_child(gc_vb)
-	vb.add_child(gc_card)
+	_reserve_status_label = Label.new()
+	_reserve_status_label.text = "🪖 Quân Dự Bị: 0 Bộ • 0 Cung • 0 Kỵ  |  🎖️ Số Đội: 0 / 12"
+	_reserve_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_reserve_status_label.add_theme_font_size_override("font_size", 15)
+	_reserve_status_label.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+	res_vb.add_child(_reserve_status_label)
 
-	# Card 0B: Chia quân Đồn Trú <-> Đội Viễn Chinh theo Tướng
-	var exp_card := PanelContainer.new()
-	exp_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.10, 0.16, 0.22, 0.99), Color(0.36, 0.72, 0.88, 0.92), 16, 14))
-	var exp_vb := VBoxContainer.new()
-	exp_vb.add_theme_constant_override("separation", 8)
-	var exp_info := Label.new()
-	exp_info.text = GameCatalog.EXPEDITION_SPLIT_INFO
-	exp_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	exp_info.add_theme_font_size_override("font_size", 13)
-	exp_info.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
-	exp_vb.add_child(exp_info)
+	var top_actions := HBoxContainer.new()
+	top_actions.add_theme_constant_override("separation", 8)
+	var btn_new_sq := Button.new()
+	btn_new_sq.text = "➕ Tạo Đội Mới"
+	UITheme.style_button(btn_new_sq, Color(0.20, 0.36, 0.26), Color(0.50, 0.84, 0.58), 14, 38.0)
+	btn_new_sq.pressed.connect(func(): _open_squad_editor(-1, "", {1: 0, 2: 0, 3: 0}))
+
+	var btn_auto_grp := Button.new()
+	btn_auto_grp.text = "⚡ Tự Gom Đội Nhanh"
+	btn_auto_grp.tooltip_text = "Tự động chia toàn bộ Quân Dự Bị thành các Đội cân bằng (tối đa 10 lính/đội)"
+	UITheme.style_button(btn_auto_grp, Color(0.24, 0.30, 0.46), Color(0.55, 0.76, 0.98), 14, 38.0)
+	btn_auto_grp.pressed.connect(func(): auto_group_reserve_requested.emit())
+
+	var btn_open_map := Button.new()
+	btn_open_map.text = "🗺️ Bản Đồ Chiến Lược [M]"
+	btn_open_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(btn_open_map, Color(0.16, 0.34, 0.44), Color(0.45, 0.86, 0.95), 14, 38.0)
+	btn_open_map.pressed.connect(func():
+		close_all_modals()
+		open_strategic_map_requested.emit()
+	)
+
+	_delegate_btn = Button.new()
+	_delegate_btn.text = "🤝 Ủy Quyền Đồn Trưởng: TẮT"
+	UITheme.style_button(_delegate_btn, Color(0.28, 0.24, 0.16), Color(0.88, 0.70, 0.36), 14, 38.0)
+	_delegate_btn.pressed.connect(func(): toggle_commander_delegation_requested.emit())
+
+	top_actions.add_child(btn_new_sq)
+	top_actions.add_child(btn_auto_grp)
+	top_actions.add_child(btn_open_map)
+	top_actions.add_child(_delegate_btn)
+	res_vb.add_child(top_actions)
+	res_card.add_child(res_vb)
+	vb.add_child(res_card)
+
+	# Inline Squad Builder / Editor Card
+	_squad_editor_card = PanelContainer.new()
+	_squad_editor_card.visible = false
+	_squad_editor_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.13, 0.18, 0.22, 0.99), Color(0.95, 0.78, 0.32, 0.96), 16, 14))
+	var ed_vb := VBoxContainer.new()
+	ed_vb.add_theme_constant_override("separation", 8)
+	var ed_head := HBoxContainer.new()
+	ed_head.add_theme_constant_override("separation", 10)
+	_editor_title_label = Label.new()
+	_editor_title_label.text = "➕ TẠO ĐỘI QUÂN MỚI (Tối đa 10 binh sĩ)"
+	_editor_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_editor_title_label.add_theme_font_size_override("font_size", 15)
+	_editor_title_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+	_editor_name_input = LineEdit.new()
+	_editor_name_input.placeholder_text = "Tên Đội (vd: Đội Xung Kích)"
+	_editor_name_input.custom_minimum_size = Vector2(220, 34)
+	ed_head.add_child(_editor_title_label)
+	ed_head.add_child(_editor_name_input)
+	ed_vb.add_child(ed_head)
 
 	for pair in [
 		[CombatRules.UnitType.INFANTRY, "⚔️ Bộ binh"],
 		[CombatRules.UnitType.ARCHER, "🏹 Cung thủ"],
 		[CombatRules.UnitType.CAVALRY, "🐴 Kỵ binh"],
 	]:
-		var utype: int = int(pair[0])
-		var uname: String = str(pair[1])
+		var ut: int = int(pair[0])
+		var un: String = str(pair[1])
 		var erow := HBoxContainer.new()
 		erow.add_theme_constant_override("separation", 8)
 		var elbl := Label.new()
-		elbl.text = "%s: Đồn trú 0 | Theo Tướng: 0" % uname
+		elbl.text = "%s: 0 (Còn sẵn: 0)" % un
 		elbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		elbl.add_theme_font_size_override("font_size", 14)
-		erow.add_child(elbl)
-		_exp_labels[utype] = elbl
-		var em := Button.new(); em.text = " − "; UITheme.style_button(em, Color(0.24, 0.28, 0.36), Color(0.55, 0.65, 0.80), 15, 34.0)
-		em.pressed.connect(func(): set_expedition_count_requested.emit(utype, maxi(0, int(_exp_counts.get(utype, 0)) - 1)))
-		var ep := Button.new(); ep.text = " + "; UITheme.style_button(ep, Color(0.18, 0.36, 0.28), Color(0.48, 0.82, 0.62), 15, 34.0)
-		ep.pressed.connect(func(): set_expedition_count_requested.emit(utype, int(_exp_counts.get(utype, 0)) + 1))
-		erow.add_child(em)
-		erow.add_child(ep)
-		exp_vb.add_child(erow)
+		_editor_count_labels[ut] = elbl
+		var bm := Button.new(); bm.text = " − "; UITheme.style_button(bm, Color(0.24, 0.28, 0.36), Color(0.55, 0.65, 0.80), 15, 32.0)
+		bm.pressed.connect(func(): _nudge_editor_count(ut, -1))
+		var bp := Button.new(); bp.text = " + "; UITheme.style_button(bp, Color(0.18, 0.36, 0.28), Color(0.48, 0.82, 0.62), 15, 32.0)
+		bp.pressed.connect(func(): _nudge_editor_count(ut, 1))
+		var bmax := Button.new(); bmax.text = "Tối đa"; UITheme.style_button(bmax, Color(0.22, 0.30, 0.44), Color(0.50, 0.70, 0.92), 13, 32.0)
+		bmax.pressed.connect(func(): _nudge_editor_count(ut, 10))
+		erow.add_child(elbl); erow.add_child(bm); erow.add_child(bp); erow.add_child(bmax)
+		ed_vb.add_child(erow)
 
-	var exp_quick := HBoxContainer.new()
-	exp_quick.add_theme_constant_override("separation", 10)
-	var b_leave := Button.new()
-	b_leave.text = "🏰 Để lại tất cả giữ thành"
-	b_leave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(b_leave, Color(0.20, 0.30, 0.42), Color(0.50, 0.72, 0.92), 14, 36.0)
-	b_leave.pressed.connect(func(): recall_expedition_requested.emit())
-	exp_quick.add_child(b_leave)
-	exp_vb.add_child(exp_quick)
-	exp_card.add_child(exp_vb)
-	vb.add_child(exp_card)
+	var ed_btns := HBoxContainer.new()
+	ed_btns.add_theme_constant_override("separation", 10)
+	var b_bal := Button.new(); b_bal.text = "⚖️ Tự điền Cân bằng"; UITheme.style_button(b_bal, Color(0.22, 0.28, 0.42), Color(0.52, 0.72, 0.92), 14, 36.0)
+	b_bal.pressed.connect(_fill_editor_balanced)
+	var b_save := Button.new(); b_save.text = "✔ Lưu Đội"; b_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(b_save, Color(0.18, 0.40, 0.24), Color(0.52, 0.88, 0.56), 15, 36.0)
+	b_save.pressed.connect(_submit_squad_editor)
+	var b_cancel := Button.new(); b_cancel.text = "✖ Hủy"; UITheme.style_button(b_cancel, Color(0.40, 0.16, 0.18), Color(0.86, 0.42, 0.42), 14, 36.0)
+	b_cancel.pressed.connect(func(): _squad_editor_card.visible = false)
+	ed_btns.add_child(b_bal); ed_btns.add_child(b_save); ed_btns.add_child(b_cancel)
+	ed_vb.add_child(ed_btns)
+	_squad_editor_card.add_child(ed_vb)
+	vb.add_child(_squad_editor_card)
 
 	# Card A: Phó chỉ huy (Warm Gold Accent Card)
 	var lt_card := PanelContainer.new()
@@ -407,7 +446,7 @@ func _build_command_panel() -> void:
 	var sq_vb := VBoxContainer.new()
 	sq_vb.add_theme_constant_override("separation", 10)
 	var sq_info := Label.new()
-	sq_info.text = GameCatalog.SQUAD_AND_POST_INFO
+	sq_info.text = "🛡️ DANH SÁCH ĐỘI QUÂN (Tối đa 10 binh sĩ/đội • Kéo vạch dàn quân tại Bản đồ Chiến lược [M]):"
 	sq_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sq_info.add_theme_font_size_override("font_size", 14)
 	sq_info.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
@@ -417,7 +456,7 @@ func _build_command_panel() -> void:
 	post_row.add_theme_constant_override("separation", 10)
 	var place_post_btn := Button.new()
 	place_post_btn.text = "🚩 Đặt Trạm gác mới (30 Gỗ, 20 Đá)"
-	place_post_btn.tooltip_text = "Đặt được cả ngoài thành (bán kính 90m) để lập chốt chặn quái từ xa!"
+	place_post_btn.tooltip_text = "Đặt được cả ngoài thành (bán kính 90m). Sau khi đặt hãy mở Bản đồ [M] để cử Đội ra đóng chốt!"
 	UITheme.style_button(place_post_btn, Color(0.18, 0.36, 0.44), Color(0.45, 0.85, 0.95), 15, 40.0)
 	place_post_btn.pressed.connect(func():
 		close_all_modals()
@@ -426,7 +465,7 @@ func _build_command_panel() -> void:
 	post_row.add_child(place_post_btn)
 
 	_post_select_btn = Button.new()
-	_post_select_btn.text = "Trạm gán: Tự chọn gần nhất"
+	_post_select_btn.text = "Chưa có Trạm gác"
 	_post_select_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.style_button(_post_select_btn, Color(0.16, 0.25, 0.38), Color(0.45, 0.64, 0.86), 15, 40.0)
 	post_row.add_child(_post_select_btn)
@@ -441,22 +480,6 @@ func _build_command_panel() -> void:
 	)
 	post_row.add_child(del_post_btn)
 	sq_vb.add_child(post_row)
-
-	var create_row := HBoxContainer.new()
-	create_row.add_theme_constant_override("separation", 10)
-	var b3 := Button.new()
-	b3.text = "➕ Cử Đội 3 lính đi canh gác"
-	b3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(b3, Color(0.20, 0.35, 0.26), Color(0.50, 0.84, 0.58), 15, 40.0)
-	b3.pressed.connect(func(): create_squad_requested.emit(3, _selected_post_for_new))
-	var b5 := Button.new()
-	b5.text = "➕ Cử Đội 5 lính đi canh gác"
-	b5.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(b5, Color(0.20, 0.35, 0.26), Color(0.50, 0.84, 0.58), 15, 40.0)
-	b5.pressed.connect(func(): create_squad_requested.emit(5, _selected_post_for_new))
-	create_row.add_child(b3)
-	create_row.add_child(b5)
-	sq_vb.add_child(create_row)
 
 	_squad_list_box = VBoxContainer.new()
 	_squad_list_box.add_theme_constant_override("separation", 8)
@@ -870,50 +893,39 @@ func refresh_tactical_state(
 			elif cmd.is_garrison(u.id):
 				gar_cnt += 1
 
-	var gc_txt := "Chưa có Đồn Trưởng"
+	var gc_txt := "Chưa chiêu mộ"
 	if garrison_cmd != null and garrison_cmd.is_appointed():
-		gc_txt = "Đồn Trưởng C%d (%s)" % [garrison_cmd.level, "NGÃ GỤC" if garrison_cmd.state == GarrisonCommander.State.DOWN else "Túc trực"]
+		var del_tag := "ỦY QUYỀN" if cmd.commander_delegated else "Thủ công"
+		gc_txt = "Đồn Trưởng C%d (%s)" % [garrison_cmd.level, "NGÃ GỤC" if garrison_cmd.state == GarrisonCommander.State.DOWN else del_tag]
+	var res_counts := cmd.reserve_counts_by_type(army)
+	var res_total := int(res_counts.get(CombatRules.UnitType.INFANTRY, 0)) + int(res_counts.get(CombatRules.UnitType.ARCHER, 0)) + int(res_counts.get(CombatRules.UnitType.CAVALRY, 0))
 	var quick_lines: Array[String] = [
-		"🏰 Đồn trú: %d lính (%s)" % [gar_cnt, gc_txt],
-		"🧭 Viễn chinh theo Tướng: %d lính" % free_cnt,
+		"🏰 Dự bị: %d | Đồn trú: %d (%s)" % [res_total, gar_cnt, gc_txt],
+		"🧭 Viễn chinh theo Tướng: %d lính • [Click bản đồ mở Chiến lược M]" % free_cnt,
 	]
 
-	for utype in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
-		var g_c := cmd.garrison_count_by_type(utype, army)
-		var e_c := cmd.expedition_count_by_type(utype, army)
-		_exp_counts[utype] = e_c
-		if _exp_labels.has(utype):
-			var uname := "⚔️ Bộ binh" if utype == CombatRules.UnitType.INFANTRY else ("🏹 Cung thủ" if utype == CombatRules.UnitType.ARCHER else "🐴 Kỵ binh")
-			(_exp_labels[utype] as Label).text = "%s: Đồn trú %d  |  Theo Tướng: %d" % [uname, g_c, e_c]
-
-	if garrison_cmd != null and _commander_status_label != null and _commander_btn != null:
-		if not garrison_cmd.is_appointed():
-			var c1 := garrison_cmd.level_cfg(1)
-			var cc1: Dictionary = c1.get("cost", {})
-			_commander_status_label.text = "Chưa bổ nhiệm (Quân Đồn Trú đứng gác thụ động).\nCấp 1: Trễ 10s • Điều tối đa 50%% quân • 1 hướng."
-			_commander_btn.text = "🛡️ Bổ nhiệm Cấp 1 (%dV, %d Ván, %d ĐáK)" % [int(cc1.get("gold", 300)), int(cc1.get("plank", 30)), int(cc1.get("stone_block", 20))]
-			_commander_btn.disabled = false
+	_editor_avail = res_counts.duplicate()
+	if _reserve_status_label != null:
+		_reserve_status_label.text = "🪖 Quân Dự Bị chưa vào đội: %d Bộ binh • %d Cung thủ • %d Kỵ binh  |  🎖️ Số Đội: %d / %d" % [
+			int(res_counts[CombatRules.UnitType.INFANTRY]),
+			int(res_counts[CombatRules.UnitType.ARCHER]),
+			int(res_counts[CombatRules.UnitType.CAVALRY]),
+			cmd.squads.size(),
+			int(cmd.cfg.get("max_squads", 12)),
+		]
+	if _delegate_btn != null:
+		if garrison_cmd == null or not garrison_cmd.is_appointed():
+			_delegate_btn.text = "🤝 Ủy Quyền Đồn Trưởng: CHƯA CÓ (Mua ở Cửa hàng)"
+			UITheme.style_button(_delegate_btn, Color(0.24, 0.24, 0.28), Color(0.50, 0.54, 0.60), 14, 38.0)
+		elif cmd.commander_delegated:
+			_delegate_btn.text = "🤝 Ủy Quyền Đồn Trưởng: BẬT"
+			UITheme.style_button(_delegate_btn, Color(0.18, 0.38, 0.24), Color(0.50, 0.88, 0.56), 14, 38.0)
 		else:
-			var st_s := "NGÃ GỤC (Chờ hết trận)" if garrison_cmd.state == GarrisonCommander.State.DOWN else ("ĐANG ĐÁNH GIÁ" if garrison_cmd.state == GarrisonCommander.State.ASSESSING else "TÚC TRỰC")
-			var nxt := garrison_cmd.next_upgrade_info()
-			if nxt.is_empty():
-				_commander_status_label.text = "⭐ Cấp %d (%s) • ❤️ %d/%d\nTrễ %.1fs • Điều %.0f%% quân • %d hướng • ĐÃ TỐI ĐA" % [
-					garrison_cmd.level, st_s, garrison_cmd.hp, garrison_cmd.max_hp,
-					garrison_cmd.reaction_delay(), garrison_cmd.max_commit_ratio() * 100.0, garrison_cmd.max_fronts()
-				]
-				_commander_btn.text = "✅ Đã đạt Cấp tối đa (C3)"
-				_commander_btn.disabled = true
-			else:
-				var nc: Dictionary = nxt.get("cost", {})
-				_commander_status_label.text = "⭐ Cấp %d (%s) • ❤️ %d/%d | Trễ %.1fs • %.0f%% quân • %d hướng\n➡️ Cấp %d: Trễ %.1fs • %.0f%% quân • %d hướng • Hào quang Thủ Thành" % [
-					garrison_cmd.level, st_s, garrison_cmd.hp, garrison_cmd.max_hp,
-					garrison_cmd.reaction_delay(), garrison_cmd.max_commit_ratio() * 100.0, garrison_cmd.max_fronts(),
-					garrison_cmd.level + 1, float(nxt.get("reaction_delay_sec", 5.5)), float(nxt.get("max_commit_ratio", 0.8)) * 100.0, int(nxt.get("max_fronts", 2))
-				]
-				_commander_btn.text = "⬆️ Nâng Cấp %d (%dV, %d Ván, %d ĐáK, %d Thỏi)" % [
-					garrison_cmd.level + 1, int(nc.get("gold", 600)), int(nc.get("plank", 60)), int(nc.get("stone_block", 50)), int(nc.get("iron_ingot", 30))
-				]
-				_commander_btn.disabled = false
+			_delegate_btn.text = "🤝 Ủy Quyền Đồn Trưởng: TẮT (Bạn điều khiển)"
+			UITheme.style_button(_delegate_btn, Color(0.32, 0.26, 0.16), Color(0.92, 0.72, 0.36), 14, 38.0)
+	if _squad_editor_card != null and _squad_editor_card.visible:
+		_refresh_editor_labels(cmd, u_by_id)
+
 	for sid in cmd.squads.keys():
 		var sq: Squad = cmd.squads[sid]
 		var alive := 0
@@ -922,7 +934,7 @@ func refresh_tactical_state(
 			if u != null and not u.is_down():
 				alive += 1
 		var star := " ⭐" if sq.leader_id > 0 else ""
-		var p_txt := ("Trạm #%d" % sq.post_id) if sq.post_id > 0 else "Chưa gán trạm"
+		var p_txt := "Viễn chinh" if sq.role == Squad.Role.EXPEDITION else (("Trạm #%d" % sq.post_id) if sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id > 0 else ("Dàn hàng" if sq.order_type == Squad.OrderType.LINE_FORMATION else ("Chốt chặn" if sq.order_type == Squad.OrderType.POINT_GUARD else "Trong thành")))
 		quick_lines.append("• %s%s: %d/%d (%s)" % [sq.name, star, alive, sq.size(), p_txt])
 	if _squad_quick_label != null:
 		_squad_quick_label.text = "\n".join(quick_lines)
@@ -958,50 +970,151 @@ func _cycle_selected_post(cmd: CommandCenter) -> void:
 	_selected_post_for_new = int(p_ids[(cur_i + 1) % p_ids.size()])
 
 
+func _open_squad_editor(squad_id: int, cur_name: String, cur_counts: Dictionary) -> void:
+	if _squad_editor_card == null:
+		return
+	_editing_squad_id = squad_id
+	_editor_counts = {
+		CombatRules.UnitType.INFANTRY: int(cur_counts.get(CombatRules.UnitType.INFANTRY, 0)),
+		CombatRules.UnitType.ARCHER: int(cur_counts.get(CombatRules.UnitType.ARCHER, 0)),
+		CombatRules.UnitType.CAVALRY: int(cur_counts.get(CombatRules.UnitType.CAVALRY, 0)),
+	}
+	if _editor_title_label != null:
+		_editor_title_label.text = ("✏️ CHỈNH SỬA QUÂN SỐ ĐỘI #%d (Tối đa 10)" % squad_id) if squad_id > 0 else "➕ TẠO ĐỘI QUÂN MỚI (Tối đa 10 binh sĩ)"
+	if _editor_name_input != null:
+		_editor_name_input.text = cur_name
+	if squad_id <= 0:
+		_fill_editor_balanced()
+	_squad_editor_card.visible = true
+	_refresh_editor_labels(null, {})
+
+
+func _editor_max_for_type(ut: int, cmd: CommandCenter, u_by_id: Dictionary) -> int:
+	var avail := int(_editor_avail.get(ut, 0))
+	if _editing_squad_id > 0 and cmd != null and cmd.squads.has(_editing_squad_id):
+		var sq: Squad = cmd.squads[_editing_squad_id]
+		for uid in sq.member_ids:
+			var u: UnitState = u_by_id.get(uid)
+			if u != null and u.type == ut:
+				avail += 1
+	return avail
+
+
+func _nudge_editor_count(ut: int, delta_v: int) -> void:
+	var total := int(_editor_counts.get(1, 0)) + int(_editor_counts.get(2, 0)) + int(_editor_counts.get(3, 0))
+	var cur := int(_editor_counts.get(ut, 0))
+	var max_ut := int(_editor_avail.get(ut, 0)) + (cur if _editing_squad_id > 0 else 0)
+	var room := maxi(0, 10 - (total - cur))
+	_editor_counts[ut] = clampi(cur + delta_v, 0, mini(max_ut, room))
+	_refresh_editor_labels(null, {})
+
+
+func _fill_editor_balanced() -> void:
+	var a1 := int(_editor_avail.get(CombatRules.UnitType.INFANTRY, 0)) + (int(_editor_counts.get(CombatRules.UnitType.INFANTRY, 0)) if _editing_squad_id > 0 else 0)
+	var a2 := int(_editor_avail.get(CombatRules.UnitType.ARCHER, 0)) + (int(_editor_counts.get(CombatRules.UnitType.ARCHER, 0)) if _editing_squad_id > 0 else 0)
+	var a3 := int(_editor_avail.get(CombatRules.UnitType.CAVALRY, 0)) + (int(_editor_counts.get(CombatRules.UnitType.CAVALRY, 0)) if _editing_squad_id > 0 else 0)
+	var c1 := mini(5, a1)
+	var c3 := mini(2, a3)
+	var c2 := mini(10 - c1 - c3, a2)
+	var rem := 10 - (c1 + c2 + c3)
+	if rem > 0:
+		var add1 := mini(rem, a1 - c1); c1 += add1; rem -= add1
+	if rem > 0:
+		var add3 := mini(rem, a3 - c3); c3 += add3; rem -= add3
+	if rem > 0:
+		var add2 := mini(rem, a2 - c2); c2 += add2
+	_editor_counts = {
+		CombatRules.UnitType.INFANTRY: c1,
+		CombatRules.UnitType.ARCHER: c2,
+		CombatRules.UnitType.CAVALRY: c3,
+	}
+	_refresh_editor_labels(null, {})
+
+
+func _refresh_editor_labels(cmd: CommandCenter, u_by_id: Dictionary) -> void:
+	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
+		var lbl := _editor_count_labels.get(ut) as Label
+		if lbl == null:
+			continue
+		var un := "⚔️ Bộ binh" if ut == CombatRules.UnitType.INFANTRY else ("🏹 Cung thủ" if ut == CombatRules.UnitType.ARCHER else "🐴 Kỵ binh")
+		var max_u := _editor_max_for_type(ut, cmd, u_by_id) if cmd != null else (int(_editor_avail.get(ut, 0)) + (int(_editor_counts.get(ut, 0)) if _editing_squad_id > 0 else 0))
+		lbl.text = "%s: %d  (Có thể dùng: %d)" % [un, int(_editor_counts.get(ut, 0)), max_u]
+
+
+func _submit_squad_editor() -> void:
+	var nm := _editor_name_input.text.strip_edges() if _editor_name_input != null else ""
+	if _editing_squad_id > 0:
+		edit_squad_counts_requested.emit(_editing_squad_id, _editor_counts.duplicate(), nm)
+	else:
+		create_squad_by_counts_requested.emit(_editor_counts.duplicate(), nm)
+	_squad_editor_card.visible = false
+
+
 func _rebuild_squad_rows(cmd: CommandCenter, u_by_id: Dictionary) -> void:
 	for ch in _squad_list_box.get_children():
 		ch.queue_free()
+	if cmd.squads.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "Chưa có Đội nào. Hãy bấm [➕ Tạo Đội Mới] hoặc [⚡ Tự Gom Đội Nhanh] ở trên!"
+		empty_lbl.add_theme_font_size_override("font_size", 14)
+		empty_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.94))
+		_squad_list_box.add_child(empty_lbl)
+		return
 	for sid in cmd.squads.keys():
 		var sq: Squad = cmd.squads[sid]
 		var alive := 0
+		var c_by_t := {
+			CombatRules.UnitType.INFANTRY: 0,
+			CombatRules.UnitType.ARCHER: 0,
+			CombatRules.UnitType.CAVALRY: 0,
+		}
 		for uid in sq.member_ids:
 			var u: UnitState = u_by_id.get(uid)
-			if u != null and not u.is_down():
-				alive += 1
+			if u != null:
+				c_by_t[u.type] = int(c_by_t.get(u.type, 0)) + 1
+				if not u.is_down():
+					alive += 1
 		var row_card := PanelContainer.new()
 		row_card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.08, 0.13, 0.20, 0.98), Color(0.28, 0.44, 0.62, 0.85), 12, 8))
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
+		row.add_theme_constant_override("separation", 8)
 		var lbl := Label.new()
-		var star := "⭐ Có Phó chỉ huy" if sq.leader_id > 0 else "Chưa có Phó"
-		var ptxt := ("Trạm #%d" % sq.post_id) if sq.post_id > 0 else "Chưa gán trạm"
-		lbl.text = "🛡️ %s (%d/%d sống)  •  %s  •  %s" % [sq.name, alive, sq.size(), ptxt, star]
+		var star := "⭐ Phó CH" if sq.leader_id > 0 else "Chưa Phó"
+		var ptxt := "🏇 Viễn chinh" if sq.role == Squad.Role.EXPEDITION else (("🚩 Trạm #%d" % sq.post_id) if sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id > 0 else ("➖ Dàn hàng" if sq.order_type == Squad.OrderType.LINE_FORMATION else ("📍 Chốt chặn" if sq.order_type == Squad.OrderType.POINT_GUARD else "🏰 Trong thành")))
+		lbl.text = "%s (%d/%d) [%d⚔️ %d🏹 %d🐴] • %s • %s" % [sq.name, alive, sq.size(), int(c_by_t[1]), int(c_by_t[2]), int(c_by_t[3]), ptxt, star]
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.add_theme_font_size_override("font_size", 13)
 		row.add_child(lbl)
 
-		if _selected_post_for_new > 0 and sq.post_id != _selected_post_for_new:
-			var btn_post := Button.new()
-			btn_post.text = "Chuyển Trạm #%d" % _selected_post_for_new
-			UITheme.style_button(btn_post, Color(0.18, 0.30, 0.46), Color(0.45, 0.70, 0.92), 14, 34.0)
-			var target_pid := _selected_post_for_new
-			var target_sid := sq.id
-			btn_post.pressed.connect(func(): assign_squad_post_requested.emit(target_sid, target_pid))
-			row.add_child(btn_post)
+		var btn_role := Button.new()
+		var next_role := Squad.Role.GARRISON if sq.role == Squad.Role.EXPEDITION else Squad.Role.EXPEDITION
+		btn_role.text = "🏰 Về Thành" if sq.role == Squad.Role.EXPEDITION else "🏇 Viễn Chinh"
+		UITheme.style_button(btn_role, Color(0.18, 0.30, 0.46) if next_role == Squad.Role.EXPEDITION else Color(0.22, 0.36, 0.26), Color(0.50, 0.74, 0.96), 13, 32.0)
+		var cap_sid := sq.id
+		btn_role.pressed.connect(func(): set_squad_role_requested.emit(cap_sid, next_role))
+		row.add_child(btn_role)
+
+		var btn_edit := Button.new()
+		btn_edit.text = "✏️ Sửa"
+		UITheme.style_button(btn_edit, Color(0.24, 0.28, 0.38), Color(0.58, 0.68, 0.85), 13, 32.0)
+		var cap_name := sq.name
+		var cap_counts := c_by_t.duplicate()
+		btn_edit.pressed.connect(func(): _open_squad_editor(cap_sid, cap_name, cap_counts))
+		row.add_child(btn_edit)
 
 		if sq.leader_id <= 0:
 			var btn_lt := Button.new()
 			btn_lt.text = "⭐ Bầu Phó"
-			UITheme.style_button(btn_lt, Color(0.40, 0.30, 0.12), Color(0.92, 0.75, 0.32), 14, 34.0)
-			var target_sid := sq.id
-			btn_lt.pressed.connect(func(): appoint_lieutenant_requested.emit(target_sid))
+			UITheme.style_button(btn_lt, Color(0.40, 0.30, 0.12), Color(0.92, 0.75, 0.32), 13, 32.0)
+			btn_lt.pressed.connect(func(): appoint_lieutenant_requested.emit(cap_sid))
 			row.add_child(btn_lt)
 
 		var btn_dis := Button.new()
-		btn_dis.text = "Giải tán"
-		UITheme.style_button(btn_dis, Color(0.40, 0.16, 0.18), Color(0.86, 0.42, 0.42), 14, 34.0)
-		var target_sid2 := sq.id
-		btn_dis.pressed.connect(func(): disband_squad_requested.emit(target_sid2))
+		btn_dis.text = "🗑️"
+		btn_dis.tooltip_text = "Giải tán Đội (trả quân về Quân Dự Bị)"
+		UITheme.style_button(btn_dis, Color(0.40, 0.16, 0.18), Color(0.86, 0.42, 0.42), 13, 32.0)
+		btn_dis.pressed.connect(func(): disband_squad_requested.emit(cap_sid))
 		row.add_child(btn_dis)
 		row_card.add_child(row)
 		_squad_list_box.add_child(row_card)
