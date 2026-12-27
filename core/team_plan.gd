@@ -33,10 +33,31 @@ var target_pos: Vector3 = Vector3.ZERO
 var lure_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
 var lure_traveled: float = 0.0
 var lure_running: bool = false
+var current_waypoint_idx: int = 0
+var retreat_mode: bool = false
 
 
 func _init(p_squad_id: int = 1) -> void:
 	squad_id = p_squad_id
+
+
+static func state_label(st: int) -> String:
+	match st:
+		PlanState.CHUA_CO_LENH: return "Chưa lệnh"
+		PlanState.DANG_DEN: return "Đang đến"
+		PlanState.SAN_SANG: return "Sẵn sàng"
+		PlanState.DANG_THI_HANH: return "Đang thi hành"
+		PlanState.XONG: return "Xong"
+		PlanState.TAN_RA: return "Tan rã"
+	return "?"
+
+
+static func action_label(act: int) -> String:
+	match act:
+		ActionType.TAN_CONG: return "Tấn công"
+		ActionType.BO_TRI: return "Bố trí"
+		ActionType.NHU: return "Nhử"
+	return "?"
 
 
 func set_plan(
@@ -56,6 +77,8 @@ func set_plan(
 	var flat_dir := Vector3(p_lure_dir.x, 0.0, p_lure_dir.z)
 	lure_dir = flat_dir.normalized() if flat_dir.length_squared() > 0.00001 else Vector3(0.0, 0.0, 1.0)
 	waypoints = p_waypoints.duplicate()
+	current_waypoint_idx = 0
+	retreat_mode = false
 	lure_traveled = 0.0
 	lure_running = false
 	if state == PlanState.DANG_THI_HANH or state == PlanState.XONG:
@@ -65,7 +88,23 @@ func set_plan(
 func start_battle() -> void:
 	if state == PlanState.TAN_RA:
 		return
+	current_waypoint_idx = 0
+	retreat_mode = false
 	state = PlanState.DANG_DEN if has_wait_point else PlanState.SAN_SANG
+
+
+func step_waypoint(pos: Vector3, arrive_dist: float = 2.0) -> Vector3:
+	while current_waypoint_idx < waypoints.size():
+		var wp := waypoints[current_waypoint_idx]
+		if Vector2(pos.x - wp.x, pos.z - wp.z).length() <= arrive_dist:
+			current_waypoint_idx += 1
+		else:
+			return wp
+	return wait_point if has_wait_point else pos
+
+
+func can_self_defend() -> bool:
+	return state == PlanState.DANG_DEN or state == PlanState.SAN_SANG
 
 
 func on_arrived_wait_point() -> void:

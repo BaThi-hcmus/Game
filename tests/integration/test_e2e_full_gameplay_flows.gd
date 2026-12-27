@@ -247,29 +247,23 @@ func test_e2e_01_zero_reserve_mapped_squads_then_delegate_and_diagonal_scout_bat
 	_w.tactical_hud.appoint_lieutenant_requested.emit(sq_main.id)
 	assert_gt(sq_main.leader_id, 0, "Lieutenant promoted in sq_main")
 
-	# 5. Open StrategicMap & deploy ALL 3 squads via StrategicMap interaction!
+	# 5. Open StrategicMap & deploy post squads via Guard Post selection!
 	_w._on_open_strategic_map()
 	assert_true(_w.strategic_map.visible)
 
-	# Snap sq_nw to (-50, -50) post (click within <=6m)
+	# Snap sq_nw to (-50, -50) post
 	_w.strategic_map._select_squad(sq_nw.id)
-	_w.strategic_map._update_preview_from_drag(Vector3(-48.5, 0, -49.0), Vector3(-48.5, 0, -49.0))
+	_w.strategic_map._try_select_post_at(Vector3(-48.5, 0, -49.0))
 	assert_eq(_w.strategic_map._pending_mode, "post")
 	_w.strategic_map.confirm_pending_order()
 
 	# Snap sq_ne to (50, -50) post
 	_w.strategic_map._select_squad(sq_ne.id)
-	_w.strategic_map._update_preview_from_drag(Vector3(49.0, 0, -51.0), Vector3(49.0, 0, -51.0))
+	_w.strategic_map._try_select_post_at(Vector3(49.0, 0, -51.0))
 	_w.strategic_map.confirm_pending_order()
 
-	# Draw 2-row Line Formation for sq_main at South courtyard (-12, 22) -> (12, 22)
-	_w.strategic_map._select_squad(sq_main.id)
-	_w.strategic_map._update_preview_from_drag(Vector3(-12.0, 0, 22.0), Vector3(12.0, 0, 22.0))
-	assert_eq(_w.strategic_map._pending_mode, "line")
-	_w.strategic_map.confirm_pending_order()
-
-	# 6. NOW user toggles Delegation ON via StrategicMap signal (AFTER placing all squads!)
-	_w.strategic_map.toggle_delegation_requested.emit()
+	# 6. Toggle Delegation ON (sq_main stays IN_CAMP as reserve garrison)
+	_w._on_toggle_commander_delegation()
 	_w.strategic_map.close_map()
 	assert_true(_w.command_center.commander_delegated, "Delegation enabled AFTER squad placement")
 
@@ -313,10 +307,10 @@ func test_e2e_01_zero_reserve_mapped_squads_then_delegate_and_diagonal_scout_bat
 
 	assert_eq(_w.raid_director.state, RaidDirector.State.COOLDOWN, "E2E-01: Raid concluded cleanly")
 	assert_eq(_w.alert_system.alerts.size(), 0, "E2E-01: All alerts cleared")
-	assert_eq(sq_main.order_type, Squad.OrderType.LINE_FORMATION, "E2E-01: sq_main preserved LINE_FORMATION order")
+	assert_eq(sq_main.order_type, Squad.OrderType.IN_CAMP, "E2E-01: sq_main preserved IN_CAMP order")
 	for uid in sq_main.member_ids:
 		var st_after := int(_w.command_center.ensure_unit_task(uid).get("state", 0))
-		assert_true(st_after in [CommandCenter.AssignState.MOVING_TO_POST, CommandCenter.AssignState.GUARD], "E2E-01: Soldier returning/holding pre-raid line slot")
+		assert_true(st_after in [CommandCenter.AssignState.MOVING_TO_POST, CommandCenter.AssignState.GUARD, CommandCenter.AssignState.GARRISON], "E2E-01: Soldier returning/holding camp")
 
 
 # ==============================================================================
@@ -339,47 +333,40 @@ func test_e2e_02_manual_command_reserve_line_draw_recall_and_restore() -> void:
 			s.global_position = _w.general.global_position + Vector3(2.0, 0, 2.0)
 
 	# Remaining 10 units (6 Infantry + 4 Archers) are ungrouped in Reserve Pool!
-	# Open StrategicMap -> pick RESERVE_CARD_ID -> draw North defensive line on dry plain (-15, -48) -> (15, -48) (north of the z=-30 river!)
+	# Register a North Guard Post -> pick RESERVE_CARD_ID on StrategicMap -> dispatch to Guard Post!
+	var pid_n := _w.command_center.register_post(Vector3(0.0, 0.0, -48.0), 0)
 	_w._on_open_strategic_map()
 	_w.strategic_map._select_squad(StrategicMap.RESERVE_CARD_ID)
-	_w.strategic_map._update_preview_from_drag(Vector3(-15.0, 0, -48.0), Vector3(15.0, 0, -48.0))
-	var f_orig := _w.strategic_map._pending_facing
-	_w.strategic_map.flip_pending_facing()
-	assert_almost_eq(_w.strategic_map._pending_facing.dot(-f_orig), 1.0, 0.01, "Flip facing inverts 180 deg")
-	_w.strategic_map.flip_pending_facing()
+	_w.strategic_map._try_select_post_at(Vector3(1.5, 0.0, -48.0))
+	assert_eq(_w.strategic_map._pending_mode, "post")
 	_w.strategic_map.confirm_pending_order()
 
 	var sq_line: Squad = null
 	for sq in _w.command_center.squads.values():
 		if sq.id != sq_exp.id:
 			sq_line = sq
-	assert_not_null(sq_line, "E2E-02: Reserve emergency line deployment created a 10-man squad")
+	assert_not_null(sq_line, "E2E-02: Reserve post deployment created a 10-man squad")
 	assert_eq(sq_line.size(), 10)
-	assert_eq(sq_line.order_type, Squad.OrderType.LINE_FORMATION)
+	assert_eq(sq_line.order_type, Squad.OrderType.GUARD_POST)
+	assert_eq(sq_line.post_id, pid_n)
 
 	# Trigger an alert on East (70, 0, 0) while Delegation is OFF -> Commander Lv3 MUST NOT pull sq_line away!
 	_w.alert_system.report_threat(Vector3(70, 0, 0), 6, 40.0, 20.0)
 	_step_frames(60, 0.05) # 3.0s
 	for uid in sq_line.member_ids:
-		assert_ne(int(_w.command_center.ensure_unit_task(uid)["state"]), CommandCenter.AssignState.RESPOND, "E2E-02: Commander does NOT touch manual line when Delegation is OFF")
+		assert_ne(int(_w.command_center.ensure_unit_task(uid)["state"]), CommandCenter.AssignState.RESPOND, "E2E-02: Commander does NOT touch manual post squad when Delegation is OFF")
 
-	# Click "🏰 Triệu hồi vào Thành" -> sq_line returns to IN_CAMP, sq_exp stays EXPEDITION at ~95m!
+	# Click "🏰 Về Thành" -> sq_line returns to IN_CAMP, sq_exp stays EXPEDITION at ~95m!
 	_w.strategic_map.recall_all_to_camp_requested.emit()
-	assert_eq(sq_line.order_type, Squad.OrderType.IN_CAMP, "E2E-02: Garrison line squad recalled to IN_CAMP")
+	assert_eq(sq_line.order_type, Squad.OrderType.IN_CAMP, "E2E-02: Garrison post squad recalled to IN_CAMP")
 	assert_eq(sq_exp.role, Squad.Role.EXPEDITION, "E2E-02: Expedition squad untouched by Recall Garrison")
 	for uid_e in sq_exp.member_ids:
 		assert_eq(int(_w.command_center.ensure_unit_task(uid_e)["pool"]), CommandCenter.Pool.EXPEDITION)
 
-	# Click "↩️ Trở về vị trí cũ" -> sq_line restores exact (-15,-48)->(15,-48) 2-row line!
+	# Click "↩️ Vị trí cũ" -> sq_line restores exact Guard Post!
 	_w.strategic_map.restore_previous_deployments_requested.emit()
-	assert_eq(sq_line.order_type, Squad.OrderType.LINE_FORMATION, "E2E-02: Restored exact LINE_FORMATION")
-	for uid in sq_line.member_ids:
-		var u := _find_unit(uid)
-		var sp: Vector3 = sq_line.slot_map[uid]
-		if u.type == CombatRules.UnitType.ARCHER:
-			assert_almost_eq(sp.z, -45.0, 2.0, "E2E-02: Restored Archer row 3m behind line")
-		else:
-			assert_almost_eq(sp.z, -48.0, 2.0, "E2E-02: Restored Infantry front row on line")
+	assert_eq(sq_line.order_type, Squad.OrderType.GUARD_POST, "E2E-02: Restored exact GUARD_POST")
+	assert_eq(sq_line.post_id, pid_n)
 
 
 # ==============================================================================

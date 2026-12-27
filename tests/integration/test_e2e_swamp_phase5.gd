@@ -1,43 +1,39 @@
 extends GutTest
 
 
-func test_e2e_swamp_phase5_map_plan_and_deploy() -> void:
+func test_e2e_swamp_phase5_unified_map_and_post_dispatch() -> void:
 	var map := StrategicMap.new()
 	add_child_autofree(map)
-	map.set_swamp_mode(true)
+	map._canvas.size = Vector2(1000.0, 800.0)
+
+	var cmd := CommandCenter.new()
+	var army := Army.new()
+	for _i in range(4):
+		army.add_unit(CombatRules.UnitType.INFANTRY)
+	var sq: Squad = cmd.create_squad_by_counts({1: 4, 2: 0, 3: 0}, army, "Đội Trạm")["squad"]
+	var pid := cmd.register_post(Vector3(0.0, 0.0, -50.0), 0)
+
+	map.sync_world_state(cmd, army, null, {}, Callable(), [], SwampTerrain.WORLD_DOCK_POS, {}, [], [])
+	map.sync_swamp_landmarks([], SwampTerrain.WORLD_MOUND_CENTER, false, false)
+
+	var dispatched := []
+	map.assign_post_requested.connect(func(sid: int, p: int):
+		cmd.assign_squad_to_post(sid, p)
+		dispatched.append([sid, p])
+	)
 
 	map.open_map()
-	assert_almost_eq(Engine.time_scale, 0.2, 0.001)
-
-	map.set_swamp_action(TeamPlan.ActionType.NHU)
-	var plan1 := map.create_swamp_plan(1, true, Vector3(18.0, 0.0, 0.0), Vector3(18.0, 0.0, 0.0), -1, Vector3(1.0, 0.0, 0.0))
-	map.set_swamp_action(TeamPlan.ActionType.BO_TRI)
-	var plan2 := map.create_swamp_plan(2, false, Vector3.ZERO, Vector3(22.0, 0.0, 4.0))
-
-	map.close_map()
 	assert_almost_eq(Engine.time_scale, 1.0, 0.001)
-
-	plan1.start_battle()
-	plan2.start_battle()
-	plan1.deploy()
-	plan2.deploy()
-	assert_eq(plan1.state, TeamPlan.PlanState.DANG_THI_HANH)
-	assert_eq(plan2.state, TeamPlan.PlanState.DANG_THI_HANH)
-
-	# Verify SwampRegion + StrategicMap signal integration
-	var region := SwampRegion.new()
-	add_child_autofree(region)
-	var received: Array = []
-	map.swamp_plan_assigned.connect(func(sid: int, pl: TeamPlan):
-		region.assign_plan(sid, pl)
-		received.append(sid)
-	)
-	map.selected_squad_id = 1
-	map.set_swamp_action(TeamPlan.ActionType.BO_TRI)
-	map._update_preview_from_drag(SwampTerrain.WORLD_DOCK_POS, SwampTerrain.WORLD_DOCK_POS)
+	map._select_squad(sq.id)
+	map._try_select_post_at(Vector3(1.0, 0.0, -50.0))
+	assert_eq(map._pending_mode, "post")
 	map.confirm_pending_order()
-	assert_eq(received.size(), 1)
-	assert_true(region.has_active_plan_for(1))
-	assert_true(region.deploy_slot(0))
-	var res := region.step_squad_plan(1, SwampTerrain.WORLD_DOCK_POS, 0.1)
-	assert_true(bool(res.get("can_attack", false)))
+
+	assert_eq(dispatched.size(), 1)
+	assert_eq(sq.order_type, Squad.OrderType.GUARD_POST)
+	assert_eq(sq.post_id, pid)
+
+	# Hovering mud zone inside swamp produces informative label
+	var mud_lbl := map._canvas.update_hover_at(map._canvas.world_to_screen(Vector3(165.0, 0.0, 75.0)))
+	assert_true("Đầm bùn" in mud_lbl)
+	map.close_map()

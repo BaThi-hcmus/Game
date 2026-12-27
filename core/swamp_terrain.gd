@@ -131,3 +131,9 @@ static func is_concealed_in_bamboo(pos: Vector3, last_attack_age_s: float) -> bo
 	if get_zone(pos, false) != Zone.BAMBOO:
 		return false
 	return last_attack_age_s >= BAMBOO_ATTACK_REVEAL_S
+
+
+static func is_concealed_in_bamboo_world(world_pos: Vector3, last_attack_age_s: float) -> bool:
+	if get_world_zone(world_pos, false) != Zone.BAMBOO:
+		return false
+	return last_attack_age_s >= BAMBOO_ATTACK_REVEAL_S

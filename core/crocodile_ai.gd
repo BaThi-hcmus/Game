@@ -39,14 +39,21 @@ var target_id: int = -1
 var target_lock_timer: float = 0.0
 var eat_timer: float = 0.0
 var bait_pos: Vector3 = Vector3(-10.0, 0.0, 10.0)
+var sink_offset_y: float = 0.0
+var emerged_just_now: bool = false
+var use_world_coords: bool = false
+var ever_seen: bool = false
+var last_seen_pos: Vector3 = Vector3.ZERO
 
 
-func _init(p_id: int = 1, p_group_id: int = 0, p_home: Vector3 = Vector3.ZERO, p_is_boss: bool = false) -> void:
+func _init(p_id: int = 1, p_group_id: int = 0, p_home: Vector3 = Vector3.ZERO, p_is_boss: bool = false, p_world_coords: bool = false) -> void:
 	id = p_id
 	group_id = p_group_id
 	home_pos = p_home
 	position = p_home
+	last_seen_pos = p_home
 	is_boss = p_is_boss
+	use_world_coords = p_world_coords
 	if is_boss:
 		max_hp = 800
 		hp = 800
@@ -63,9 +70,29 @@ func _init(p_id: int = 1, p_group_id: int = 0, p_home: Vector3 = Vector3.ZERO, p
 
 
 func current_speed(mud_drained: bool) -> float:
-	if not mud_drained and SwampTerrain.get_zone(position, false) == SwampTerrain.Zone.MUD:
+	var z := SwampTerrain.get_world_zone(position, false) if use_world_coords else SwampTerrain.get_zone(position, false)
+	if not mud_drained and z == SwampTerrain.Zone.MUD:
 		return speed_mud
 	return speed_dry
+
+
+func update_submersion(dt: float, mud_drained: bool, in_mud_or_water: bool) -> void:
+	emerged_just_now = false
+	var target_depth := 0.0
+	if not mud_drained and in_mud_or_water and (state == State.IDLE or state == State.SLEEPING):
+		target_depth = -1.05 if is_boss else -0.55
+	var full_depth := 1.05 if is_boss else 0.55
+	var prev_offset := sink_offset_y
+	if sink_offset_y < target_depth:
+		# Emerge in 0.4s
+		var emerge_rate := full_depth / 0.4
+		sink_offset_y = minf(target_depth, sink_offset_y + emerge_rate * maxf(0.0, dt))
+		if prev_offset <= -0.15 and target_depth == 0.0 and sink_offset_y > -0.15:
+			emerged_just_now = true
+	elif sink_offset_y > target_depth:
+		# Sink in 1.0s
+		var sink_rate := full_depth / 1.0
+		sink_offset_y = maxf(target_depth, sink_offset_y - sink_rate * maxf(0.0, dt))
 
 
 func turn_towards(target_dir: Vector3, dt: float) -> void:
@@ -90,7 +117,8 @@ func can_detect_unit(unit_pos: Vector3, last_attack_age_s: float) -> bool:
 	var dist := Vector2(unit_pos.x - position.x, unit_pos.z - position.z).length()
 	if state == State.EATING:
 		return dist <= EATING_DETECT_RANGE
-	if SwampTerrain.is_concealed_in_bamboo(unit_pos, last_attack_age_s):
+	var concealed := SwampTerrain.is_concealed_in_bamboo_world(unit_pos, last_attack_age_s) if use_world_coords else SwampTerrain.is_concealed_in_bamboo(unit_pos, last_attack_age_s)
+	if concealed:
 		return dist < BAMBOO_DETECT_RANGE
 	return dist <= DETECT_RANGE
 
@@ -110,14 +138,39 @@ func on_damaged(dmg: int, attacker_id: int) -> void:
 		return
 	if is_boss and state == State.SLEEPING:
 		wake_boss()
-	if state == State.EATING:
+	if state == State.IDLE or state == State.EATING:
 		state = State.CHASE
-	if state == State.RETURNING:
+		if attacker_id >= 0:
+			target_id = attacker_id
+			target_lock_timer = TARGET_LOCK_S
+	elif state == State.RETURNING:
 		var dist_home := Vector2(position.x - home_pos.x, position.z - home_pos.z).length()
 		if dist_home <= LEASH_DIST:
 			state = State.CHASE
 			target_id = attacker_id
 			target_lock_timer = TARGET_LOCK_S
+
+
+static func sync_group_alert(crocs: Array) -> void:
+	var group_target: Dictionary = {}
+	for c in crocs:
+		var ai: CrocodileAI = c["ai"] if c is Dictionary else c
+		if ai == null or ai.is_boss or ai.state == State.DEAD:
+			continue
+		if ai.state == State.CHASE and ai.target_id >= 0 and not group_target.has(ai.group_id):
+			group_target[ai.group_id] = ai.target_id
+	if group_target.is_empty():
+		return
+	for c in crocs:
+		var ai: CrocodileAI = c["ai"] if c is Dictionary else c
+		if ai == null or ai.is_boss or ai.state == State.DEAD or ai.state == State.CHASE or ai.state == State.RETURNING:
+			continue
+		if group_target.has(ai.group_id):
+			var dist_home := Vector2(ai.position.x - ai.home_pos.x, ai.position.z - ai.home_pos.z).length()
+			if dist_home <= LEASH_DIST:
+				ai.state = State.CHASE
+				ai.target_id = int(group_target[ai.group_id])
+				ai.target_lock_timer = TARGET_LOCK_S
 
 
 func step_ai(dt: float, candidates: Array) -> void:

@@ -2,14 +2,9 @@ class_name StrategicMap
 extends Control
 
 signal assign_post_requested(squad_id: int, post_id: int)
-signal assign_point_requested(squad_id: int, pos: Vector3, facing_dir: Vector3)
-signal assign_line_requested(squad_id: int, p_start: Vector3, p_end: Vector3, facing_dir: Vector3)
-signal deploy_reserve_point_requested(pos: Vector3, facing_dir: Vector3)
-signal deploy_reserve_line_requested(p_start: Vector3, p_end: Vector3, facing_dir: Vector3)
+signal deploy_reserve_post_requested(post_id: int)
 signal recall_all_to_camp_requested
 signal restore_previous_deployments_requested
-signal toggle_delegation_requested
-signal swamp_plan_assigned(squad_id: int, plan: TeamPlan)
 signal closed
 
 const RESERVE_CARD_ID := -99
@@ -27,9 +22,8 @@ class MapCanvas extends Control:
 
 	var _panning: bool = false
 	var _pan_last_mouse: Vector2 = Vector2.ZERO
-	var _drawing_drag: bool = false
-	var _drag_start_world: Vector3 = Vector3.ZERO
-	var _drag_cur_world: Vector3 = Vector3.ZERO
+	var _hover_screen_pos: Vector2 = Vector2(-9999, -9999)
+	var _hover_text: String = ""
 
 	func base_scale() -> float:
 		var world_w := WORLD_X_MAX - WORLD_X_MIN
@@ -54,6 +48,108 @@ class MapCanvas extends Control:
 		pan_world = Vector2(0.0, -32.0)
 		queue_redraw()
 
+	func update_hover_at(screen_pos: Vector2) -> String:
+		_hover_screen_pos = screen_pos
+		_hover_text = _find_hover_label(screen_pos)
+		queue_redraw()
+		return _hover_text
+
+	func _find_hover_label(sp: Vector2) -> String:
+		if owner_map == null:
+			return ""
+		var hit_r := 14.0
+		var best_d := hit_r
+		var best_lbl := ""
+
+		# 1. General
+		var gp_s := world_to_screen(owner_map._draw_general_pos)
+		if gp_s.distance_to(sp) < best_d:
+			best_d = gp_s.distance_to(sp)
+			best_lbl = "👑 Tướng (Vị trí hiện tại)"
+
+		# 2. Guard Posts
+		for p_info in owner_map._draw_posts:
+			var ps := world_to_screen(p_info["pos"])
+			var d := ps.distance_to(sp)
+			if d < best_d:
+				best_d = d
+				best_lbl = "🚩 Trạm gác #%d (Click để cử Đội ra canh)" % int(p_info["id"])
+
+		# 3. Town Hall / Watchtowers / Gates
+		for b_info in owner_map._draw_buildings:
+			var bt := str(b_info["type"])
+			if bt != "town_hall" and bt != "watchtower" and not bt.begins_with("gate_"):
+				continue
+			var bs := world_to_screen(b_info["pos"])
+			var d := bs.distance_to(sp)
+			if d < best_d:
+				best_d = d
+				if bt == "town_hall":
+					best_lbl = "🏰 Nhà chính (Thành trì)"
+				elif bt == "watchtower":
+					best_lbl = "🗼 Tháp canh"
+				else:
+					best_lbl = "🚪 Cổng thành"
+
+		# 4. Swamp landmarks & Crocodiles
+		if owner_map._swamp_blacksmith_pos != Vector3.ZERO:
+			var bsp := world_to_screen(owner_map._swamp_blacksmith_pos)
+			if bsp.distance_to(sp) < best_d:
+				best_d = bsp.distance_to(sp)
+				best_lbl = "⚒️ Thợ rèn (Cần hộ tống về Bến thuyền)"
+
+		for t in owner_map._swamp_targets:
+			var tp: Vector3 = t.get("pos", Vector3.ZERO)
+			var tsp := world_to_screen(tp)
+			var d := tsp.distance_to(sp)
+			if d < best_d:
+				best_d = d
+				var kind := str(t.get("kind", ""))
+				if kind == "dam":
+					best_lbl = "🪵 Đập gỗ mục (Phá để rút cạn bùn sau 10s)"
+				elif kind == "carcass":
+					best_lbl = "🦴 Đống xác thú (Đứng cạnh 3s để dụ cá sấu)"
+				elif kind == "boss":
+					best_lbl = "🐊 Cá sấu chúa (800 HP)"
+				elif kind == "croc":
+					best_lbl = "🐊 Cá sấu đầm lầy"
+
+		var dock_s := world_to_screen(SwampTerrain.WORLD_DOCK_POS)
+		if dock_s.distance_to(sp) < best_d:
+			best_d = dock_s.distance_to(sp)
+			best_lbl = "⚓ Bến thuyền Đầm Lầy (Điểm an toàn đưa Thợ rèn về)"
+
+		var bridge_s := world_to_screen(SwampTerrain.WORLD_BRIDGE_POS)
+		if bridge_s.distance_to(sp) < best_d:
+			best_d = bridge_s.distance_to(sp)
+			best_lbl = "🌉 Cầu vào Đầm Lầy"
+
+		# 5. Monster Camps & Boss Lair
+		for idx_c in range(owner_map._draw_camps.size()):
+			var c_info: Dictionary = owner_map._draw_camps[idx_c]
+			var cs := world_to_screen(c_info["pos"])
+			var d := cs.distance_to(sp)
+			if d < best_d:
+				best_d = d
+				best_lbl = str(c_info.get("label", "💀 Hang ổ Quái vật"))
+
+		if best_lbl != "":
+			return best_lbl
+
+		# 6. Zone fallback at cursor world position
+		var wp := screen_to_world(sp)
+		if wp.x >= 105.0 and wp.x <= 148.0 and wp.z >= 25.0 and wp.z <= 125.0:
+			return "🎋 Rừng tre (Đất khô, che tầm nhìn cá sấu)"
+		if wp.x >= 215.0 and wp.x <= 258.0 and wp.z >= 30.0 and wp.z <= 115.0:
+			return "🪨 Bãi đá (Đất khô, trống trải)"
+		if SwampTerrain.is_world_in_swamp(wp):
+			if SwampTerrain.get_world_zone(wp, owner_map._swamp_dam_broken) == SwampTerrain.Zone.MUD:
+				return "🟤 Đầm bùn (Làm chậm quân ta, tăng tốc cá sấu)"
+			return "🌫️ Vùng Đầm Lầy Cá Sấu"
+		if CityZone.contains(wp):
+			return "🛡️ Nội thành"
+		return ""
+
 	func _gui_input(event: InputEvent) -> void:
 		if owner_map == null:
 			return
@@ -69,23 +165,14 @@ class MapCanvas extends Control:
 				_panning = mb.pressed
 				_pan_last_mouse = mb.position
 				accept_event()
-			elif mb.button_index == MOUSE_BUTTON_LEFT:
-				if mb.pressed:
-					if owner_map.selected_squad_id == 0:
-						owner_map._set_status("Hãy chọn một Đội ở cột bên trái trước khi vẽ lệnh trên bản đồ!")
-						return
-					_drawing_drag = true
-					_drag_start_world = screen_to_world(mb.position)
-					_drag_cur_world = _drag_start_world
-					owner_map._update_preview_from_drag(_drag_start_world, _drag_cur_world)
-					queue_redraw()
-					accept_event()
-				elif _drawing_drag:
-					_drawing_drag = false
-					_drag_cur_world = screen_to_world(mb.position)
-					owner_map._update_preview_from_drag(_drag_start_world, _drag_cur_world)
-					queue_redraw()
-					accept_event()
+			elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				if owner_map.selected_squad_id == 0:
+					owner_map._set_status("Hãy chọn 1 Đội (hoặc Quân Dự Bị) bên trái rồi Click vào Trạm gác để điều quân!")
+					return
+				var click_w := screen_to_world(mb.position)
+				owner_map._try_select_post_at(click_w)
+				queue_redraw()
+				accept_event()
 		elif event is InputEventMouseMotion:
 			var mm := event as InputEventMouseMotion
 			if _panning:
@@ -94,20 +181,14 @@ class MapCanvas extends Control:
 				pan_world.x = clampf(pan_world.x - delta_m.x, WORLD_X_MIN + 40.0, WORLD_X_MAX - 40.0)
 				pan_world.y = clampf(pan_world.y - delta_m.y, WORLD_Z_MIN + 40.0, WORLD_Z_MAX - 40.0)
 				_pan_last_mouse = mm.position
-				queue_redraw()
-				accept_event()
-			elif _drawing_drag:
-				_drag_cur_world = screen_to_world(mm.position)
-				owner_map._update_preview_from_drag(_drag_start_world, _drag_cur_world)
-				queue_redraw()
-				accept_event()
+			update_hover_at(mm.position)
 
 	func _zoom_at(mouse_pos: Vector2, factor: float) -> void:
 		var before_w := screen_to_world(mouse_pos)
 		zoom = clampf(zoom * factor, 1.0, 3.4)
 		var after_w := screen_to_world(mouse_pos)
 		pan_world.x += (before_w.x - after_w.x)
-		pan_world.y += (before_w.z - after_w.z)
+		pan_world.y += (before_w.y - after_w.y)
 		pan_world.x = clampf(pan_world.x, WORLD_X_MIN + 30.0, WORLD_X_MAX - 30.0)
 		pan_world.y = clampf(pan_world.y, WORLD_Z_MIN + 30.0, WORLD_Z_MAX - 30.0)
 		queue_redraw()
@@ -125,21 +206,43 @@ class MapCanvas extends Control:
 		# 1. Swamp Region overlay on real world map (Far East across the river)
 		var sw_center := world_to_screen(SwampTerrain.WORLD_CENTER)
 		var sw_rad := 48.0 * sc
-		draw_circle(sw_center, sw_rad, Color(0.20, 0.17, 0.11, 0.35))
-		draw_arc(sw_center, sw_rad, 0.0, TAU, 32, Color(0.35, 0.65, 0.35, 0.55), 1.5)
-		# Huge Bamboo Forest (West) & Rocky Outcrop (East)
+		var mud_col := Color(0.42, 0.36, 0.24, 0.35) if owner_map._swamp_dam_broken else Color(0.24, 0.19, 0.13, 0.45)
+		draw_circle(sw_center, sw_rad, mud_col)
+		draw_arc(sw_center, sw_rad, 0.0, TAU, 36, Color(0.36, 0.56, 0.36, 0.65), 1.5)
 		var bam_tl := world_to_screen(Vector3(105, 0, 25))
 		var bam_br := world_to_screen(Vector3(148, 0, 125))
-		draw_rect(Rect2(bam_tl, bam_br - bam_tl).abs(), Color(0.14, 0.42, 0.16, 0.28), true)
+		draw_rect(Rect2(bam_tl, bam_br - bam_tl).abs(), Color(0.18, 0.38, 0.16, 0.34), true)
 		var rock_tl := world_to_screen(Vector3(215, 0, 30))
 		var rock_br := world_to_screen(Vector3(258, 0, 115))
-		draw_rect(Rect2(rock_tl, rock_br - rock_tl).abs(), Color(0.45, 0.45, 0.42, 0.30), true)
-		# River Bridge, Dock, Dam on tributary stream, Center Mound
-		draw_circle(world_to_screen(SwampTerrain.WORLD_BRIDGE_POS), 5.5, Color(0.75, 0.55, 0.25))
-		draw_circle(world_to_screen(SwampTerrain.world_dam_pos()), 4.5, Color(0.65, 0.35, 0.18))
-		draw_circle(sw_center, 5.5, Color(0.95, 0.85, 0.25))
+		draw_rect(Rect2(rock_tl, rock_br - rock_tl).abs(), Color(0.45, 0.45, 0.42, 0.34), true)
 
-		# 1. Buildings (Walls, Gates, Town Hall, Watchtowers)
+		draw_circle(world_to_screen(SwampTerrain.WORLD_BRIDGE_POS), 5.5, Color(0.75, 0.55, 0.25))
+		draw_circle(world_to_screen(SwampTerrain.WORLD_DOCK_POS), 6.0, Color(0.32, 0.68, 0.52))
+		var dam_sp := world_to_screen(SwampTerrain.world_dam_pos())
+		draw_rect(Rect2(dam_sp - Vector2(5, 3), Vector2(10, 6)), Color(0.40, 0.40, 0.40) if owner_map._swamp_dam_broken else Color(0.72, 0.42, 0.18), true)
+		if not owner_map._swamp_carcass_used:
+			var carp_sp := world_to_screen(SwampTerrain.WORLD_CARCASS_POS)
+			draw_circle(carp_sp, 5.0, Color(0.65, 0.32, 0.68))
+			draw_arc(carp_sp, 7.0, 0.0, TAU, 14, Color(0.85, 0.55, 0.88, 0.7), 1.4)
+		draw_circle(sw_center, 5.5, Color(0.50, 0.44, 0.30))
+
+		if owner_map._swamp_blacksmith_pos != Vector3.ZERO:
+			var bsp := world_to_screen(owner_map._swamp_blacksmith_pos)
+			draw_circle(bsp, 5.5, Color(0.95, 0.68, 0.22))
+			draw_arc(bsp, 8.0, 0.0, TAU, 16, Color(1.0, 0.85, 0.35), 1.6)
+		for t in owner_map._swamp_targets:
+			var kind := str(t.get("kind", ""))
+			if kind != "croc" and kind != "boss":
+				continue
+			var tp: Vector3 = t.get("pos", Vector3.ZERO)
+			var tsp := world_to_screen(tp)
+			var rad := 6.5 if kind == "boss" else 4.2
+			var col_c := Color(0.95, 0.18, 0.18) if kind == "boss" else Color(0.90, 0.34, 0.22)
+			draw_circle(tsp, rad, col_c)
+			if kind == "boss":
+				draw_arc(tsp, 9.5, 0.0, TAU, 18, Color(1.0, 0.78, 0.25), 1.8)
+
+		# 2. Buildings (Walls, Gates, Town Hall, Watchtowers)
 		for b_info in owner_map._draw_buildings:
 			var bp: Vector3 = b_info["pos"]
 			var bt: String = b_info["type"]
@@ -155,7 +258,7 @@ class MapCanvas extends Control:
 			elif bt == "watchtower":
 				draw_circle(sp, clampf(2.4 * sc, 3.0, 7.0), Color(0.50, 0.78, 0.96))
 
-		# 2. Guard Posts + Detection Radius
+		# 3. Guard Posts + Detection Radius
 		for p_info in owner_map._draw_posts:
 			var pp: Vector3 = p_info["pos"]
 			var det_r: float = float(p_info.get("detect_r", 22.0))
@@ -164,7 +267,7 @@ class MapCanvas extends Control:
 			draw_rect(Rect2(sp - Vector2(5, 5), Vector2(10, 10)), Color(0.20, 0.88, 1.0), true)
 			draw_rect(Rect2(sp - Vector2(5, 5), Vector2(10, 10)), Color(0.05, 0.18, 0.28), false, 1.5)
 
-		# 3. Wild Monster Camps
+		# 4. Wild Monster Camps
 		for c_info in owner_map._draw_camps:
 			var cp: Vector3 = c_info["pos"]
 			var sp := world_to_screen(cp)
@@ -172,25 +275,14 @@ class MapCanvas extends Control:
 			draw_arc(sp, 11.0 * sc, 0.0, TAU, 20, Color(0.90, 0.28, 0.28, 0.75), 1.4)
 			draw_circle(sp, 4.2, Color(0.92, 0.25, 0.25))
 
-		# 4. Existing Squad Deployments + Soldiers
+		# 5. Squads & Soldiers
 		for sq_draw in owner_map._draw_squads:
 			var is_sel := (int(sq_draw["id"]) == owner_map.selected_squad_id)
-			var ot := int(sq_draw["order_type"])
 			var col := Color(1.0, 0.88, 0.25) if is_sel else Color(0.38, 0.82, 1.0)
-			if ot == Squad.OrderType.LINE_FORMATION:
-				var s0 := world_to_screen(sq_draw["line_start"])
-				var s1 := world_to_screen(sq_draw["line_end"])
-				draw_line(s0, s1, col, 3.0 if is_sel else 2.0)
-				var mid := (s0 + s1) * 0.5
-				var fd: Vector3 = sq_draw["facing_dir"]
-				draw_line(mid, mid + Vector2(fd.x, fd.z) * 16.0, col, 2.0)
-			elif ot == Squad.OrderType.POINT_GUARD:
-				var ap := world_to_screen(sq_draw["anchor_pos"])
-				draw_arc(ap, 9.0, 0.0, TAU, 16, col, 2.0)
 			for mp_v in sq_draw["member_positions"]:
 				draw_circle(world_to_screen(mp_v), 3.4 if is_sel else 2.6, col)
 
-		# 5. General & Raiders & Alerts
+		# 6. General & Raiders & Alerts
 		draw_circle(world_to_screen(owner_map._draw_general_pos), 5.5, Color(1.0, 1.0, 1.0))
 		draw_arc(world_to_screen(owner_map._draw_general_pos), 6.5, 0.0, TAU, 16, Color(0.95, 0.82, 0.25), 1.8)
 		for rp in owner_map._draw_raiders:
@@ -198,60 +290,39 @@ class MapCanvas extends Control:
 		for ap in owner_map._draw_alerts:
 			draw_arc(world_to_screen(ap), 14.0, 0.0, TAU, 24, Color(1.0, 0.22, 0.22, 0.95), 2.5)
 
-		# 6. Pending Order Preview (Golden Line / Cyan Snap / Formation Dots)
+		# 7. Pending Guard Post Highlight
 		if owner_map.has_pending_order():
-			var pm := owner_map._pending_mode
-			if pm == "swamp_lure":
-				var p0 := world_to_screen(owner_map._pending_start)
-				var p1 := world_to_screen(owner_map._pending_end)
-				draw_circle(p0, 6.0, Color(1.0, 0.85, 0.2))
-				draw_line(p0, p1, Color(1.0, 0.65, 0.15), 3.5)
-				draw_circle(p1, 5.0, Color(1.0, 0.45, 0.15))
-			elif pm == "swamp_attack":
-				var pa := world_to_screen(owner_map._pending_start)
-				draw_arc(pa, 12.0, 0.0, TAU, 20, Color(1.0, 0.25, 0.25), 3.0)
-			elif pm == "swamp_hold":
-				var ph := world_to_screen(owner_map._pending_start)
-				draw_arc(ph, 12.0, 0.0, TAU, 20, Color(0.35, 0.85, 1.0), 3.0)
-			elif pm == "post":
-				var sp_post := world_to_screen(owner_map._pending_start)
-				draw_arc(sp_post, 15.0, 0.0, TAU, 24, Color(0.25, 1.0, 0.85), 3.0)
-			else:
-				if pm == "line":
-					var p0 := world_to_screen(owner_map._pending_start)
-					var p1 := world_to_screen(owner_map._pending_end)
-					draw_line(p0, p1, Color(1.0, 0.86, 0.22), 3.5)
-					var mid_p := (p0 + p1) * 0.5
-					var fd: Vector3 = owner_map._pending_facing
-					var tip := mid_p + Vector2(fd.x, fd.z) * 24.0
-					draw_line(mid_p, tip, Color(1.0, 0.92, 0.35), 3.0)
-					draw_circle(tip, 4.0, Color(1.0, 0.92, 0.35))
-				else:
-					var pc := world_to_screen(owner_map._pending_start)
-					draw_arc(pc, 12.0, 0.0, TAU, 20, Color(0.35, 1.0, 0.45), 2.5)
-					var fd2: Vector3 = owner_map._pending_facing
-					draw_line(pc, pc + Vector2(fd2.x, fd2.z) * 20.0, Color(0.35, 1.0, 0.45), 2.5)
-				for pv in owner_map._pending_preview_front:
-					draw_circle(world_to_screen(pv), 4.2, Color(0.30, 0.98, 0.45))
-				for pv_b in owner_map._pending_preview_back:
-					draw_circle(world_to_screen(pv_b), 4.0, Color(0.38, 0.82, 1.0))
+			var sp_post := world_to_screen(owner_map._pending_start)
+			draw_arc(sp_post, 15.0, 0.0, TAU, 24, Color(0.25, 1.0, 0.85), 3.0)
+
+		# 8. Hover Tooltip Label right above hovered location
+		if _hover_text != "" and _hover_screen_pos.x >= 0.0:
+			var font := ThemeDB.fallback_font
+			var fsz := 13
+			var text_sz := font.get_string_size(_hover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz)
+			var pad := Vector2(10.0, 6.0)
+			var box_sz := text_sz + pad * 2.0
+			var box_pos := _hover_screen_pos + Vector2(14.0, -box_sz.y - 10.0)
+			box_pos.x = clampf(box_pos.x, 6.0, maxf(6.0, size.x - box_sz.x - 6.0))
+			box_pos.y = clampf(box_pos.y, 6.0, maxf(6.0, size.y - box_sz.y - 6.0))
+			var rect := Rect2(box_pos, box_sz)
+			draw_rect(rect, Color(0.05, 0.08, 0.12, 0.94), true)
+			draw_rect(rect, Color(0.84, 0.72, 0.36, 0.95), false, 1.5)
+			draw_string(font, box_pos + Vector2(pad.x, pad.y + text_sz.y - 3.0), _hover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz, Color(1.0, 0.96, 0.82))
 
 
 var selected_squad_id: int = 0
 var _backdrop: ColorRect
 var _panel: PanelContainer
+var _title_lbl: Label
+var _left_panel: PanelContainer
 var _canvas: MapCanvas
 var _squad_list_vb: VBoxContainer
 var _status_lbl: Label
 var _confirm_btn: Button
 var _cancel_btn: Button
-var _flip_btn: Button
 var _recall_btn: Button
 var _restore_btn: Button
-var _swamp_atk_btn: Button
-var _swamp_hold_btn: Button
-var _swamp_lure_btn: Button
-var _swamp_clue_btn: Button
 
 var _baked_dirty: bool = true
 var _last_territory_count: int = -1
@@ -259,7 +330,6 @@ var _last_territory_count: int = -1
 var _cmd_ref: CommandCenter
 var _army_ref: Army
 var _gc_ref: GarrisonCommander
-var _ground_clamp_fn: Callable = Callable()
 
 var _draw_buildings: Array = []
 var _draw_posts: Array = []
@@ -269,16 +339,13 @@ var _draw_general_pos: Vector3 = Vector3.ZERO
 var _draw_raiders: Array = []
 var _draw_alerts: Array = []
 var _swamp_targets: Array = []
-var _swamp_plans_draw: Dictionary = {}
+var _swamp_blacksmith_pos: Vector3 = Vector3.ZERO
+var _swamp_dam_broken: bool = false
+var _swamp_carcass_used: bool = false
 
-var _pending_mode: String = "" # "", "post", "point", "line", "swamp_attack", "swamp_hold", "swamp_lure"
+var _pending_mode: String = "" # "" or "post"
 var _pending_post_id: int = -1
-var _pending_swamp_target_id: int = -1
 var _pending_start: Vector3 = Vector3.ZERO
-var _pending_end: Vector3 = Vector3.ZERO
-var _pending_facing: Vector3 = Vector3(0, 0, -1)
-var _pending_preview_front: Array[Vector3] = []
-var _pending_preview_back: Array[Vector3] = []
 
 
 func _ready() -> void:
@@ -304,11 +371,11 @@ func _ready() -> void:
 	# Header
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 12)
-	var ttl := Label.new()
-	ttl.text = "🗺️ BẢN ĐỒ CHIẾN LƯỢC [M]"
-	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ttl.add_theme_font_size_override("font_size", 17)
-	ttl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	_title_lbl = Label.new()
+	_title_lbl.text = "🗺️ BẢN ĐỒ CHIẾN LƯỢC [M]"
+	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_lbl.add_theme_font_size_override("font_size", 17)
+	_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
 	var reset_cam := Button.new()
 	reset_cam.text = "🔍 Toàn cảnh"
 	UITheme.style_button(reset_cam, Color(0.18, 0.26, 0.38), Color(0.50, 0.72, 0.94), 14, 34.0)
@@ -320,7 +387,7 @@ func _ready() -> void:
 	close_b.text = "✖ Đóng [Esc]"
 	UITheme.style_button(close_b, Color(0.42, 0.16, 0.18), Color(0.88, 0.42, 0.42), 14, 34.0)
 	close_b.pressed.connect(close_map)
-	hdr.add_child(ttl); hdr.add_child(reset_cam); hdr.add_child(close_b)
+	hdr.add_child(_title_lbl); hdr.add_child(reset_cam); hdr.add_child(close_b)
 	root_vb.add_child(hdr)
 
 	# Body: Left Roster + Right Interactive Canvas
@@ -328,9 +395,9 @@ func _ready() -> void:
 	body_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body_hb.add_theme_constant_override("separation", 10)
 
-	var left_panel := PanelContainer.new()
-	left_panel.custom_minimum_size = Vector2(280, 0)
-	left_panel.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.09, 0.13, 0.19, 0.98), Color(0.32, 0.46, 0.64, 0.90), 10, 8))
+	_left_panel = PanelContainer.new()
+	_left_panel.custom_minimum_size = Vector2(280, 0)
+	_left_panel.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.09, 0.13, 0.19, 0.98), Color(0.32, 0.46, 0.64, 0.90), 10, 8))
 	var left_sc := ScrollContainer.new()
 	left_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -338,8 +405,8 @@ func _ready() -> void:
 	_squad_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_squad_list_vb.add_theme_constant_override("separation", 8)
 	left_sc.add_child(_squad_list_vb)
-	left_panel.add_child(left_sc)
-	body_hb.add_child(left_panel)
+	_left_panel.add_child(left_sc)
+	body_hb.add_child(_left_panel)
 
 	var canvas_frame := PanelContainer.new()
 	canvas_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -353,24 +420,18 @@ func _ready() -> void:
 	body_hb.add_child(canvas_frame)
 	root_vb.add_child(body_hb)
 
-	# Bottom Tactical Action Bar
+	# Bottom Bar (Clean: status + post confirm OR recall/restore)
 	var bot_hb := HBoxContainer.new()
 	bot_hb.add_theme_constant_override("separation", 8)
 	_status_lbl = Label.new()
-	_status_lbl.text = "Chọn 1 Đội bên trái, rồi Click Trạm gác / Điểm chốt hoặc Nhấp+Kéo vẽ đường dàn quân (Cuộn để Zoom, Chuột phải để kéo)."
+	_status_lbl.text = "Di chuột lên bản đồ để xem địa điểm. Chọn Đội bên trái rồi Click vào Trạm gác để cử quân ra canh!"
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_lbl.add_theme_font_size_override("font_size", 13)
 	_status_lbl.add_theme_color_override("font_color", Color(0.86, 0.94, 1.0))
 
-	_flip_btn = Button.new()
-	_flip_btn.text = "🔄 Đảo hướng [R]"
-	_flip_btn.visible = false
-	UITheme.style_button(_flip_btn, Color(0.22, 0.28, 0.42), Color(0.54, 0.76, 0.96), 14, 38.0)
-	_flip_btn.pressed.connect(flip_pending_facing)
-
 	_cancel_btn = Button.new()
-	_cancel_btn.text = "✖ Hủy vẽ"
+	_cancel_btn.text = "✖ Hủy"
 	_cancel_btn.visible = false
 	UITheme.style_button(_cancel_btn, Color(0.38, 0.16, 0.18), Color(0.86, 0.42, 0.42), 14, 38.0)
 	_cancel_btn.pressed.connect(clear_pending_order)
@@ -397,25 +458,11 @@ func _ready() -> void:
 		restore_previous_deployments_requested.emit()
 	)
 
-	_swamp_atk_btn = Button.new(); _swamp_atk_btn.text = "⚔️ Tấn công"; UITheme.style_button(_swamp_atk_btn, Color(0.42, 0.18, 0.18), Color(0.92, 0.48, 0.42), 14, 38.0)
-	_swamp_atk_btn.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.TAN_CONG); _set_status("⚔️ Chọn đội → Click Cá sấu / Đập gỗ / Đống xác"))
-	_swamp_hold_btn = Button.new(); _swamp_hold_btn.text = "🛡️ Bố trí"; UITheme.style_button(_swamp_hold_btn, Color(0.20, 0.34, 0.44), Color(0.52, 0.80, 0.96), 14, 38.0)
-	_swamp_hold_btn.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.BO_TRI); _set_status("🛡️ Chọn đội → Click điểm giữ vị trí"))
-	_swamp_lure_btn = Button.new(); _swamp_lure_btn.text = "🪝 Nhử"; UITheme.style_button(_swamp_lure_btn, Color(0.36, 0.28, 0.14), Color(0.92, 0.78, 0.36), 14, 38.0)
-	_swamp_lure_btn.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.NHU); _set_status("🪝 Chọn đội → Bấm chờ rồi kéo hướng chạy ≤25m"))
-	_swamp_clue_btn = Button.new(); _swamp_clue_btn.text = "💡 Manh mối"; UITheme.style_button(_swamp_clue_btn, Color(0.24, 0.24, 0.32), Color(0.92, 0.84, 0.48), 14, 38.0)
-	_swamp_clue_btn.pressed.connect(func(): _set_status("💡 “Da đầu chúng chém mẻ cả rìu.” • “Bu quanh đống xác phía tây.” • “Con đập mục lắm rồi.”"))
-
 	bot_hb.add_child(_status_lbl)
-	bot_hb.add_child(_flip_btn)
 	bot_hb.add_child(_cancel_btn)
 	bot_hb.add_child(_confirm_btn)
 	bot_hb.add_child(_recall_btn)
 	bot_hb.add_child(_restore_btn)
-	bot_hb.add_child(_swamp_atk_btn)
-	bot_hb.add_child(_swamp_hold_btn)
-	bot_hb.add_child(_swamp_lure_btn)
-	bot_hb.add_child(_swamp_clue_btn)
 	root_vb.add_child(bot_hb)
 	_refresh_bottom_context_buttons()
 
@@ -423,61 +470,34 @@ func _ready() -> void:
 	add_child(_panel)
 
 
-var swamp_mode: bool = false
-var swamp_action_type: int = TeamPlan.ActionType.BO_TRI
-
-
-func set_swamp_mode(enabled: bool) -> void:
-	swamp_mode = enabled
-	_refresh_bottom_context_buttons()
-
-
 func _refresh_bottom_context_buttons() -> void:
 	var drawing := has_pending_order()
-	if _recall_btn != null: _recall_btn.visible = (not drawing) and (not swamp_mode)
-	if _restore_btn != null: _restore_btn.visible = (not drawing) and (not swamp_mode)
-	if _swamp_atk_btn != null: _swamp_atk_btn.visible = (not drawing) and swamp_mode
-	if _swamp_hold_btn != null: _swamp_hold_btn.visible = (not drawing) and swamp_mode
-	if _swamp_lure_btn != null: _swamp_lure_btn.visible = (not drawing) and swamp_mode
-	if _swamp_clue_btn != null: _swamp_clue_btn.visible = (not drawing) and swamp_mode
+	if _recall_btn != null: _recall_btn.visible = not drawing
+	if _restore_btn != null: _restore_btn.visible = not drawing
 
 
-func set_swamp_action(action: int) -> void:
-	swamp_action_type = action
-
-
-func sync_swamp_state(targets: Array, plans: Dictionary) -> void:
+func sync_swamp_landmarks(
+	targets: Array,
+	blacksmith_pos: Vector3 = Vector3.ZERO,
+	dam_broken: bool = false,
+	carcass_used: bool = false
+) -> void:
 	_swamp_targets = targets
-	_swamp_plans_draw = plans
+	_swamp_blacksmith_pos = blacksmith_pos
+	_swamp_dam_broken = dam_broken
+	_swamp_carcass_used = carcass_used
 	if _canvas != null:
 		_canvas.queue_redraw()
 
 
-func create_swamp_plan(
-	squad_id: int,
-	has_wait: bool,
-	wait_pos: Vector3,
-	target_pos: Vector3,
-	target_id: int = -1,
-	lure_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
-) -> TeamPlan:
-	var plan := TeamPlan.new(squad_id)
-	plan.set_plan(swamp_action_type, has_wait, wait_pos, target_pos, target_id, lure_dir)
-	return plan
-
-
 func open_map() -> void:
 	visible = true
-	if swamp_mode:
-		Engine.time_scale = 0.2
 	if _canvas != null:
 		_canvas.queue_redraw()
 
 
 func close_map() -> void:
 	visible = false
-	if swamp_mode:
-		Engine.time_scale = 1.0
 	clear_pending_order()
 	closed.emit()
 
@@ -524,7 +544,6 @@ func bake_terrain_texture(tgen: TerrainGen, territory: TerritorySystem) -> void:
 					var gf := clampf(elev / 6.0, 0.0, 1.0)
 					col = Color(0.22, 0.37, 0.22).lerp(Color(0.36, 0.50, 0.28), gf)
 
-			# Topographic contour lines every 2.0m height
 			if ix > 0 and iz > 0:
 				var lvl_c := int(floor(elev * 0.5))
 				var lvl_l := int(floor(float(tgen._height_cache[idx - 1]) * 0.5))
@@ -532,7 +551,6 @@ func bake_terrain_texture(tgen: TerrainGen, territory: TerritorySystem) -> void:
 				if lvl_c != lvl_l or lvl_c != lvl_u:
 					col = col.darkened(0.22)
 
-			# Political Territory Overlay + Crisp Golden Border
 			if territory != null:
 				var ppos := Vector3(wx, 0.0, wz)
 				if territory.is_world_owned(ppos, 0.0):
@@ -562,12 +580,11 @@ func sync_world_state(
 	unit_pos_map: Dictionary,
 	raider_pts: Array,
 	alert_pts: Array,
-	ground_clamp_fn: Callable = Callable()
+	_ground_clamp_fn: Callable = Callable()
 ) -> void:
 	_cmd_ref = cmd
 	_army_ref = army
 	_gc_ref = gc
-	_ground_clamp_fn = ground_clamp_fn
 	_draw_general_pos = general_pos
 	_draw_raiders = raider_pts.duplicate()
 	_draw_alerts = alert_pts.duplicate()
@@ -593,7 +610,8 @@ func sync_world_state(
 	_draw_camps.clear()
 	for camp in camps:
 		if camp != null:
-			_draw_camps.append({"pos": camp.camp_center})
+			var cname := "👑 Hang ổ Chúa Quỷ" if camp.is_boss_camp else "💀 Bãi Quái vật"
+			_draw_camps.append({"pos": camp.camp_center, "label": cname})
 
 	_draw_squads.clear()
 	if cmd != null:
@@ -605,11 +623,6 @@ func sync_world_state(
 					mpts.append(unit_pos_map[uid])
 			_draw_squads.append({
 				"id": sq.id,
-				"order_type": sq.order_type,
-				"anchor_pos": sq.anchor_pos,
-				"line_start": sq.line_start,
-				"line_end": sq.line_end,
-				"facing_dir": sq.facing_dir,
 				"member_positions": mpts,
 			})
 
@@ -629,7 +642,7 @@ func _rebuild_left_squad_list() -> void:
 	if res_total > 0:
 		var is_res_sel := (selected_squad_id == RESERVE_CARD_ID)
 		var r_btn := Button.new()
-		r_btn.text = "⚡ Quân Dự Bị (%d lính)\nClick/Kéo bản đồ để gom & xuất quân ngay!" % res_total
+		r_btn.text = "⚡ Quân Dự Bị (%d lính)\nClick Trạm gác để lập Đội & xuất quân!" % res_total
 		r_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		UITheme.style_button(r_btn, Color(0.36, 0.26, 0.14) if is_res_sel else Color(0.20, 0.22, 0.28), Color(1.0, 0.85, 0.32) if is_res_sel else Color(0.55, 0.62, 0.74), 13, 52.0)
 		r_btn.pressed.connect(func(): _select_squad(RESERVE_CARD_ID))
@@ -638,7 +651,7 @@ func _rebuild_left_squad_list() -> void:
 		selected_squad_id = 0
 
 	var gar_header := Label.new()
-	gar_header.text = "🏰 ĐỘI TRỰC THÀNH (Chọn để dàn trận)"
+	gar_header.text = "🏰 ĐỘI TRỰC THÀNH (Cử ra Trạm gác)"
 	gar_header.add_theme_font_size_override("font_size", 13)
 	gar_header.add_theme_color_override("font_color", Color(0.75, 0.90, 1.0))
 	_squad_list_vb.add_child(gar_header)
@@ -650,7 +663,7 @@ func _rebuild_left_squad_list() -> void:
 			continue
 		any_gar = true
 		var is_sel := (selected_squad_id == sq.id)
-		var st_txt := ("Trạm #%d" % sq.post_id) if sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id > 0 else ("Dàn hàng" if sq.order_type == Squad.OrderType.LINE_FORMATION else ("Chốt chặn" if sq.order_type == Squad.OrderType.POINT_GUARD else "Trong thành"))
+		var st_txt := ("Trạm #%d" % sq.post_id) if sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id > 0 else "Trong thành"
 		var star := " ⭐" if sq.leader_id > 0 else ""
 		var btn := Button.new()
 		btn.text = "%s%s (%d lính) — %s" % [sq.name, star, sq.size(), st_txt]
@@ -662,7 +675,7 @@ func _rebuild_left_squad_list() -> void:
 
 	if not any_gar:
 		var none_lbl := Label.new()
-		none_lbl.text = "Chưa có Đội Trực Thành.\nHãy dùng thẻ Quân Dự Bị phía trên hoặc vào Bảng Chỉ Huy [T] để tạo Đội."
+		none_lbl.text = "Chưa có Đội Trực Thành.\nHãy dùng Quân Dự Bị phía trên hoặc vào Bảng Quân Đội [T] để tạo Đội."
 		none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		none_lbl.add_theme_font_size_override("font_size", 12)
 		none_lbl.add_theme_color_override("font_color", Color(0.70, 0.78, 0.88))
@@ -674,9 +687,9 @@ func _select_squad(sid: int) -> void:
 	clear_pending_order()
 	_rebuild_left_squad_list()
 	if sid == RESERVE_CARD_ID:
-		_set_status("Đã chọn Quân Dự Bị: Click hoặc Kéo vạch trên bản đồ để gom tối đa 10 lính xuất trận ngay!")
+		_set_status("Đã chọn Quân Dự Bị: Click vào một Trạm gác trên bản đồ (≤8m) để gom tối đa 10 lính ra đóng chốt!")
 	else:
-		_set_status("Đã chọn Đội #%d: Click Trạm gác (≤6m), Click đất trống hoặc Kéo vạch để dàn hàng!" % sid)
+		_set_status("Đã chọn Đội #%d: Click vào một Trạm gác trên bản đồ (≤8m) để điều quân ra canh gác!" % sid)
 	if _canvas != null:
 		_canvas.queue_redraw()
 
@@ -688,172 +701,42 @@ func has_pending_order() -> bool:
 func clear_pending_order() -> void:
 	_pending_mode = ""
 	_pending_post_id = -1
-	_pending_preview_front.clear()
-	_pending_preview_back.clear()
 	if _confirm_btn != null: _confirm_btn.visible = false
 	if _cancel_btn != null: _cancel_btn.visible = false
-	if _flip_btn != null: _flip_btn.visible = false
 	_refresh_bottom_context_buttons()
 	if _canvas != null: _canvas.queue_redraw()
 
 
-func flip_pending_facing() -> void:
-	if not has_pending_order() or _pending_mode == "post":
-		return
-	_pending_facing = -_pending_facing
-	_recompute_preview_dots()
-	if _canvas != null:
-		_canvas.queue_redraw()
-
-
-func _update_preview_from_drag(p_start: Vector3, p_end: Vector3) -> void:
-	var L := Vector2(p_end.x - p_start.x, p_end.z - p_start.z).length()
-	_pending_start = p_start
-	_pending_end = p_end
-	_pending_swamp_target_id = -1
-
-	if swamp_mode or SwampTerrain.is_world_in_swamp(p_start):
-		if not swamp_mode:
-			set_swamp_mode(true)
-		if swamp_action_type == TeamPlan.ActionType.NHU:
-			_pending_mode = "swamp_lure"
-			var dir_v := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
-			if dir_v.length() > TeamPlan.LURE_MAX_DIST:
-				_pending_end = p_start + dir_v.normalized() * TeamPlan.LURE_MAX_DIST
-			elif dir_v.length() < 2.0:
-				_pending_end = p_start + Vector3(0.0, 0.0, -15.0)
-			_set_status("🪝 NHỬ tại (%.0f, %.0f) → chạy %.0fm. Bấm [✔ Xong] rồi nhấn [1/2/3] để Triển khai!" % [
-				p_start.x, p_start.z, minf(TeamPlan.LURE_MAX_DIST, maxf(15.0, L))
-			])
-		elif swamp_action_type == TeamPlan.ActionType.TAN_CONG:
-			_pending_mode = "swamp_attack"
-			var best_tid := -1
-			var best_td := 14.0
-			for t in _swamp_targets:
-				var tp: Vector3 = t["pos"]
-				var d := Vector2(tp.x - p_start.x, tp.z - p_start.z).length()
-				if d < best_td:
-					best_td = d
-					best_tid = int(t["id"])
-					_pending_start = tp
-			_pending_swamp_target_id = best_tid
-			_set_status("⚔️ TẤN CÔNG %s tại (%.0f, %.0f). Bấm [✔ Xong] rồi nhấn [1/2/3] để Triển khai!" % [
-				("mục tiêu #%d" % best_tid) if best_tid > 0 else "điểm", _pending_start.x, _pending_start.z
-			])
-		else:
-			_pending_mode = "swamp_hold"
-			_set_status("🛡️ BỐ TRÍ giữ điểm (%.0f, %.0f). Bấm [✔ Xong] rồi nhấn [1/2/3] để Triển khai!" % [p_start.x, p_start.z])
+func _try_select_post_at(click_world: Vector3) -> void:
+	var snap_pid := -1
+	var best_d := 8.01
+	if _cmd_ref != null:
+		for pid in _cmd_ref.posts.keys():
+			var pp: Vector3 = _cmd_ref.posts[pid]["pos"]
+			var d := Vector2(pp.x - click_world.x, pp.z - click_world.z).length()
+			if d < best_d:
+				best_d = d
+				snap_pid = int(pid)
+	if snap_pid > 0:
+		_pending_mode = "post"
+		_pending_post_id = snap_pid
+		_pending_start = _cmd_ref.posts[snap_pid]["pos"]
+		_set_status("Đã chọn Trạm gác #%d! Bấm [✔ Áp dụng] để cử quân ra đồn trú & canh gác." % snap_pid)
 		if _confirm_btn != null: _confirm_btn.visible = true
 		if _cancel_btn != null: _cancel_btn.visible = true
-		if _flip_btn != null: _flip_btn.visible = false
 		_refresh_bottom_context_buttons()
-		return
-
-	if L < 4.0:
-		var snap_pid := -1
-		var best_d := 6.01
-		if _cmd_ref != null and selected_squad_id > 0:
-			for pid in _cmd_ref.posts.keys():
-				var pp: Vector3 = _cmd_ref.posts[pid]["pos"]
-				var d := Vector2(pp.x - p_start.x, pp.z - p_start.z).length()
-				if d < best_d:
-					best_d = d
-					snap_pid = int(pid)
-		if snap_pid > 0:
-			_pending_mode = "post"
-			_pending_post_id = snap_pid
-			_pending_start = _cmd_ref.posts[snap_pid]["pos"]
-			_set_status("Snap vào Trạm gác #%d! Bấm [✔ Xong] để cử Đội ra đồn trú & canh gác." % snap_pid)
-		else:
-			_pending_mode = "point"
-			_pending_post_id = -1
-			var out_v := Vector3(p_start.x, 0.0, p_start.z)
-			_pending_facing = out_v.normalized() if out_v.length_squared() > 0.01 else Vector3(0, 0, -1)
-			_set_status("Chốt chặn tại (%.0f, %.0f). Bấm [✔ Xong] để xác nhận hoặc Kéo vạch để dàn hàng!" % [p_start.x, p_start.z])
 	else:
-		_pending_mode = "line"
-		_pending_post_id = -1
-		var u := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z).normalized()
-		var n1 := Vector3(-u.z, 0.0, u.x)
-		var mid := (p_start + p_end) * 0.5
-		var outward := Vector3(mid.x, 0.0, mid.z)
-		_pending_facing = n1 if n1.dot(outward) >= 0.0 else -n1
-		_set_status("Đường dàn hàng dài %.0fm (Xanh lá: Bộ/Kỵ • Xanh dương: Cung lùi 3m). Bấm [R] đảo mặt hoặc [✔ Xong]!" % L)
-
-	_recompute_preview_dots()
-	if _confirm_btn != null: _confirm_btn.visible = true
-	if _cancel_btn != null: _cancel_btn.visible = true
-	if _flip_btn != null: _flip_btn.visible = (_pending_mode != "post")
-	_refresh_bottom_context_buttons()
-
-
-func _recompute_preview_dots() -> void:
-	_pending_preview_front.clear()
-	_pending_preview_back.clear()
-	if _cmd_ref == null or _army_ref == null or _pending_mode == "post":
-		return
-	var u_map := {}
-	for u in _army_ref.get_units():
-		u_map[u.id] = u
-	var member_ids: Array[int] = []
-	var lid := -1
-	if selected_squad_id == RESERVE_CARD_ID:
-		for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.CAVALRY, CombatRules.UnitType.ARCHER]:
-			for uid in _cmd_ref.reserve_unit_ids_by_type(ut, _army_ref):
-				if member_ids.size() < 10:
-					member_ids.append(uid)
-	elif _cmd_ref.squads.has(selected_squad_id):
-		var sq: Squad = _cmd_ref.squads[selected_squad_id]
-		member_ids = sq.member_ids.duplicate()
-		lid = sq.leader_id
-	if member_ids.is_empty():
-		return
-	var slots := {}
-	if _pending_mode == "line":
-		slots = CommandCenter.compute_line_slots(member_ids, _pending_start, _pending_end, _pending_facing, u_map, lid, _ground_clamp_fn)
-	else:
-		slots = CommandCenter.compute_point_slots(member_ids, _pending_start, _pending_facing, u_map, lid, _ground_clamp_fn)
-	for uid in member_ids:
-		if not slots.has(uid):
-			continue
-		var ust: UnitState = u_map.get(uid)
-		if ust != null and ust.type == CombatRules.UnitType.ARCHER:
-			_pending_preview_back.append(slots[uid])
-		else:
-			_pending_preview_front.append(slots[uid])
+		clear_pending_order()
+		_set_status("Vị trí này không có Trạm gác. Bản đồ chỉ dùng để xem hướng đi và điều quân ra các Trạm gác!")
 
 
 func confirm_pending_order() -> void:
-	if not has_pending_order():
+	if not has_pending_order() or _pending_mode != "post" or _pending_post_id <= 0:
 		return
 	if selected_squad_id == RESERVE_CARD_ID:
-		if _pending_mode == "line":
-			deploy_reserve_line_requested.emit(_pending_start, _pending_end, _pending_facing)
-		else:
-			deploy_reserve_point_requested.emit(_pending_start, _pending_facing)
+		deploy_reserve_post_requested.emit(_pending_post_id)
 	elif selected_squad_id > 0:
-		if _pending_mode == "swamp_lure":
-			var ldir := Vector3(_pending_end.x - _pending_start.x, 0.0, _pending_end.z - _pending_start.z)
-			set_swamp_action(TeamPlan.ActionType.NHU)
-			var p_lure := create_swamp_plan(selected_squad_id, true, _pending_start, _pending_start, -1, ldir)
-			p_lure.start_battle()
-			swamp_plan_assigned.emit(selected_squad_id, p_lure)
-		elif _pending_mode == "swamp_attack":
-			set_swamp_action(TeamPlan.ActionType.TAN_CONG)
-			var p_atk := create_swamp_plan(selected_squad_id, true, _pending_start, _pending_start, _pending_swamp_target_id)
-			p_atk.start_battle()
-			swamp_plan_assigned.emit(selected_squad_id, p_atk)
-		elif _pending_mode == "swamp_hold":
-			set_swamp_action(TeamPlan.ActionType.BO_TRI)
-			var p_hold := create_swamp_plan(selected_squad_id, true, _pending_start, _pending_start)
-			p_hold.start_battle()
-			swamp_plan_assigned.emit(selected_squad_id, p_hold)
-		elif _pending_mode == "post" and _pending_post_id > 0:
-			assign_post_requested.emit(selected_squad_id, _pending_post_id)
-		elif _pending_mode == "line":
-			assign_line_requested.emit(selected_squad_id, _pending_start, _pending_end, _pending_facing)
-		else:
-			assign_point_requested.emit(selected_squad_id, _pending_start, _pending_facing)
+		assign_post_requested.emit(selected_squad_id, _pending_post_id)
 	clear_pending_order()
 
 

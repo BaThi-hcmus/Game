@@ -1,6 +1,8 @@
 class_name SwampRegion
 extends Node3D
 
+signal replay_requested
+
 const SWAMP_MODELS := "res://public/game_models/assets/models/swamp_models/"
 const CROC_MODEL := SWAMP_MODELS + "crocodile.glb"
 const CROC_KING_MODEL := SWAMP_MODELS + "crocodile_king.glb"
@@ -29,100 +31,54 @@ var _soldiers_ref: Array = []
 var _stockpile: Stockpile = null
 var _sfx: SoundFX = null
 var _strategic_map: StrategicMap = null
+var _hud_ref: HUD = null
+var _cmd_ref: CommandCenter = null
 
 var _crocs: Array[Dictionary] = []
 var _blacksmith_node: Node3D = null
 var _dam_node: Node3D = null
 var _dam_broken_node: Node3D = null
+var _carcass_node: Node3D = null
 var _hud_banner: PanelContainer = null
 var _hud_lbl: Label = null
-var plans: Dictionary = {} # squad_id -> TeamPlan
-var plan_order: Array[int] = []
-var _plan_tick_cache: Dictionary = {} # squad_id -> Dictionary
+var _vignette_rect: TextureRect = null
+var _scouting_panel: PanelContainer = null
+var _scouting_shown: bool = false
+var _end_panel: PanelContainer = null
+var _end_title_lbl: Label = null
+var _end_body_lbl: Label = null
+var _end_replay_btn: Button = null
+var _was_in_swamp: bool = false
+
+var _unit_attack_ages: Dictionary = {} # unit_id -> float
+var _prev_down_soldiers: Dictionary = {} # unit_id -> bool
+
+var audio_state: SwampAudioState = SwampAudioState.new()
+var _atmo_applied: bool = false
+var _saved_env_props: Dictionary = {}
+var _saved_sun_props: Dictionary = {}
+var _swamp_time: float = 0.0
+var _smith_light: OmniLight3D = null
+var _fog_sheets: Array[MeshInstance3D] = []
+var _mud_bubbles: Array[CPUParticles3D] = []
+var _swaying_reeds: Array[Dictionary] = []
+var _missing_audio_warned: Dictionary = {}
+
+var _wind_player: AudioStreamPlayer = null
+var _frog_player: AudioStreamPlayer = null
+var _drum_player: AudioStreamPlayer = null
+var _sfx_player: AudioStreamPlayer = null
 
 
-func assign_plan(squad_id: int, plan: TeamPlan) -> void:
-	if squad_id <= 0 or plan == null:
-		return
-	plans[squad_id] = plan
-	if not (squad_id in plan_order):
-		if plan_order.size() >= 3:
-			var removed := plan_order[0]
-			plan_order.remove_at(0)
-			plans.erase(removed)
-		plan_order.append(squad_id)
-	_plan_tick_cache.erase(squad_id)
+func _exit_tree() -> void:
+	for p in [_wind_player, _frog_player, _drum_player, _sfx_player]:
+		if p != null and is_instance_valid(p):
+			p.stop()
+			p.stream = null
 
 
-func deploy_slot(slot_idx: int) -> bool:
-	if slot_idx < 0 or slot_idx >= plan_order.size():
-		return false
-	var sid := plan_order[slot_idx]
-	if not plans.has(sid):
-		return false
-	(plans[sid] as TeamPlan).deploy()
-	_plan_tick_cache.erase(sid)
-	return true
-
-
-func has_active_plan_for(squad_id: int) -> bool:
-	return plans.has(squad_id)
-
-
-func step_squad_plan(squad_id: int, squad_pos: Vector3, dt: float) -> Dictionary:
-	if not plans.has(squad_id):
-		return {}
-	var plan: TeamPlan = plans[squad_id]
-	var anchor := squad_pos
-	if plan.state == TeamPlan.PlanState.DANG_DEN:
-		anchor = plan.wait_point if plan.has_wait_point else squad_pos
-		if Vector2(squad_pos.x - anchor.x, squad_pos.z - anchor.z).length() <= 1.8:
-			plan.on_arrived_wait_point()
-	elif plan.state == TeamPlan.PlanState.SAN_SANG:
-		anchor = plan.wait_point if plan.has_wait_point else squad_pos
-	elif plan.state == TeamPlan.PlanState.DANG_THI_HANH:
-		if plan.action_type == TeamPlan.ActionType.BO_TRI:
-			anchor = plan.target_pos
-		elif plan.action_type == TeamPlan.ActionType.TAN_CONG:
-			var tpos: Variant = _resolve_target_pos(plan.target_id, plan.target_pos)
-			if tpos == null:
-				plan.complete_action()
-				anchor = squad_pos
-			else:
-				anchor = tpos as Vector3
-		elif plan.action_type == TeamPlan.ActionType.NHU:
-			var nearest_d := INF
-			var has_chasers := false
-			for c in _crocs:
-				var ai: CrocodileAI = c["ai"]
-				if ai.state == CrocodileAI.State.CHASE:
-					has_chasers = true
-					nearest_d = minf(nearest_d, Vector2(ai.position.x - squad_pos.x, ai.position.z - squad_pos.z).length())
-			var mode := plan.update_lure(nearest_d, has_chasers, 5.5 * dt)
-			if mode == "RUN":
-				anchor = plan.wait_point + plan.lure_dir * plan.lure_traveled
-			else:
-				anchor = squad_pos
-	elif plan.state == TeamPlan.PlanState.XONG:
-		anchor = squad_pos
-	return {
-		"anchor": anchor,
-		"can_attack": plan.can_auto_attack(),
-		"state": plan.state,
-	}
-
-
-func _resolve_target_pos(tid: int, fallback: Vector3) -> Variant:
-	if tid == DAM_TARGET_ID:
-		return null if state.dam_broken else SwampTerrain.world_dam_pos()
-	if tid == CARCASS_TARGET_ID:
-		return null if state.carcass_used else SwampTerrain.WORLD_CARCASS_POS
-	if tid > 0:
-		for c in _crocs:
-			var ai: CrocodileAI = c["ai"]
-			if ai.id == tid:
-				return null if ai.state == CrocodileAI.State.DEAD else ai.position
-	return fallback
+func mark_unit_attacked(uid: int) -> void:
+	_unit_attack_ages[uid] = 0.0
 
 
 func gather_map_targets() -> Array:
@@ -134,22 +90,466 @@ func gather_map_targets() -> Array:
 	for c in _crocs:
 		var ai: CrocodileAI = c["ai"]
 		if ai.state != CrocodileAI.State.DEAD:
-			out.append({"id": ai.id, "pos": ai.position, "kind": "boss" if ai.is_boss else "croc"})
+			out.append({
+				"id": ai.id,
+				"pos": ai.position,
+				"last_seen_pos": ai.last_seen_pos,
+				"in_vision": bool(c.get("in_vision", false)),
+				"ever_seen": ai.ever_seen,
+				"sleeping": ai.state == CrocodileAI.State.SLEEPING,
+				"kind": "boss" if ai.is_boss else "croc",
+			})
 	return out
 
 
-func setup(p_tgen: TerrainGen, p_general: General, p_soldiers: Array, p_stockpile: Stockpile, p_sfx: SoundFX, p_map: StrategicMap, p_hud: Control) -> void:
+func gather_vision_points() -> Array:
+	var pts: Array = []
+	if _general != null and not _general.unit_state.is_down():
+		pts.append(_general.global_position)
+	for s in _soldiers_ref:
+		if is_instance_valid(s) and s.visible and not s.unit_state.is_down():
+			if SwampTerrain.is_world_in_swamp(s.global_position):
+				pts.append(s.global_position)
+	return pts
+
+
+func setup(p_tgen: TerrainGen, p_general: General, p_soldiers: Array, p_stockpile: Stockpile, p_sfx: SoundFX, p_map: StrategicMap, p_hud: Control, p_cmd: CommandCenter = null) -> void:
 	_tgen = p_tgen
 	_general = p_general
 	_soldiers_ref = p_soldiers
 	_stockpile = p_stockpile
 	_sfx = p_sfx
 	_strategic_map = p_map
+	_hud_ref = p_hud as HUD
+	_cmd_ref = p_cmd
 
 	_build_region_props()
+	_build_story_props_and_atmosphere()
+	_setup_swamp_audio_players()
 	_spawn_blacksmith()
 	_spawn_crocodiles()
 	_build_hud_banner(p_hud)
+
+
+static func _strip_collisions(node: Node) -> void:
+	if node == null:
+		return
+	for ch in node.get_children():
+		if ch is CollisionShape3D or ch is CollisionPolygon3D or ch is StaticBody3D:
+			ch.queue_free()
+		else:
+			_strip_collisions(ch)
+
+
+func _is_clear_of_key_points(wp: Vector3) -> bool:
+	var key_pts := [SwampTerrain.WORLD_CARCASS_POS, SwampTerrain.world_dam_pos(), SwampTerrain.WORLD_MOUND_CENTER]
+	for kp in key_pts:
+		if Vector2(wp.x - kp.x, wp.z - kp.z).length() <= 3.0:
+			return false
+	return true
+
+
+func _make_soft_fog_texture() -> ImageTexture:
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx := (float(x) - half) / half
+			var dy := (float(y) - half) / half
+			var d := sqrt(dx * dx + dy * dy)
+			var falloff := clampf(1.0 - smoothstep(0.25, 1.0, d), 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, falloff))
+	return ImageTexture.create_from_image(img)
+
+
+func _build_story_props_and_atmosphere() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261227
+
+	# 1. Story props (no CollisionShape3D, >3m away from carcass/dam/blacksmith)
+	var story_defs := [
+		{"path": SWAMP_MODELS + "boat_broken.glb", "pos": SwampTerrain.local_to_world(Vector3(-8, 0, 14)), "s": 1.3},
+		{"path": "res://assets/models/bone_pile.glb", "pos": SwampTerrain.WORLD_BOSS_POS + Vector3(3.2, 0, 1.5), "s": 1.2},
+		{"path": "res://assets/models/bone_pile.glb", "pos": SwampTerrain.WORLD_BOSS_POS + Vector3(-3.5, 0, 2.0), "s": 1.1},
+		{"path": "res://assets/models/bone_pile.glb", "pos": SwampTerrain.WORLD_BOSS_POS + Vector3(2.8, 0, -3.2), "s": 1.3},
+		{"path": "res://assets/models/bone_pile.glb", "pos": SwampTerrain.WORLD_BOSS_POS + Vector3(-3.0, 0, -3.0), "s": 1.0},
+		{"path": "res://assets/models/bone_pile.glb", "pos": Vector3(195.0, 0, 82.0) + Vector3(3.8, 0, 1.0), "s": 1.1},
+		{"path": "res://assets/models/bone_pile.glb", "pos": Vector3(195.0, 0, 82.0) + Vector3(-3.2, 0, -2.5), "s": 1.2},
+	]
+	for sd in story_defs:
+		if _is_clear_of_key_points(sd["pos"]) and ResourceLoader.exists(sd["path"]):
+			var n := _place_world_glb(sd["path"], sd["pos"], rng.randf_range(0.0, TAU), float(sd["s"]), "StoryProp_%d" % get_child_count())
+			_strip_collisions(n)
+
+	for i in range(5):
+		var sp_p := SwampTerrain.WORLD_CENTER + Vector3(rng.randf_range(-28, 28), 0.0, rng.randf_range(-28, 28))
+		if _is_clear_of_key_points(sp_p) and ResourceLoader.exists(SWAMP_MODELS + "spear_broken.glb"):
+			var n := _place_world_glb(SWAMP_MODELS + "spear_broken.glb", sp_p, rng.randf_range(0.0, TAU), 1.1, "StoryProp_Spear_%d" % i)
+			_strip_collisions(n)
+
+	for i in range(3):
+		var hp_p := SwampTerrain.WORLD_CENTER + Vector3(rng.randf_range(-24, 24), 0.0, rng.randf_range(-24, 24))
+		if _is_clear_of_key_points(hp_p) and ResourceLoader.exists(SWAMP_MODELS + "helmet.glb"):
+			var n := _place_world_glb(SWAMP_MODELS + "helmet.glb", hp_p, rng.randf_range(0.0, TAU), 1.0, "StoryProp_Helmet_%d" % i)
+			_strip_collisions(n)
+
+	# 2. Swaying reeds (30-40, +/-4 deg, period 3-5s)
+	for i in range(34):
+		var ang := rng.randf_range(0.0, TAU)
+		var rad := rng.randf_range(12.0, 46.0)
+		var rp := SwampTerrain.WORLD_CENTER + Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+		if _is_clear_of_key_points(rp):
+			var rn := _place_world_glb(REED_MODEL, rp, rng.randf_range(0.0, TAU), rng.randf_range(0.95, 1.35), "StoryProp_Reed_%d" % i)
+			if rn != null:
+				_strip_collisions(rn)
+				_swaying_reeds.append({"node": rn, "phase": rng.randf_range(0.0, TAU), "period": rng.randf_range(3.0, 5.0)})
+
+	# 3. 8 Mud Bubble CPUParticles3D strictly inside MUD zone (outside dry mound)
+	var mud_placed := 0
+	var attempts := 0
+	while mud_placed < 8 and attempts < 60:
+		attempts += 1
+		var ang_b := rng.randf_range(0.0, TAU)
+		var rad_b := rng.randf_range(13.0, 40.0)
+		var bp := SwampTerrain.WORLD_CENTER + Vector3(cos(ang_b) * rad_b, 0.0, sin(ang_b) * rad_b)
+		if SwampTerrain.get_world_zone(bp, false) != SwampTerrain.Zone.MUD:
+			continue
+		var bub := CPUParticles3D.new()
+		bub.name = "SwampBubbles_%d" % mud_placed
+		bub.position = Vector3(bp.x, _ground_y(bp.x, bp.z) + 0.08, bp.z)
+		bub.amount = 2
+		bub.lifetime = rng.randf_range(2.0, 5.0)
+		bub.direction = Vector3(0, 1, 0)
+		bub.spread = 8.0
+		bub.initial_velocity_min = 0.25
+		bub.initial_velocity_max = 0.45
+		bub.gravity = Vector3.ZERO
+		var sm := SphereMesh.new()
+		sm.radius = 0.08
+		sm.height = 0.16
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = Color("#4a3b2a")
+		sm.material = smat
+		bub.mesh = sm
+		add_child(bub)
+		_mud_bubbles.append(bub)
+		mud_placed += 1
+
+	# 4. 12 Low Fog Sheets (8x8m, height 0.4m, soft radial alpha 0.15)
+	var fog_plane := PlaneMesh.new()
+	fog_plane.size = Vector2(8.0, 8.0)
+	var fog_mat := StandardMaterial3D.new()
+	fog_mat.albedo_color = Color(0.337, 0.412, 0.373, 0.15) # #56695f alpha 0.15
+	fog_mat.albedo_texture = _make_soft_fog_texture()
+	fog_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fog_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fog_plane.material = fog_mat
+	for i in range(12):
+		var fp := SwampTerrain.WORLD_CENTER + Vector3(rng.randf_range(-34, 34), 0.0, rng.randf_range(-34, 34))
+		var fmi := MeshInstance3D.new()
+		fmi.name = "SwampFogSheet_%d" % i
+		fmi.mesh = fog_plane
+		fmi.position = Vector3(fp.x, _ground_y(fp.x, fp.z) + 0.4, fp.z)
+		add_child(fmi)
+		_fog_sheets.append(fmi)
+
+	# 5. 40 Fireflies (#d8f08a) in Bamboo Forest
+	var ff := CPUParticles3D.new()
+	ff.name = "SwampFireflies"
+	ff.position = Vector3(126.0, 1.5, 75.0)
+	ff.amount = 40
+	ff.lifetime = 3.5
+	ff.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	ff.emission_box_extents = Vector3(20.0, 1.5, 45.0)
+	ff.gravity = Vector3.ZERO
+	ff.initial_velocity_min = 0.2
+	ff.initial_velocity_max = 0.5
+	ff.spread = 180.0
+	var ffm := SphereMesh.new()
+	ffm.radius = 0.06
+	ffm.height = 0.12
+	var ffmat := StandardMaterial3D.new()
+	ffmat.albedo_color = Color("#d8f08a")
+	ffmat.emission_enabled = true
+	ffmat.emission = Color("#d8f08a")
+	ffmat.emission_energy_multiplier = 1.6
+	ffm.material = ffmat
+	ff.mesh = ffm
+	add_child(ff)
+
+	# 6. Blacksmith Campfire OmniLight3D (#f2a63a, range 6m)
+	_smith_light = OmniLight3D.new()
+	_smith_light.name = "BlacksmithFireLight"
+	_smith_light.light_color = Color("#f2a63a")
+	_smith_light.omni_range = 6.0
+	_smith_light.light_energy = 1.0
+	var mc := SwampTerrain.WORLD_MOUND_CENTER
+	_smith_light.position = Vector3(mc.x + 2.4, _ground_y(mc.x, mc.z) + 1.2, mc.z - 1.2)
+	add_child(_smith_light)
+
+
+func _setup_swamp_audio_players() -> void:
+	_wind_player = AudioStreamPlayer.new()
+	_wind_player.bus = SoundFX.BUS_AMBIENT
+	_wind_player.volume_db = -80.0
+	_wind_player.stream = _load_swamp_stream_or_fallback("wind_low.ogg", "", true, _synth_wind_loop())
+	add_child(_wind_player)
+
+	_frog_player = AudioStreamPlayer.new()
+	_frog_player.bus = SoundFX.BUS_AMBIENT
+	_frog_player.volume_db = -80.0
+	_frog_player.stream = _load_swamp_stream_or_fallback("ambience_frogs.ogg", "", true, _synth_frog_loop())
+	add_child(_frog_player)
+
+	_drum_player = AudioStreamPlayer.new()
+	_drum_player.bus = SoundFX.BUS_BGM
+	_drum_player.volume_db = -80.0
+	_drum_player.stream = _load_swamp_stream_or_fallback("tension_drum.ogg", "res://public/sounds/stereo_color-war-drum-484498.mp3", true, _synth_drum_loop())
+	add_child(_drum_player)
+
+	_sfx_player = AudioStreamPlayer.new()
+	_sfx_player.bus = SoundFX.BUS_TACTICAL
+	_sfx_player.volume_db = -4.0
+	add_child(_sfx_player)
+
+
+func _load_swamp_stream_or_fallback(file_name: String, alt_path: String, want_loop: bool, synth_fallback: AudioStream) -> AudioStream:
+	var candidates := [
+		"res://assets/audio/swamp/" + file_name,
+		"res://assets/audio/ambient/" + file_name,
+		"res://assets/audio/sfx/" + file_name,
+	]
+	for p in candidates:
+		if ResourceLoader.exists(p):
+			var st := load(p) as AudioStream
+			if st != null:
+				_enable_stream_loop(st, want_loop)
+				return st
+	if not _missing_audio_warned.has(file_name):
+		_missing_audio_warned[file_name] = true
+		push_warning("SwampRegion: Missing audio file '%s' (using safe fallback)" % file_name)
+	if alt_path != "" and ResourceLoader.exists(alt_path):
+		var alt := load(alt_path) as AudioStream
+		if alt != null:
+			_enable_stream_loop(alt, want_loop)
+			return alt
+	if synth_fallback != null:
+		_enable_stream_loop(synth_fallback, want_loop)
+	return synth_fallback
+
+
+static func _enable_stream_loop(st: AudioStream, want_loop: bool) -> void:
+	if not want_loop:
+		return
+	if st is AudioStreamOggVorbis:
+		(st as AudioStreamOggVorbis).loop = true
+	elif st is AudioStreamMP3:
+		(st as AudioStreamMP3).loop = true
+	elif st is AudioStreamWAV:
+		(st as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
+
+
+func _synth_wind_loop() -> AudioStreamWAV:
+	var sr := 11025
+	var n := sr * 2
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(sr)
+		var gust := 0.55 + 0.45 * sin(t * PI)
+		var noise := randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise, 0.04)
+		var val := clampf((lp * 0.8 + sin(t * TAU * 58.0) * 0.12) * gust, -1.0, 1.0)
+		var s := int(val * 6500.0)
+		data[i * 2] = s & 0xFF
+		data[i * 2 + 1] = (s >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = n
+	wav.data = data
+	return wav
+
+
+func _synth_frog_loop() -> AudioStreamWAV:
+	var sr := 11025
+	var n := sr * 2
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		var t := float(i) / float(sr)
+		var val := 0.0
+		# Two low frog ribbit pulses per 2s cycle
+		if (t >= 0.20 and t <= 0.36) or (t >= 0.42 and t <= 0.56) or (t >= 1.35 and t <= 1.50):
+			var env := sin(fmod(t, 0.16) / 0.16 * PI)
+			val = sin(t * TAU * 135.0) * 0.65 * env + sin(t * TAU * 205.0) * 0.35 * env
+		var s := clampi(int(val * 9000.0), -32767, 32767)
+		data[i * 2] = s & 0xFF
+		data[i * 2 + 1] = (s >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = n
+	wav.data = data
+	return wav
+
+
+func _synth_drum_loop() -> AudioStreamWAV:
+	var sr := 11025
+	var n := sr
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		var t := float(i) / float(sr)
+		var beat := fmod(t, 0.5)
+		var env := exp(-beat * 10.0)
+		var freq := lerpf(92.0, 46.0, minf(1.0, beat * 4.0))
+		var val := sin(t * TAU * freq) * env
+		var s := clampi(int(val * 14000.0), -32767, 32767)
+		data[i * 2] = s & 0xFF
+		data[i * 2 + 1] = (s >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = n
+	wav.data = data
+	return wav
+
+
+func _synth_sfx_clip(is_splash: bool) -> AudioStreamWAV:
+	var sr := 11025
+	var dur := 0.45 if is_splash else 0.65
+	var n := int(float(sr) * dur)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		var t := float(i) / float(sr)
+		var env := 1.0 - (t / dur)
+		var val := 0.0
+		if is_splash:
+			val = randf_range(-1.0, 1.0) * env * env
+		else:
+			val = (sin(t * TAU * lerpf(180.0, 75.0, t / dur)) * 0.6 + randf_range(-0.4, 0.4)) * env
+		var s := clampi(int(val * 15000.0), -32767, 32767)
+		data[i * 2] = s & 0xFF
+		data[i * 2 + 1] = (s >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.data = data
+	return wav
+
+
+func _find_world_environment() -> WorldEnvironment:
+	var root := get_parent()
+	if root == null:
+		return null
+	var we := root.find_child("WorldEnvironment", true, false) as WorldEnvironment
+	if we != null:
+		return we
+	for ch in root.get_children():
+		if ch is WorldEnvironment:
+			return ch as WorldEnvironment
+	return null
+
+
+func _set_swamp_atmosphere(active: bool) -> void:
+	if _atmo_applied == active:
+		return
+	var root := get_parent()
+	if root == null:
+		return
+	var we := _find_world_environment()
+	var sun := root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if active:
+		if we != null and we.environment != null:
+			var e := we.environment
+			_saved_env_props = {
+				"bg": e.background_mode,
+				"bg_col": e.background_color,
+				"amb_src": e.ambient_light_source,
+				"amb_col": e.ambient_light_color,
+				"amb_en": e.ambient_light_energy,
+				"fog_en": e.fog_enabled,
+				"fog_col": e.fog_light_color,
+				"fog_den": e.fog_density,
+			}
+			e.background_mode = Environment.BG_COLOR
+			e.background_color = Color("#3a4a44")
+			e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+			e.ambient_light_color = Color("#5d7468")
+			e.ambient_light_energy = 0.6
+			e.fog_enabled = true
+			e.fog_light_color = Color("#56695f")
+			e.fog_density = 0.012
+		if sun != null:
+			_saved_sun_props = {"col": sun.light_color, "en": sun.light_energy, "rot": sun.rotation_degrees}
+			sun.light_color = Color("#c9b87a")
+			sun.light_energy = 0.6
+			sun.rotation_degrees = Vector3(-25.0, -50.0, 0.0)
+		if _sfx != null:
+			_sfx.set_swamp_ambient_suppressed(true)
+		_atmo_applied = true
+	else:
+		if we != null and we.environment != null and not _saved_env_props.is_empty():
+			var e := we.environment
+			e.background_mode = int(_saved_env_props["bg"])
+			e.background_color = _saved_env_props["bg_col"]
+			e.ambient_light_source = int(_saved_env_props["amb_src"])
+			e.ambient_light_color = _saved_env_props["amb_col"]
+			e.ambient_light_energy = float(_saved_env_props["amb_en"])
+			e.fog_enabled = bool(_saved_env_props["fog_en"])
+			e.fog_light_color = _saved_env_props["fog_col"]
+			e.fog_density = float(_saved_env_props["fog_den"])
+		if sun != null and not _saved_sun_props.is_empty():
+			sun.light_color = _saved_sun_props["col"]
+			sun.light_energy = float(_saved_sun_props["en"])
+			sun.rotation_degrees = _saved_sun_props["rot"]
+		if _sfx != null:
+			_sfx.set_swamp_ambient_suppressed(false)
+		_atmo_applied = false
+
+
+func _play_swamp_audio_safe(file_name: String) -> void:
+	var st := _load_swamp_stream_or_fallback(file_name, "", false, _synth_sfx_clip(file_name == "splash.ogg"))
+	if st != null and _sfx_player != null and is_instance_valid(_sfx_player) and DisplayServer.get_name() != "headless":
+		_sfx_player.stream = st
+		_sfx_player.play()
+
+
+func _spawn_water_splash(world_pos: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	p.position = world_pos + Vector3(0.0, 0.2, 0.0)
+	p.amount = 16
+	p.lifetime = 0.6
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 45.0
+	p.initial_velocity_min = 2.0
+	p.initial_velocity_max = 4.0
+	var sm := SphereMesh.new()
+	sm.radius = 0.07
+	sm.height = 0.14
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#2f4438")
+	sm.material = mat
+	p.mesh = sm
+	add_child(p)
+	var self_ref: WeakRef = weakref(self)
+	var p_ref: WeakRef = weakref(p)
+	get_tree().create_timer(0.8).timeout.connect(func():
+		var sr_obj: Variant = self_ref.get_ref()
+		var p_obj: Variant = p_ref.get_ref()
+		if sr_obj != null and p_obj != null and is_instance_valid(p_obj):
+			(p_obj as Node).queue_free()
+	)
+	_play_swamp_audio_safe("splash.ogg")
 
 
 func _ground_y(wx: float, wz: float) -> float:
@@ -208,7 +608,7 @@ func _build_region_props() -> void:
 
 	# 4. Đống xác thú dùng carcass_pile.glb
 	var cp := SwampTerrain.WORLD_CARCASS_POS
-	_place_world_glb(CARCASS_MODEL, cp, 0.3, 1.8, "SwampCarcassPile")
+	_carcass_node = _place_world_glb(CARCASS_MODEL, cp, 0.3, 1.8, "SwampCarcassPile")
 	_place_world_glb("res://assets/models/skull_pole.glb", cp + Vector3(-1.4, 0.0, -1.2), 0.4, 1.3)
 
 	# 5. Rừng tre RỘNG LỚN dùng bamboo_cluster.glb (x 105..148, z 25..125)
@@ -222,7 +622,7 @@ func _build_region_props() -> void:
 			m = "res://assets/models/tree.glb"
 		_place_world_glb(m, Vector3(bx, 0.0, bz), rng.randf_range(0.0, TAU), rng.randf_range(1.1, 1.75))
 
-	# 6. Bãi đá RỘNG LỚN (x 215..258, z 30..115) trên nền đất/cỏ tự nhiên
+	# 6. Bãi đá RỘNG LỚN (x 215..258, z 30..115)
 	for i in range(48):
 		var rx := rng.randf_range(216.0, 256.0)
 		var rz := rng.randf_range(32.0, 113.0)
@@ -231,7 +631,7 @@ func _build_region_props() -> void:
 			m = "res://assets/models/cliff_segment.glb"
 		_place_world_glb(m, Vector3(rx, 0.0, rz), rng.randf_range(0.0, TAU), rng.randf_range(1.0, 1.75))
 
-	# 7. Lau sậy, cây chết rải tự nhiên quanh đầm lầy (KHÔNG vẽ hộp vuông)
+	# 7. Lau sậy, cây chết rải tự nhiên quanh đầm lầy
 	for i in range(55):
 		var ang := rng.randf_range(0.0, TAU)
 		var rad := rng.randf_range(13.0, 48.0)
@@ -257,7 +657,6 @@ func _spawn_blacksmith() -> void:
 
 func _spawn_crocodiles() -> void:
 	var cid := CROC_ID_BASE
-	# Tập trung cá sấu bao vây xung quanh Gò thợ rèn (180, 75) trong đầm lầy
 	var ga := Vector3(165.0, 0.0, 68.0)
 	var gb := Vector3(195.0, 0.0, 82.0)
 	for offset in [Vector3(-4.0, 0, -4.0), Vector3(4.0, 0, -4.0), Vector3(-4.0, 0, 4.0), Vector3(4.0, 0, 4.0)]:
@@ -265,30 +664,209 @@ func _spawn_crocodiles() -> void:
 		cid += 1
 		_spawn_one_croc(cid, 1, gb + (offset as Vector3), false)
 		cid += 1
-	# Cá sấu chúa ngay cạnh Thợ rèn ở chính giữa đầm
 	_spawn_one_croc(cid, 2, Vector3(182.0, 0.0, 64.0), true)
 
 
 func _spawn_one_croc(cid: int, gid: int, world_pos: Vector3, is_boss: bool) -> void:
-	var ai := CrocodileAI.new(cid, gid, world_pos, is_boss)
+	var ai := CrocodileAI.new(cid, gid, world_pos, is_boss, true)
 	var path := CROC_KING_MODEL if is_boss else CROC_MODEL
 	var node := _place_world_glb(path, world_pos, 0.0, 1.35 if is_boss else 1.05, "SwampCroc_%d" % cid)
 	if node != null:
 		CombatFX.play_anim(node, "sleep" if is_boss else "idle", true)
 		CombatFX.update_overhead_hp(node, ai.hp, ai.max_hp)
-	_crocs.append({"ai": ai, "node": node, "atk_cd": 0.0, "die_played": false})
+	_crocs.append({"ai": ai, "node": node, "atk_cd": 0.0, "die_played": false, "in_vision": false})
+
+
+func _make_vignette_texture() -> ImageTexture:
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx := (float(x) - half) / half
+			var dy := (float(y) - half) / half
+			var d := sqrt(dx * dx + dy * dy)
+			var a := clampf(smoothstep(0.45, 1.35, d) * 0.72, 0.0, 0.72)
+			img.set_pixel(x, y, Color(0.06, 0.10, 0.08, a))
+	return ImageTexture.create_from_image(img)
 
 
 func _build_hud_banner(p_hud: Control) -> void:
 	if p_hud == null:
 		return
+	# 1. Creepy Edge Vignette Overlay (mouse pass-through)
+	_vignette_rect = TextureRect.new()
+	_vignette_rect.name = "SwampVignette"
+	_vignette_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_vignette_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_vignette_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vignette_rect.texture = _make_vignette_texture()
+	_vignette_rect.visible = false
+	p_hud.add_child(_vignette_rect)
+	p_hud.move_child(_vignette_rect, 0)
+
+	# 2. Top-Center Swamp Status Banner (no overlap with top-left HUD quick bar!)
 	_hud_banner = PanelContainer.new()
+	_hud_banner.name = "SwampHudBanner"
 	_hud_banner.visible = false
-	_hud_banner.position = Vector2(14, 150)
+	_hud_banner.anchor_left = 0.5
+	_hud_banner.anchor_right = 0.5
+	_hud_banner.offset_left = -310
+	_hud_banner.offset_right = 310
+	_hud_banner.offset_top = 48
+	_hud_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_banner.add_theme_stylebox_override("panel", UITheme.make_hud_style(Color(0.05, 0.08, 0.07, 0.94), Color(0.44, 0.58, 0.42, 0.92)))
 	_hud_lbl = Label.new()
+	_hud_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hud_lbl.add_theme_font_size_override("font_size", 14)
+	_hud_lbl.add_theme_color_override("font_color", Color(0.86, 0.93, 0.78))
 	_hud_banner.add_child(_hud_lbl)
 	p_hud.add_child(_hud_banner)
+
+	# 3. Scouting Briefing / Clues Modal
+	_scouting_panel = PanelContainer.new()
+	_scouting_panel.name = "SwampScoutingPanel"
+	_scouting_panel.visible = false
+	_scouting_panel.anchor_left = 0.5
+	_scouting_panel.anchor_right = 0.5
+	_scouting_panel.anchor_top = 0.5
+	_scouting_panel.anchor_bottom = 0.5
+	_scouting_panel.offset_left = -310
+	_scouting_panel.offset_right = 310
+	_scouting_panel.offset_top = -175
+	_scouting_panel.offset_bottom = 175
+	_scouting_panel.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.05, 0.08, 0.07, 0.98), Color(0.48, 0.62, 0.44, 0.96), 22, 18))
+	var sc_vb := VBoxContainer.new()
+	sc_vb.add_theme_constant_override("separation", 10)
+	var sc_ttl := Label.new()
+	sc_ttl.text = "🌫️ ĐẦM LẦY CÁ SẤU — TRINH SÁT THỰC ĐỊA"
+	sc_ttl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc_ttl.add_theme_font_size_override("font_size", 18)
+	sc_ttl.add_theme_color_override("font_color", Color(0.86, 0.94, 0.62))
+	var sc_body := Label.new()
+	sc_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sc_body.add_theme_font_size_override("font_size", 14)
+	sc_body.add_theme_color_override("font_color", Color(0.88, 0.92, 0.86))
+	sc_body.text = "Thợ rèn của làng đang kẹt trên gò đất giữa đầm. Hãy đưa ông ấy về Bến thuyền an toàn.\n\nManh mối trinh sát thu được:\n• “Da đầu chúng chém mẻ cả rìu.”\n• “Chúng bu quanh đống xác thú phía tây.”\n• “Con đập kia mục lắm rồi.”"
+	var sc_btns := HBoxContainer.new()
+	sc_btns.add_theme_constant_override("separation", 10)
+	var btn_map := Button.new()
+	btn_map.text = "🗺️ Xem Bản đồ [M]"
+	btn_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(btn_map, Color(0.16, 0.28, 0.22), Color(0.56, 0.78, 0.54), 14, 38.0)
+	btn_map.pressed.connect(func():
+		_scouting_panel.visible = false
+		if _strategic_map != null:
+			_strategic_map.open_map()
+	)
+	var btn_go := Button.new()
+	btn_go.text = "⚔️ Tiếp tục"
+	btn_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(btn_go, Color(0.38, 0.20, 0.16), Color(0.92, 0.58, 0.42), 14, 38.0)
+	btn_go.pressed.connect(func():
+		_scouting_panel.visible = false
+		state.phase = SwampStageState.Phase.BATTLE
+	)
+	sc_btns.add_child(btn_map)
+	sc_btns.add_child(btn_go)
+	sc_vb.add_child(sc_ttl)
+	sc_vb.add_child(sc_body)
+	sc_vb.add_child(sc_btns)
+	_scouting_panel.add_child(sc_vb)
+	p_hud.add_child(_scouting_panel)
+
+	# 5. Victory / Defeat Result Modal with Replay Support (UC46)
+	_end_panel = PanelContainer.new()
+	_end_panel.name = "SwampEndPanel"
+	_end_panel.visible = false
+	_end_panel.anchor_left = 0.5
+	_end_panel.anchor_right = 0.5
+	_end_panel.anchor_top = 0.5
+	_end_panel.anchor_bottom = 0.5
+	_end_panel.offset_left = -280
+	_end_panel.offset_right = 280
+	_end_panel.offset_top = -150
+	_end_panel.offset_bottom = 150
+	_end_panel.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.06, 0.09, 0.08, 0.98), Color(0.68, 0.62, 0.36, 0.96), 24, 20))
+	var end_vb := VBoxContainer.new()
+	end_vb.add_theme_constant_override("separation", 12)
+	_end_title_lbl = Label.new()
+	_end_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_title_lbl.add_theme_font_size_override("font_size", 20)
+	_end_body_lbl = Label.new()
+	_end_body_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_end_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_end_body_lbl.add_theme_font_size_override("font_size", 14)
+	var end_btns := HBoxContainer.new()
+	end_btns.add_theme_constant_override("separation", 10)
+	_end_replay_btn = Button.new()
+	_end_replay_btn.text = "🔄 Chơi lại ngay"
+	_end_replay_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(_end_replay_btn, Color(0.20, 0.36, 0.24), Color(0.54, 0.88, 0.56), 14, 40.0)
+	_end_replay_btn.pressed.connect(func():
+		if reset_stage_for_replay():
+			replay_requested.emit()
+	)
+	var btn_close_end := Button.new()
+	btn_close_end.text = "✖ Đóng"
+	UITheme.style_button(btn_close_end, Color(0.28, 0.24, 0.24), Color(0.65, 0.65, 0.65), 14, 40.0)
+	btn_close_end.pressed.connect(func(): _end_panel.visible = false)
+	end_btns.add_child(_end_replay_btn)
+	end_btns.add_child(btn_close_end)
+	end_vb.add_child(_end_title_lbl)
+	end_vb.add_child(_end_body_lbl)
+	end_vb.add_child(end_btns)
+	_end_panel.add_child(end_vb)
+	p_hud.add_child(_end_panel)
+
+
+func reset_stage_for_replay(force_allow: bool = false) -> bool:
+	if not state.reset_for_replay(force_allow):
+		return false
+	state.blacksmith_pos = SwampTerrain.WORLD_MOUND_CENTER
+	if _blacksmith_node != null:
+		_blacksmith_node.global_position = Vector3(state.blacksmith_pos.x, _ground_y(state.blacksmith_pos.x, state.blacksmith_pos.z), state.blacksmith_pos.z)
+		CombatFX.update_overhead_hp(_blacksmith_node, state.blacksmith_hp, 60)
+	if _dam_node != null:
+		_dam_node.visible = true
+		CombatFX.update_overhead_hp(_dam_node, state.dam_hp, SwampStageState.DAM_MAX_HP)
+	if _dam_broken_node != null:
+		_dam_broken_node.visible = false
+	for bub in _mud_bubbles:
+		if is_instance_valid(bub):
+			bub.emitting = true
+	for c in _crocs:
+		var ai: CrocodileAI = c["ai"]
+		ai.hp = ai.max_hp
+		ai.position = ai.home_pos
+		ai.last_seen_pos = ai.home_pos
+		ai.ever_seen = false
+		ai.state = CrocodileAI.State.SLEEPING if ai.is_boss else CrocodileAI.State.IDLE
+		ai.target_id = -1
+		ai.target_lock_timer = 0.0
+		ai.eat_timer = 0.0
+		ai.sink_offset_y = 0.0
+		c["atk_cd"] = 0.0
+		c["die_played"] = false
+		c["in_vision"] = false
+		var cnode := c["node"] as Node3D
+		if cnode != null:
+			cnode.global_position = Vector3(ai.position.x, _ground_y(ai.position.x, ai.position.z), ai.position.z)
+			CombatFX.play_anim(cnode, "sleep" if ai.is_boss else "idle", true)
+			CombatFX.update_overhead_hp(cnode, ai.hp, ai.max_hp)
+	_unit_attack_ages.clear()
+	_prev_down_soldiers.clear()
+	audio_state = SwampAudioState.new()
+	if _end_panel != null:
+		_end_panel.visible = false
+	return true
+
+
+func open_scouting_briefing() -> void:
+	if _scouting_panel != null:
+		_scouting_panel.visible = true
+		state.phase = SwampStageState.Phase.SCOUTING
 
 
 func has_target(tid: int) -> bool:
@@ -335,6 +913,7 @@ func gather_enemy_dicts() -> Array:
 
 
 func apply_hit(target_id: int, base_dmg: int, attacker_world_pos: Vector3, attacker_id: int = 0) -> void:
+	mark_unit_attacked(attacker_id)
 	if target_id == DAM_TARGET_ID and not state.dam_broken:
 		var broke := state.damage_dam(base_dmg)
 		if _dam_node != null:
@@ -361,12 +940,7 @@ func apply_hit(target_id: int, base_dmg: int, attacker_world_pos: Vector3, attac
 		state.record_hit_direction(dir_mult)
 		var final_dmg := maxi(1, int(floor(float(base_dmg) * dir_mult + 0.5)))
 		ai.on_damaged(final_dmg, attacker_id)
-		for other in _crocs:
-			var oai: CrocodileAI = other["ai"]
-			if oai.group_id == ai.group_id and oai.state != CrocodileAI.State.DEAD and oai.state != CrocodileAI.State.CHASE:
-				oai.state = CrocodileAI.State.CHASE
-				oai.target_id = attacker_id
-				oai.target_lock_timer = CrocodileAI.TARGET_LOCK_S
+		CrocodileAI.sync_group_alert(_crocs)
 		var cnode := c["node"] as Node3D
 		if cnode != null:
 			var col := Color(0.7, 0.7, 0.7) if dir_mult < 0.5 else (Color(1.0, 0.35, 0.2) if dir_mult > 1.1 else Color(1.0, 0.85, 0.2))
@@ -381,14 +955,71 @@ func apply_hit(target_id: int, base_dmg: int, attacker_world_pos: Vector3, attac
 		return
 
 
+func _update_audio_players(gen_in_swamp: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if not gen_in_swamp:
+		for p in [_wind_player, _frog_player, _drum_player]:
+			if p != null and p.playing:
+				p.stop()
+		return
+	if _wind_player != null and _wind_player.stream != null:
+		if not _wind_player.playing:
+			_wind_player.play()
+		_wind_player.volume_db = -14.0
+	if _frog_player != null and _frog_player.stream != null:
+		if not _frog_player.playing:
+			_frog_player.play()
+		_frog_player.volume_db = linear_to_db(maxf(0.0001, audio_state.frog_volume)) - 12.0 if audio_state.frog_volume > 0.01 else -80.0
+	if _drum_player != null and _drum_player.stream != null:
+		if not _drum_player.playing:
+			_drum_player.play()
+		_drum_player.volume_db = linear_to_db(maxf(0.0001, audio_state.drum_volume)) - 10.0 if audio_state.drum_volume > 0.01 else -80.0
+
+
 func _process(delta: float) -> void:
 	if _general == null:
 		return
 
 	state.step_cooldown(delta)
+	_swamp_time += delta
+	for uid_k in _unit_attack_ages.keys():
+		_unit_attack_ages[uid_k] = float(_unit_attack_ages[uid_k]) + delta
+
 	var gen_in_swamp := SwampTerrain.is_world_in_swamp(_general.global_position)
-	if _strategic_map != null and _strategic_map.swamp_mode != gen_in_swamp:
-		_strategic_map.set_swamp_mode(gen_in_swamp)
+	_set_swamp_atmosphere(gen_in_swamp)
+	if gen_in_swamp and not _was_in_swamp and not _scouting_shown and state.result == SwampStageState.Result.ONGOING:
+		_scouting_shown = true
+		open_scouting_briefing()
+	_was_in_swamp = gen_in_swamp
+
+	if _vignette_rect != null:
+		_vignette_rect.visible = gen_in_swamp
+		if gen_in_swamp:
+			if audio_state.mode == SwampAudioState.Mode.ALERT:
+				var pulse := 0.85 + 0.15 * sin(_swamp_time * 6.0)
+				_vignette_rect.modulate = Color(1.35 * pulse, 0.85, 0.85, 1.0)
+			elif audio_state.mode == SwampAudioState.Mode.SILENCE:
+				_vignette_rect.modulate = Color(0.75, 0.75, 0.80, 1.0)
+			else:
+				_vignette_rect.modulate = Color(1.0, 1.0, 1.0, 1.0)
+
+	if _smith_light != null:
+		_smith_light.light_energy = 1.0 + 0.2 * sin(_swamp_time * 9.5)
+	for sr in _swaying_reeds:
+		var rn: Node3D = sr["node"]
+		if is_instance_valid(rn):
+			var per := float(sr["period"])
+			var ph := float(sr["phase"])
+			rn.rotation.z = deg_to_rad(4.0) * sin((_swamp_time / per) * TAU + ph)
+	for fs in _fog_sheets:
+		if is_instance_valid(fs):
+			fs.position.x += 0.3 * delta
+			if fs.position.x > SwampTerrain.WORLD_CENTER.x + 36.0:
+				fs.position.x = SwampTerrain.WORLD_CENTER.x - 36.0
+	for bub in _mud_bubbles:
+		if is_instance_valid(bub):
+			bub.emitting = not state.mud_drained
 
 	# Mud slow-down on General & Soldiers
 	if not state.mud_drained and gen_in_swamp:
@@ -396,12 +1027,24 @@ func _process(delta: float) -> void:
 		_general.velocity.x *= m
 		_general.velocity.z *= m
 	for s in _soldiers_ref:
-		if is_instance_valid(s) and s.visible and not state.mud_drained and SwampTerrain.is_world_in_swamp(s.global_position):
+		if not is_instance_valid(s):
+			continue
+		var uid_s: int = int(s.unit_state.id)
+		if s.unit_state.is_down() and not bool(_prev_down_soldiers.get(uid_s, false)):
+			_prev_down_soldiers[uid_s] = true
+			if SwampTerrain.is_world_in_swamp(s.global_position):
+				state.record_soldier_lost()
+		elif not s.unit_state.is_down():
+			_prev_down_soldiers[uid_s] = false
+		if s.visible and not state.mud_drained and SwampTerrain.is_world_in_swamp(s.global_position):
 			var sm := SwampTerrain.world_speed_multiplier(s.unit_state.type, s.global_position, false)
 			s.velocity.x *= sm
 			s.velocity.z *= sm
 
 	if state.result != SwampStageState.Result.ONGOING:
+		_update_audio_players(false)
+		_refresh_end_modal()
+		_refresh_hud_banner(gen_in_swamp)
 		return
 
 	state.step_dam(delta)
@@ -409,18 +1052,18 @@ func _process(delta: float) -> void:
 	var candidates: Array = []
 	var gpos := _general.global_position
 	state.general_hp = _general.unit_state.hp
-	candidates.append({"id": 0, "hp": state.general_hp, "position": gpos, "last_attack_age_s": 5.0})
+	candidates.append({"id": 0, "hp": state.general_hp, "position": gpos, "last_attack_age_s": float(_unit_attack_ages.get(0, 99.0))})
 	if state.blacksmith_hp > 0:
-		candidates.append({"id": BLACKSMITH_ID, "hp": state.blacksmith_hp, "position": state.blacksmith_pos, "last_attack_age_s": 5.0})
+		candidates.append({"id": BLACKSMITH_ID, "hp": state.blacksmith_hp, "position": state.blacksmith_pos, "last_attack_age_s": 99.0})
 	var carcass_wp := SwampTerrain.WORLD_CARCASS_POS
 	var nearest_carcass_dist := Vector2(gpos.x - carcass_wp.x, gpos.z - carcass_wp.z).length()
-	var escort_allies: Array = [{"id": 0, "alive_count": 1 if state.general_hp > 0 else 0, "position": gpos}]
+	var escort_allies: Array = [ {"id": 0, "alive_count": 1 if state.general_hp > 0 else 0, "position": gpos}]
 
 	for s in _soldiers_ref:
 		if not is_instance_valid(s) or not s.visible or s.unit_state.is_down():
 			continue
 		var spos: Vector3 = s.global_position
-		candidates.append({"id": s.unit_state.id, "hp": s.unit_state.hp, "position": spos, "last_attack_age_s": 5.0})
+		candidates.append({"id": s.unit_state.id, "hp": s.unit_state.hp, "position": spos, "last_attack_age_s": float(_unit_attack_ages.get(s.unit_state.id, 99.0))})
 		nearest_carcass_dist = minf(nearest_carcass_dist, Vector2(spos.x - carcass_wp.x, spos.z - carcass_wp.z).length())
 		escort_allies.append({"id": s.unit_state.id, "alive_count": 1, "position": spos})
 
@@ -459,18 +1102,24 @@ func _process(delta: float) -> void:
 		else:
 			CombatFX.play_anim(_blacksmith_node, "idle")
 
-	# Step crocodiles with real animations
+	# Step crocodiles with pack alert sync & real animations
 	for c in _crocs:
 		var ai: CrocodileAI = c["ai"]
-		var cnode := c["node"] as Node3D
 		if ai.state == CrocodileAI.State.DEAD:
 			continue
 		c["atk_cd"] = maxf(0.0, float(c["atk_cd"]) - delta)
 		ai.step_ai(delta, candidates)
+	CrocodileAI.sync_group_alert(_crocs)
+
+	for c in _crocs:
+		var ai: CrocodileAI = c["ai"]
+		var cnode := c["node"] as Node3D
+		if ai.state == CrocodileAI.State.DEAD:
+			c["in_vision"] = false
+			continue
 		var moving := false
 		var move_target := ai.position
-		var in_mud := SwampTerrain.get_world_zone(ai.position, state.mud_drained) == SwampTerrain.Zone.MUD
-		var c_spd := ai.speed_mud if in_mud else ai.speed_dry
+		var c_spd := ai.current_speed(state.mud_drained)
 		if ai.state == CrocodileAI.State.CHASE and ai.target_id >= 0:
 			for cand in candidates:
 				if int(cand["id"]) == ai.target_id:
@@ -513,32 +1162,52 @@ func _process(delta: float) -> void:
 					ai.state = CrocodileAI.State.RETURNING
 
 		if cnode != null:
-			var cwp := Vector3(ai.position.x, _ground_y(ai.position.x, ai.position.z), ai.position.z)
+			var in_mud_zone := SwampTerrain.get_world_zone(ai.position, state.mud_drained) == SwampTerrain.Zone.MUD
+			ai.update_submersion(delta, state.mud_drained, in_mud_zone)
+			var cwp := Vector3(ai.position.x, _ground_y(ai.position.x, ai.position.z) + ai.sink_offset_y, ai.position.z)
 			cnode.global_position = cwp
+			if ai.emerged_just_now:
+				_spawn_water_splash(Vector3(ai.position.x, _ground_y(ai.position.x, ai.position.z), ai.position.z))
 			var look_wp := Vector3(ai.position.x + ai.facing.x, cwp.y, ai.position.z + ai.facing.z)
 			if cwp.distance_to(look_wp) > 0.05:
 				cnode.look_at(look_wp, Vector3.UP)
-			# 12m vision fog in swamp
-			var in_vision := not gen_in_swamp
-			if gen_in_swamp:
-				for cand in candidates:
-					if int(cand["id"]) == BLACKSMITH_ID:
-						continue
-					var cp: Vector3 = cand["position"]
-					if Vector2(cp.x - ai.position.x, cp.z - ai.position.z).length() <= VISION_RANGE_M:
-						in_vision = true
-						break
-			cnode.visible = in_vision
+			var unit_in_12m := false
+			for cand in candidates:
+				if int(cand["id"]) == BLACKSMITH_ID:
+					continue
+				var cp: Vector3 = cand["position"]
+				if Vector2(cp.x - ai.position.x, cp.z - ai.position.z).length() <= VISION_RANGE_M:
+					unit_in_12m = true
+					break
+			c["in_vision"] = unit_in_12m
+			if unit_in_12m:
+				ai.ever_seen = true
+				ai.last_seen_pos = ai.position
+			cnode.visible = (not gen_in_swamp) or unit_in_12m
 			if ai.state == CrocodileAI.State.SLEEPING:
 				CombatFX.play_anim(cnode, "sleep")
 			else:
 				CombatFX.play_anim(cnode, "walk" if moving else "idle")
 
+	# Update swamp audio state machine & live audio players
+	var any_chasing := false
+	for c in _crocs:
+		if (c["ai"] as CrocodileAI).state == CrocodileAI.State.CHASE:
+			any_chasing = true
+			break
+	audio_state.step(delta, any_chasing)
+	if audio_state.consume_alert_sfx():
+		_play_swamp_audio_safe("croc_alert.ogg")
+	_update_audio_players(gen_in_swamp)
+
 	# Win/Loss evaluation in world coords (Defeat takes precedence on same frame)
 	if state.blacksmith_hp <= 0 or state.general_hp <= 0:
 		state.result = SwampStageState.Result.DEFEAT
+		state.phase = SwampStageState.Phase.ENDED
+		_show_end_modal()
 	elif SwampTerrain.get_world_zone(state.blacksmith_pos, state.mud_drained) == SwampTerrain.Zone.DOCK:
 		state.result = SwampStageState.Result.VICTORY
+		state.phase = SwampStageState.Phase.ENDED
 		if state.cooldown_remaining_s <= 0.0:
 			state.reward_iron_granted = SwampStageState.IRON_REWARD
 			state.cooldown_remaining_s = SwampStageState.REPLAY_COOLDOWN_S
@@ -546,21 +1215,68 @@ func _process(delta: float) -> void:
 				_stockpile.add_stored("iron_ingot", state.reward_iron_granted)
 		else:
 			state.reward_iron_granted = 0
+		_show_end_modal()
 
-	if _hud_banner != null and _hud_lbl != null:
-		_hud_banner.visible = gen_in_swamp or state.result != SwampStageState.Result.ONGOING
-		if _hud_banner.visible:
-			if state.result == SwampStageState.Result.VICTORY:
-				_hud_lbl.text = " 🎉 ĐẦM LẦY: CHIẾN THẮNG! (%d/3 ⭐) +%d Thỏi sắt vào kho " % [state.compute_stars(), state.reward_iron_granted]
-			elif state.result == SwampStageState.Result.DEFEAT:
-				var r := state.hit_direction_ratios()
-				_hud_lbl.text = " 💀 ĐẦM LẦY: THẤT BẠI! Trúng Đầu %.0f%% • Hông %.0f%% • Đuôi %.0f%% " % [r["head_pct"], r["flank_pct"], r["tail_pct"]]
-			else:
-				_hud_lbl.text = " 🐊 Đầm Lầy Cá Sấu | Thợ rèn (giữa đầm): %d HP | Đập gỗ: %s | Bùn: %s " % [
-					state.blacksmith_hp,
-					"Đã vỡ" if state.dam_broken else "%d HP" % state.dam_hp,
-					"Đã cạn" if state.mud_drained else "Lầy",
-				]
+	_refresh_hud_banner(gen_in_swamp)
+
+
+func _show_end_modal() -> void:
+	if _end_panel == null:
+		return
+	_end_panel.visible = true
+	_refresh_end_modal()
+
+
+func _refresh_end_modal() -> void:
+	if _end_panel == null or not _end_panel.visible:
+		return
+	if state.result == SwampStageState.Result.VICTORY:
+		_end_title_lbl.text = "🎉 CHIẾN THẮNG ĐẦM LẦY!"
+		_end_title_lbl.add_theme_color_override("font_color", Color(0.98, 0.88, 0.36))
+		_end_body_lbl.text = "Đạt: %d / 3 ⭐  •  Mất lính: %d  •  Cá chúa: %s\nThưởng: +%d Thỏi sắt vào kho\nHồi ải: %ds" % [
+			state.compute_stars(),
+			state.soldiers_lost,
+			"Đã hạ" if state.boss_killed else "Chưa hạ",
+			state.reward_iron_granted,
+			int(ceil(state.cooldown_remaining_s)),
+		]
+		_end_replay_btn.disabled = not state.can_replay()
+		_end_replay_btn.text = "🔄 Chơi lại" if state.can_replay() else ("⏳ Hồi ải (%ds)" % int(ceil(state.cooldown_remaining_s)))
+	elif state.result == SwampStageState.Result.DEFEAT:
+		var r := state.hit_direction_ratios()
+		_end_title_lbl.text = "💀 THẤT BẠI TRONG ĐẦM LẦY"
+		_end_title_lbl.add_theme_color_override("font_color", Color(0.95, 0.36, 0.32))
+		_end_body_lbl.text = "Thợ rèn hoặc Tướng đã gục.\nTỷ lệ đòn đánh: Đầu %.0f%%  •  Hông %.0f%%  •  Đuôi %.0f%%\n(Mẹo: Đầu cá sấu rất cứng, chỉ chịu 20%% sát thương!)" % [
+			r["head_pct"], r["flank_pct"], r["tail_pct"]
+		]
+		_end_replay_btn.disabled = false
+		_end_replay_btn.text = "🔄 Chơi lại ngay"
+
+
+func _refresh_hud_banner(gen_in_swamp: bool) -> void:
+	if _hud_banner == null or _hud_lbl == null:
+		return
+	_hud_banner.visible = gen_in_swamp or state.result != SwampStageState.Result.ONGOING
+	if not _hud_banner.visible:
+		return
+	if state.result == SwampStageState.Result.VICTORY:
+		_hud_lbl.text = " 🎉 ĐẦM LẦY: CHIẾN THẮNG! (%d/3 ⭐) +%d Thỏi sắt " % [state.compute_stars(), state.reward_iron_granted]
+	elif state.result == SwampStageState.Result.DEFEAT:
+		var r := state.hit_direction_ratios()
+		_hud_lbl.text = " 💀 THẤT BẠI! Đầu %.0f%% • Hông %.0f%% • Đuôi %.0f%% " % [r["head_pct"], r["flank_pct"], r["tail_pct"]]
+	else:
+		var alert_txt := ""
+		if audio_state.mode == SwampAudioState.Mode.SILENCE:
+			alert_txt = " | 👁️ Im lặng chết chóc..."
+		elif audio_state.mode == SwampAudioState.Mode.ALERT:
+			alert_txt = " | ⚠️ BỊ TRUY ĐUỔI!"
+		var dam_txt := "Đã cạn" if state.mud_drained else ("Đang rút %.0fs" % state.dam_drain_timer if state.dam_broken else "Đập %d HP" % state.dam_hp)
+		_hud_lbl.text = " 🐊 Đầm Lầy | Thợ rèn: %d HP | %s | Bùn: %s%s " % [
+			state.blacksmith_hp,
+			dam_txt,
+			"Khô" if state.mud_drained else "Lầy",
+			alert_txt,
+		]
 
 
 func _deal_croc_damage(target_id: int, dmg: int) -> void:

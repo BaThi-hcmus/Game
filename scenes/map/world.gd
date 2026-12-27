@@ -247,14 +247,9 @@ func _ready() -> void:
 		tactical_hud.repair_all_requested.connect(_on_repair_all_requested)
 		tactical_hud.sos_retreat_to_camp_requested.connect(_on_sos_retreat_to_camp)
 		strategic_map.assign_post_requested.connect(_on_assign_squad_post_requested)
-		strategic_map.assign_point_requested.connect(_on_assign_squad_point_requested)
-		strategic_map.assign_line_requested.connect(_on_assign_squad_line_requested)
-		strategic_map.deploy_reserve_point_requested.connect(_on_deploy_reserve_point_requested)
-		strategic_map.deploy_reserve_line_requested.connect(_on_deploy_reserve_line_requested)
+		strategic_map.deploy_reserve_post_requested.connect(_on_deploy_reserve_post_requested)
 		strategic_map.recall_all_to_camp_requested.connect(_on_recall_all_garrison_requested)
 		strategic_map.restore_previous_deployments_requested.connect(_on_restore_previous_deployments_requested)
-		strategic_map.toggle_delegation_requested.connect(_on_toggle_commander_delegation)
-		strategic_map.swamp_plan_assigned.connect(_on_swamp_plan_assigned)
 		building_inventory.inventory_changed.connect(func():
 			if hud != null:
 				hud.refresh_inventory_ui(building_inventory)
@@ -267,7 +262,8 @@ func _ready() -> void:
 		general.position = Vector3(0, _ground_y(0, 6.0) + 0.2, 6.0)
 	_swamp_region = SwampRegion.new()
 	add_child(_swamp_region)
-	_swamp_region.setup(_tgen, general, _soldier_nodes, stockpile, sfx, strategic_map, hud)
+	_swamp_region.setup(_tgen, general, _soldier_nodes, stockpile, sfx, strategic_map, hud, command_center)
+	_swamp_region.replay_requested.connect(_on_swamp_replay_requested)
 	_spawn_camps()
 	_spawn_environment_models()
 	_spawn_initial_army()
@@ -473,24 +469,10 @@ func _physics_process(delta: float) -> void:
 	step_auto_save(delta)
 	_step_consumption_rates(delta)
 
-	var in_swamp := _swamp_region != null and SwampTerrain.is_world_in_swamp(general.global_position)
-	if in_swamp and not _swamp_region.plan_order.is_empty():
-		if _just_pressed_key(KEY_1):
-			if _swamp_region.deploy_slot(0):
-				sfx.play("advance")
-				if hud != null: hud.set_hint("🚩 Đã Triển khai Đội #1 trong Đầm Lầy!")
-		elif _just_pressed_key(KEY_2):
-			if _swamp_region.deploy_slot(1):
-				sfx.play("advance")
-				if hud != null: hud.set_hint("🚩 Đã Triển khai Đội #2 trong Đầm Lầy!")
-		elif _just_pressed_key(KEY_3):
-			if _swamp_region.deploy_slot(2):
-				sfx.play("advance")
-				if hud != null: hud.set_hint("🚩 Đã Triển khai Đội #3 trong Đầm Lầy!")
-	elif Input.is_action_just_pressed("cmd_advance") and not in_swamp:
+	if Input.is_action_just_pressed("cmd_advance"):
 		army_controller.set_command(CombatRules.Command.ADVANCE)
 		sfx.play("advance")
-	elif Input.is_action_just_pressed("cmd_hold") and not in_swamp:
+	elif Input.is_action_just_pressed("cmd_hold"):
 		army_controller.set_command(CombatRules.Command.HOLD)
 		sfx.play("hold")
 	elif Input.is_action_just_pressed("cmd_retreat"):
@@ -564,9 +546,7 @@ func _physics_process(delta: float) -> void:
 		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
 
 	if _just_pressed_key(KEY_R):
-		if strategic_map != null and strategic_map.visible:
-			strategic_map.flip_pending_facing()
-		elif _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
+		if _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
 			var cur_bt := _placing_type
 			if cur_bt == "" and _moving_bid > 0 and construction.buildings.has(_moving_bid):
 				cur_bt = str(construction.buildings[_moving_bid].get("type", ""))
@@ -687,12 +667,7 @@ func _physics_process(delta: float) -> void:
 
 		var sid_s := int(task.get("squad_id", -1))
 		var sq_s: Squad = command_center.squads.get(sid_s) if sid_s > 0 else null
-		if sid_s > 0 and _swamp_region != null and _swamp_region.has_active_plan_for(sid_s):
-			var sw_res := _swamp_region.step_squad_plan(sid_s, s.global_position, delta)
-			var sw_anchor: Vector3 = sw_res.get("anchor", s.global_position)
-			var sw_enemies: Array = enemy_dicts if bool(sw_res.get("can_attack", false)) else []
-			s.step_tactical(delta, task, sw_anchor, sw_anchor, 14.0, 20.0, 0.0, sw_enemies)
-		elif pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
+		if pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
 			var t := s.unit_state.type
 			var idx: int = idx_by_type.get(t, 0)
 			idx_by_type[t] = idx + 1
@@ -835,12 +810,18 @@ func _on_soldier_attacked(target_id: int, amount: int) -> void:
 		if _swamp_region != null and _swamp_region.has_target(target_id):
 			var spos := general.global_position if general != null else Vector3.ZERO
 			var sid := 0
+			var tpos := spos
+			for ed in _swamp_region.gather_enemy_dicts():
+				if int(ed.get("id", -1)) == target_id:
+					tpos = ed.get("position", spos)
+					break
 			for s in _soldier_nodes:
 				if s.current_target_id == target_id:
 					spos = s.global_position
 					sid = s.unit_state.id
 					CombatFX.play_anim(s, "attack", true)
 					if s.unit_state.type == CombatRules.UnitType.ARCHER:
+						_spawn_arrow(s.global_position, tpos)
 						sfx.play_3d("bow", s.global_position, 70)
 					else:
 						_play_swing_fx(s)
@@ -3420,6 +3401,7 @@ func _spawn_rich_world_props() -> void:
 		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		_sun_light.directional_shadow_max_distance = 58.0
 	var env := WorldEnvironment.new()
+	env.name = "WorldEnvironment"
 	_world_env = env
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
@@ -4336,56 +4318,37 @@ func _sync_strategic_map_now() -> void:
 		_clamp_slot_to_valid_ground
 	)
 	if _swamp_region != null:
-		strategic_map.sync_swamp_state(_swamp_region.gather_map_targets(), _swamp_region.plans)
+		strategic_map.sync_swamp_landmarks(
+			_swamp_region.gather_map_targets(),
+			_swamp_region.state.blacksmith_pos,
+			_swamp_region.state.dam_broken,
+			_swamp_region.state.carcass_used
+		)
 
 
-func _on_swamp_plan_assigned(squad_id: int, plan: TeamPlan) -> void:
-	if _swamp_region == null or plan == null:
-		return
-	_swamp_region.assign_plan(squad_id, plan)
-	var slot_num := _swamp_region.plan_order.find(squad_id) + 1
-	sfx.play("advance")
+func _on_swamp_replay_requested() -> void:
+	if general != null:
+		general.unit_state.restore()
+		general.global_position = SwampTerrain.WORLD_DOCK_POS + Vector3(0.0, _ground_y(SwampTerrain.WORLD_DOCK_POS.x, SwampTerrain.WORLD_DOCK_POS.z) + 0.3, 0.0)
+		general.velocity = Vector3.ZERO
+		if hud != null:
+			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
+	_revive_all_soldiers(true)
+	for s in _soldier_nodes:
+		if is_instance_valid(s):
+			if SwampTerrain.is_world_in_swamp(s.global_position):
+				s.global_position = SwampTerrain.WORLD_DOCK_POS + Vector3(randf_range(-2.5, 2.5), _ground_y(SwampTerrain.WORLD_DOCK_POS.x, SwampTerrain.WORLD_DOCK_POS.z) + 0.3, randf_range(-2.0, 2.0))
 	if hud != null:
-		hud.set_hint("🐊 Đã gán kế hoạch Đầm Lầy cho Đội #%d! Nhấn phím [%d] để Triển khai." % [squad_id, maxi(1, slot_num)])
-	_sync_strategic_map_now()
+		hud.set_hint("🔄 Đã khôi phục lực lượng tại Bến thuyền — sẵn sàng đánh lại Đầm Lầy!")
 
 
-func _on_assign_squad_point_requested(squad_id: int, pos: Vector3, facing_dir: Vector3) -> void:
-	if command_center.assign_squad_point(squad_id, pos, facing_dir, army, _clamp_slot_to_valid_ground, true):
-		sfx.play("advance")
-		if hud != null:
-			hud.set_hint("📍 Đội #%d đã nhận lệnh chốt chặn tại (%.0f, %.0f)!" % [squad_id, pos.x, pos.z])
-		_refresh_tactical_hud_now()
-		_sync_strategic_map_now()
-		_auto_save()
-
-
-func _on_assign_squad_line_requested(squad_id: int, p_start: Vector3, p_end: Vector3, facing_dir: Vector3) -> void:
-	if command_center.assign_squad_line(squad_id, p_start, p_end, facing_dir, army, _clamp_slot_to_valid_ground, true):
-		sfx.play("advance")
-		if hud != null:
-			hud.set_hint("➖ Đội #%d đang hành quân dàn hàng theo đường phòng tuyến vừa vẽ!" % squad_id)
-		_refresh_tactical_hud_now()
-		_sync_strategic_map_now()
-		_auto_save()
-
-
-func _on_deploy_reserve_point_requested(pos: Vector3, facing_dir: Vector3) -> void:
+func _on_deploy_reserve_post_requested(post_id: int) -> void:
 	var batch := _take_reserve_batch_up_to_10()
 	if batch.is_empty():
 		return
 	var sq := command_center.create_squad(batch, "", -1)
 	if sq != null:
-		_on_assign_squad_point_requested(sq.id, pos, facing_dir)
-
-
-func _on_deploy_reserve_line_requested(p_start: Vector3, p_end: Vector3, facing_dir: Vector3) -> void:
-	var batch := _take_reserve_batch_up_to_10()
-	if batch.is_empty():
-		return
-	var sq := command_center.create_squad(batch, "", -1)
-	if sq != null:
-		_on_assign_squad_line_requested(sq.id, p_start, p_end, facing_dir)
+		_on_assign_squad_post_requested(sq.id, post_id)
 
 
 func _take_reserve_batch_up_to_10() -> Array[int]:
@@ -6275,6 +6238,12 @@ func _count_clashing_combatants() -> int:
 
 
 func _update_battlefield_audio_mix(delta: float, boss_fight: bool) -> void:
+	var in_swamp := _swamp_region != null and general != null and SwampTerrain.is_world_in_swamp(general.global_position)
+	if in_swamp:
+		sfx.set_swamp_ambient_suppressed(true)
+		sfx.update_battlefield_mix(delta, 0, SoundFX.BgmState.PEACE)
+		return
+	sfx.set_swamp_ambient_suppressed(false)
 	var combatants := _count_clashing_combatants()
 	var raid_spotted := (not alert_system.alerts.is_empty()) or combatants > 0 or _nearest_enemy_dist_to_city(_gather_enemy_dicts()) <= 45.0
 	var target_bgm := SoundFX.BgmState.PEACE

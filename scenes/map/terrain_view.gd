@@ -8,6 +8,8 @@ static var _shared_mats: Array[StandardMaterial3D] = []
 
 var _chunks: Dictionary = {} # Vector2i(cx, cz) -> {"node": Node3D, "tris": int, "rect": Rect2}
 var _water_node: MeshInstance3D = null
+var _swamp_water_node: MeshInstance3D = null
+var _swamp_water_mat: StandardMaterial3D = null
 var water_triangles: int = 0
 var _bounds_x_min: int = -200
 var _bounds_x_max: int = 280
@@ -29,6 +31,8 @@ func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 280, z_min: int =
 		c.queue_free()
 	_chunks.clear()
 	_water_node = null
+	_swamp_water_node = null
+	_swamp_water_mat = null
 	total_triangles = 0
 	water_triangles = 0
 	build(tgen, x_min, x_max, z_min, z_max, step)
@@ -100,7 +104,10 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 	visited.resize(n_cells)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_swamp := SurfaceTool.new()
+	st_swamp.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var w_tris := 0
+	var sw_tris := 0
 	const WATER_Y := -0.62
 	for rz in range(rows):
 		for rx in range(cols):
@@ -133,8 +140,12 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 			var wz := float(_bounds_z_min + rz * _step)
 			var ww := float(w * _step)
 			var wd := float(d * _step)
+			var mid_x := wx + ww * 0.5
+			var mid_z := wz + wd * 0.5
+			var in_swamp_basin := mid_x >= 120.0 and mid_x <= 240.0 and mid_z >= 15.0 and mid_z <= 135.0
+			var target_st := st_swamp if in_swamp_basin else st
 			_emit_quad_uv(
-				st,
+				target_st,
 				Vector3(wx, WATER_Y, wz),
 				Vector3(wx + ww, WATER_Y, wz),
 				Vector3(wx + ww, WATER_Y, wz + wd),
@@ -142,9 +153,12 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 				float(w),
 				float(d)
 			)
-			w_tris += 2
+			if in_swamp_basin:
+				sw_tris += 2
+			else:
+				w_tris += 2
 
-	water_triangles = w_tris
+	water_triangles = w_tris + sw_tris
 	var wmesh := ArrayMesh.new()
 	if w_tris > 0:
 		st.generate_normals()
@@ -161,6 +175,42 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 		add_child(_water_node)
 	_water_node.position = Vector3.ZERO
 	_water_node.mesh = wmesh
+
+	var sw_mesh := ArrayMesh.new()
+	if sw_tris > 0:
+		st_swamp.generate_normals()
+		st_swamp.commit(sw_mesh)
+	if _swamp_water_node == null or not is_instance_valid(_swamp_water_node):
+		_swamp_water_node = MeshInstance3D.new()
+		_swamp_water_node.name = "SwampWaterMesh"
+		_swamp_water_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_swamp_water_mat = _make_swamp_water_material()
+		_swamp_water_node.material_override = _swamp_water_mat
+		add_child(_swamp_water_node)
+	_swamp_water_node.position = Vector3.ZERO
+	_swamp_water_node.mesh = sw_mesh
+
+
+func _make_swamp_water_material() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#2f4438")
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	mat.roughness = 0.28
+	mat.metallic = 0.05
+	mat.uv1_scale = Vector3(0.35, 0.35, 1.0)
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for py in range(64):
+		for px in range(64):
+			var ripple := 0.85 + 0.15 * sin(float(px) * 0.29 + cos(float(py) * 0.22) * 1.8) * cos(float(py) * 0.31)
+			img.set_pixel(px, py, Color(ripple, ripple, ripple, 1.0))
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	return mat
+
+
+func _process(delta: float) -> void:
+	if _swamp_water_mat != null:
+		_swamp_water_mat.uv1_offset.x = fmod(_swamp_water_mat.uv1_offset.x + 0.02 * delta, 100.0)
+		_swamp_water_mat.uv1_offset.y = fmod(_swamp_water_mat.uv1_offset.y + 0.02 * delta, 100.0)
 
 
 func _ensure_shared_materials() -> void:

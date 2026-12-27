@@ -157,43 +157,23 @@ func test_ac107_to_ac111_line_formation_two_rows_snap_and_terrain_clamp() -> voi
 	while w.army.count(CombatRules.UnitType.ARCHER) < 4:
 		w._create_soldier(w.army.add_unit(CombatRules.UnitType.ARCHER))
 
-	# AC111: Deploy directly from Reserve card via StrategicMap line drag (-20, -45) -> (20, -45)
+	# AC111: Deploy directly from Reserve card onto a Guard Post via StrategicMap!
 	w._on_open_strategic_map()
 	w.strategic_map.selected_squad_id = StrategicMap.RESERVE_CARD_ID
-	w.strategic_map._update_preview_from_drag(Vector3(-20, 0, -45), Vector3(20, 0, -45))
-	assert_eq(w.strategic_map._pending_mode, "line", "Drag >= 4m enters LINE mode")
+	w.strategic_map._try_select_post_at(Vector3(2.0, 0.0, -54.0))
+	assert_eq(w.strategic_map._pending_mode, "post", "Clicking near Guard Post selects post mode")
 	w.strategic_map.confirm_pending_order()
 
 	assert_eq(w.command_center.squads.size(), 1, "AC111: Reserve auto-packed into a new squad on confirm")
 	var sq: Squad = w.command_center.squads.values()[0]
 	assert_eq(sq.size(), 10, "AC111: Squad capped at 10")
-	assert_eq(sq.order_type, Squad.OrderType.LINE_FORMATION, "AC109: Line formation assigned")
-	assert_gt(sq.facing_dir.dot(Vector3(0, 0, -1)), 0.9, "AC109: Facing outward North")
-
-	# Verify AC109: Front units on z~-45, Archers 3m behind at z~-42
-	for uid in sq.member_ids:
-		var u := _find_unit(w.army, uid)
-		var slot_p: Vector3 = sq.slot_map[uid]
-		assert_ne(w._tgen.surface_at(slot_p.x, slot_p.z), TerrainGen.Surface.WATER, "AC110: Slot never on water")
-		if u.type == CombatRules.UnitType.ARCHER:
-			assert_almost_eq(slot_p.z, -42.0, 2.0, "AC109: Archer stands 3m behind front line")
-		else:
-			assert_almost_eq(slot_p.z, -45.0, 2.0, "AC109: Infantry/Cavalry stands directly on drawn line")
-
-	# AC107: Click within <= 6m of Guard Post #pid -> snaps squad to GUARD_POST
-	w.strategic_map.selected_squad_id = sq.id
-	w.strategic_map._update_preview_from_drag(Vector3(3.0, 0, -54.0), Vector3(3.5, 0, -54.0))
-	assert_eq(w.strategic_map._pending_mode, "post", "AC107: Single click <=6m from Guard Post snaps to post")
-	w.strategic_map.confirm_pending_order()
-	assert_eq(sq.order_type, Squad.OrderType.GUARD_POST)
+	assert_eq(sq.order_type, Squad.OrderType.GUARD_POST, "AC107: Guard Post order assigned")
 	assert_eq(sq.post_id, pid)
 
-	# AC108: Single click away from Guard Post -> POINT_GUARD
+	# Clicking away from any Guard Post does NOT create a pending order (point/line removed)
 	w.strategic_map.selected_squad_id = sq.id
-	w.strategic_map._update_preview_from_drag(Vector3(45.0, 0, 0.0), Vector3(45.5, 0, 0.0))
-	assert_eq(w.strategic_map._pending_mode, "point", "AC108: Single click away from post sets POINT_GUARD")
-	w.strategic_map.confirm_pending_order()
-	assert_eq(sq.order_type, Squad.OrderType.POINT_GUARD)
+	w.strategic_map._try_select_post_at(Vector3(45.0, 0.0, 0.0))
+	assert_false(w.strategic_map.has_pending_order(), "Point/line placement removed from StrategicMap")
 
 
 func test_ac112_to_ac116_delegation_recall_restore_warmap_projection_and_migration() -> void:

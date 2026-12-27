@@ -1,15 +1,16 @@
 # Đặc Tả Use Case: Ải Đầm Lầy Cá Sấu (`07-swamp-crocodile-stage.md`)
 
-Tài liệu này chuyển hóa đầy đủ đặc tả nghiệp vụ từ [swamp.md](file:///home/ba-thi/Documents/Game/docs/scripts/swamp/swamp.md) thành các Use Case chi tiết (`UC41`–`UC46`) phục vụ triển khai chính xác trên lõi (`core/swamp_terrain.gd`, `core/combat_rules.gd`, `core/team_plan.gd`, `core/crocodile_ai.gd`, `core/swamp_stage_state.gd`) và giao diện/scene (`scenes/ui/strategic_map.gd`, `scenes/stages/swamp/`).
+Tài liệu này chuyển hóa đầy đủ đặc tả nghiệp vụ từ [swamp.md](file:///home/ba-thi/Documents/Game/docs/scripts/swamp/swamp.md) thành các Use Case chi tiết (`UC41`–`UC47`) phục vụ triển khai chính xác trên lõi (`core/swamp_terrain.gd`, `core/combat_rules.gd`, `core/team_plan.gd`, `core/crocodile_ai.gd`, `core/swamp_stage_state.gd`, `core/swamp_audio_state.gd`) và giao diện/scene (`scenes/ui/strategic_map.gd`, `scenes/ui/hud.gd`, `scenes/ui/sound_fx.gd`, `scenes/map/terrain_view.gd`, `scenes/map/world.gd`, `scenes/stages/swamp/swamp_region.gd`).
 
 ---
 
 ## Phạm Vi & Quy Tắc Chung Của Ải
 
+- **Tích hợp thế giới mở:** Trong game chính (`scenes/map/world.tscn`), ải được tích hợp thành vùng Đầm Lầy (`SwampRegion`) phía Đông qua cầu sông tại tâm thế giới `WORLD_CENTER (180, 0, 75)` (cầu tại `(180, 0, -39.3)`, Bến thuyền `WORLD_DOCK_POS (180, 0, -31.0)`), song song với hệ tọa độ cục bộ chuẩn `80 × 80 m` trong `SwampTerrain`.
 - **Cốt truyện & Mục tiêu:** Thợ rèn của làng bị mắc kẹt trên gò đất giữa đầm lầy. Đưa Thợ rèn về Bến thuyền an toàn (không bắt buộc tiêu diệt hết cá sấu).
-- **Mở khóa & Chơi lại:** Mở khóa từ đầu. Sau khi hoàn thành ải có thời gian hồi (`cooldown`) trước khi vào đánh lại.
-- **Lực lượng tham gia:** Tướng và tối đa **20 lính** thuộc 3 loại (`INFANTRY`, `ARCHER`, `CAVALRY`), chia tối đa **3 Đội** (`Squad`, mỗi đội ≤ 10 lính; mặc định gom theo loại lính nếu chưa chia). Chỉ số, cấp, vũ khí, giáp lấy từ `config/balance.json` và `CombatRules`.
-- **Giới hạn không làm:** Không bơi, không di chuyển thuyền, cá sấu không lặn, không hồi máu trong ải, không lưu tiến độ giữa ải. Không dùng lệnh Tiến (`ADVANCE`) và Thủ (`HOLD`), chỉ dùng cơ chế **Kế hoạch / Triển khai** (vẫn hỗ trợ lệnh Rút `RETREAT`).
+- **Mở khóa & Chơi lại:** Mở khóa từ đầu. Sau khi hoàn thành ải có thời gian hồi (`cooldown = 300 s`) trước khi vào đánh lại; nếu thua có thể bấm **Chơi lại ngay** để khôi phục lực lượng tại Bến thuyền.
+- **Lực lượng tham gia:** Tướng và tối đa **20 lính** thuộc 3 loại (`INFANTRY`, `ARCHER`, `CAVALRY`), chia tối đa **3 Đội** (`Squad`, cả `GARRISON` lẫn `EXPEDITION`, mỗi đội ≤ 10 lính). Chỉ số, cấp, vũ khí, giáp lấy từ `config/balance.json` và `CombatRules`.
+- **Giới hạn không làm:** Không bơi, không di chuyển thuyền, cá sấu không lặn, không hồi máu trong ải, không lưu tiến độ giữa ải. Không dùng lệnh Tiến (`ADVANCE`) và Thủ (`HOLD`), chỉ dùng cơ chế **Kế hoạch / Triển khai** (`1`/`2`/`3`) và vẫn hỗ trợ lệnh Rút (`RETREAT` qua phím `4`, phím `3` khi chưa gán đủ 3 đội, hoặc nút `🚩 Rút [4]`).
 
 ---
 
@@ -95,50 +96,35 @@ Tài liệu này chuyển hóa đầy đủ đặc tả nghiệp vụ từ [swam
 
 ---
 
-## UC44: Kế Hoạch Đội, Trạng Thái & Cơ Chế Triển Khai
+## UC44: Điều Quân Thống Nhất (`Tiến / Thủ / Rút`) & Đồn Trú Trạm Gác
 - **ID:** UC44
-- **Actors:** Người chơi, 3 Đội quân (`Squad` + `TeamPlan`)
-- **Description:** Quản lý vòng đời trạng thái của từng đội (`CHUA_CO_LENH`, `DANG_DEN`, `SAN_SANG`, `DANG_THI_HANH`, `XONG`, `TAN_RA`) và thực thi 3 loại hành động đặc thù của ải (`TAN_CONG`, `BO_TRI`, `NHU`).
-- **Preconditions:** Người chơi có tối đa 3 đội (mỗi đội gồm 1..10 lính, tổng ≤ 20 lính) đang đứng tại Bến thuyền.
+- **Actors:** Người chơi, Tướng, Quân Viễn Chinh (`EXPEDITION`), Đội Trực Thành (`GARRISON`)
+- **Description:** Sử dụng thống nhất hệ thống lệnh `1: Tiến (ADVANCE)`, `2: Thủ (HOLD)`, `3: Rút (RETREAT)` cho quân Viễn Chinh ở cả ngoài thành lẫn trong Đầm Lầy Cá Sấu; giữ nguyên khả năng điều Đội Trực Thành ra các Trạm gác.
+- **Preconditions:** Người chơi có quân Viễn Chinh đi theo Tướng (hoặc các Đội Trực Thành tại thành).
 - **Basic Flow:**
-  1. Ở giai đoạn Lập kế hoạch, người chơi gắn cho mỗi đội một `TeamPlan` gồm: Điểm chờ (không bắt buộc), Đường đi (`waypoints`, không bắt buộc) và Hành động (`TAN_CONG`, `BO_TRI`, hoặc `NHU`).
-  2. Khi vào trận:
-     - Đội có điểm chờ tự di chuyển theo `waypoints` (nếu có) hoặc đường ngắn nhất tới điểm chờ ở trạng thái `DANG_DEN`, tới nơi chuyển sang `SAN_SANG`.
-     - Đội không có điểm chờ chuyển ngay sang `SAN_SANG` tại Bến thuyền.
-     - Trong suốt `DANG_DEN` và `SAN_SANG`, đội **không chủ động tấn công**, chỉ tự vệ nếu bị đánh.
-  3. Khi người chơi nhấn phím Triển khai (`1`, `2`, `3`), đội lập tức chuyển sang `DANG_THI_HANH` (trong `≤ 0.2 s`):
-     - **`TAN_CONG`:** Tiến tới mục tiêu đã chọn (cá sấu, Đập gỗ, hoặc đứng cạnh Đống xác để khuấy). Hoàn thành thì đứng tại chỗ đánh địch trong tầm → `XONG`.
-     - **`BO_TRI`:** Tiến tới điểm chỉ định và giữ vị trí, đánh địch trong tầm → `XONG`.
-     - **`NHU`:** Đứng chờ ở điểm chờ; khi có cá sấu vào trong `8 m`, chạy theo hướng mũi tên tối đa `25 m`. Nếu con đuổi gần nhất cách `> 8 m` thì dừng đợi; nếu không còn con nào đuổi hoặc đã chạy hết `25 m` thì dừng / quay lại đánh → `XONG`.
-  4. Khi toàn bộ lính trong đội gục (`alive_count == 0`), đội chuyển sang `TAN_RA`.
-- **Alternative Flows:**
-  - *Alt 1 (Triển khai khi đang `DANG_DEN`):* Đội bỏ qua điểm chờ và thực hiện hành động ngay lập tức.
-  - *Alt 2 (Đổi kế hoạch giữa trận):* Kế hoạch mới thay thế kế hoạch cũ; trạng thái đội quay về `DANG_DEN` / `SAN_SANG` và yêu cầu người chơi nhấn Triển khai lại.
-  - *Alt 3 (Lệnh Rút `RETREAT`):* Đội dừng tấn công và rút về Bến thuyền. Không dùng lệnh Tiến (`ADVANCE`) và Thủ (`HOLD`).
-- **Postconditions:** Mọi đội vận hành đồng bộ theo kế hoạch người chơi đã lập.
+  1. Phím `1` (`Tiến`): Quân Viễn Chinh bám theo Tướng và tấn công kẻ địch/cá sấu/đập trong bán kính `12 m` quanh Tướng.
+  2. Phím `2` (`Thủ`): Quân Viễn Chinh giữ vị trí hiện tại và đánh kẻ địch trong tầm (phù hợp đặt Cung thủ ở Rừng tre / Bãi đá bắn hông cá sấu).
+  3. Phím `3` (`Rút`): Quân Viễn Chinh ngừng tấn công và di chuyển theo đội hình hộ tống Tướng rút lui.
+- **Postconditions:** Điều khiển quân đội nhất quán 100% giữa Thành trì và Đầm Lầy, không đổi nghĩa phím tắt.
 - **Acceptance Criteria:**
-  - `AC44.1`: Đội ở trạng thái `SAN_SANG` với hành động `TAN_CONG`, khi chưa Triển khai thì không tự tấn công.
-  - `AC44.2`: Đội đang `SAN_SANG`, khi nhấn phím của đội (`1`/`2`/`3`), trong `0.2 s` đội chuyển thành `DANG_THI_HANH`.
-  - `AC44.3`: Đội `NHU` đang chạy mà con đuổi gần nhất cách `9 m` thì đội dừng lại đợi.
+  - `AC44.1`: Trong vùng Đầm Lầy, bấm phím `1`/`2`/`3` chuyển `army_controller.current_command` sang `ADVANCE` / `HOLD` / `RETREAT` tương ứng.
 
 ---
 
-## UC45: Bản Đồ Chiến Lược & Tầm Nhìn Trong Ải
+## UC45: Bản Đồ Chiến Lược Chung `[M]` & Tooltip Địa Điểm
 - **ID:** UC45
 - **Actors:** Người chơi, Bản đồ chiến lược (`StrategicMap`)
-- **Description:** Nâng cấp trực tiếp Bản đồ chiến lược `[M]` để hỗ trợ trinh sát, làm chậm thời gian (`0.2×`), hiển thị tầm nhìn `12 m` / bóng mờ cá sấu, và đặt 3 loại kế hoạch (`TAN_CONG`, `BO_TRI`, `NHU`).
-- **Preconditions:** Người chơi đang trong giai đoạn Trinh sát, Lập kế hoạch hoặc Vào trận của ải Đầm Lầy.
+- **Description:** Sử dụng **1 bản đồ chung duy nhất** cho toàn thế giới để xem địa hình, hướng đi, các địa điểm Đầm Lầy, và cử Đội Trực Thành ra các Trạm gác (`GUARD_POST`). Bỏ các thao tác Chốt chặn (`POINT_GUARD`), Kéo vạch dàn hàng (`LINE_FORMATION`), làm chậm `0.2×` và chế độ Đầm Lầy riêng.
+- **Preconditions:** Người chơi nhấn phím `M` hoặc click Minimap để mở `StrategicMap`.
 - **Basic Flow:**
-  1. Ở pha **Trinh sát**, bản đồ hiển thị toàn cảnh vị trí 3 nhóm cá sấu và 3 manh mối gợi ý (*"Da đầu chúng chém mẻ cả rìu."*, *"Chúng bu quanh đống xác thú phía tây."*, *"Con đập kia mục lắm rồi."*), tuyệt đối không chỉ dẫn cách thắng.
-  2. Ở pha **Lập kế hoạch**, thời gian game đứng (`paused` / `0.0×`), người chơi chọn đội → chọn hành động → bấm trên bản đồ (với `NHU` thì bấm điểm chờ rồi kéo vẽ mũi tên hướng chạy tối đa `25 m`).
-  3. Trong trận, khi nhấn phím **`M`** mở bản đồ: hệ thống đặt `Engine.time_scale = 0.2`, giữ nguyên tốc độ phản hồi của giao diện UI và camera bản đồ.
-  4. Tầm nhìn mỗi đơn vị quân ta là `12 m`; các con cá sấu nằm ngoài tầm nhìn của toàn quân chỉ hiện **bóng mờ tại vị trí thấy lần cuối**.
-  5. Khi đóng bản đồ (`M` hoặc `ESC`), trả `Engine.time_scale = 1.0`.
-- **Alternative Flows:**
-  - *Alt 1 (Phím tắt Triển khai ngoài bản đồ):* Nhấn `1`, `2`, `3` khi đang quan sát 3D hoặc đang mở bản đồ đều Triển khai ngay đội tương ứng.
-- **Postconditions:** Kế hoạch của đội được lưu vào `TeamPlan` và cập nhật trực quan trên bản đồ lẫn thế giới 3D.
+  1. Khi vào Đầm Lầy lần đầu, bảng Trinh sát (`SwampScoutingPanel`) hiện 3 manh mối gợi ý (*"Da đầu chúng chém mẻ cả rìu."*, *"Chúng bu quanh đống xác thú phía tây."*, *"Con đập kia mục lắm rồi."*), tuyệt đối không chỉ dẫn cách thắng, kèm nút mở Bản đồ `[M]` hoặc Tiếp tục.
+  2. Bản đồ `[M]` hiển thị chung toàn thế giới: Thành trì, Trạm gác, Hang quái, vùng Đầm Lầy (Cầu, Bến thuyền, Gò Thợ rèn, Đập gỗ, Đống xác thú, Rừng tre, Bãi đá, Cá sấu). Thời gian game giữ nguyên (`Engine.time_scale = 1.0`).
+  3. **Hover Label:** Khi di chuột lên bất kỳ địa điểm hoặc biểu tượng nào trên bản đồ (Tướng, Nhà chính, Trạm gác, Bãi quái, Thợ rèn, Đập gỗ, Đống xác, Bến thuyền, Cầu, Rừng tre, Bãi đá, Đầm bùn, Cá sấu), bản đồ hiển thị nhãn (tooltip) cho biết tên và vai trò của địa điểm đó.
+  4. **Điều quân ra Trạm gác:** Chọn 1 Đội Trực Thành (hoặc Quân Dự Bị) ở cột trái rồi click vào Trạm gác trên bản đồ (`≤ 8 m`) → bấm `✔ Áp dụng [Enter]` để cử đội ra đóng chốt. Các thao tác Chốt chặn / Kéo vạch dàn hàng đã được loại bỏ.
+- **Postconditions:** Bản đồ dùng chung thống nhất toàn game, hiển thị rõ ràng mọi địa điểm khi rê chuột.
 - **Acceptance Criteria:**
-  - `AC45.1`: Khi mở bản đồ trong ải, `Engine.time_scale` là `0.2`; khi đóng, `Engine.time_scale` trở về `1.0`.
+  - `AC45.1`: Khi mở `StrategicMap` cả trong lẫn ngoài đầm lầy, `Engine.time_scale` giữ nguyên `1.0` và chỉ có chế độ chọn Trạm gác (`post`).
+  - `AC45.2`: Di chuột lên các địa điểm (Nhà chính, Trạm gác, Bến thuyền, Thợ rèn, Đập gỗ, Đống xác, Rừng tre, Bãi đá, Cá sấu) trả về đúng nhãn mô tả tương ứng.
 
 ---
 
@@ -162,9 +148,44 @@ Tài liệu này chuyển hóa đầy đủ đặc tả nghiệp vụ từ [swam
 - **Alternative Flows:**
   - *Alt 1 (Đội dẫn đường gục hết):* Nếu toàn bộ đơn vị trong đội đang dẫn đường gục hết, Thợ rèn dừng đứng yên tại chỗ chờ đội khác (hoặc Tướng) tới trong `4 m` để đi theo tiếp.
   - *Alt 2 (Thua ải):* Thợ rèn gục (`≤ 0 HP`) hoặc Tướng gục (`≤ 0 HP`) → `DEFEAT`. Nếu cả điều kiện Thắng và Thua xảy ra trên **cùng một khung hình**, hệ thống ưu tiên xử lý **Thua (`DEFEAT`)**.
-  - *Alt 3 (Sau khi thua):* Hiển thị tỷ lệ phần trăm đòn đánh trúng Đầu / Hông / Đuôi và cho phép chơi lại ngay với quân số khôi phục như lúc vào ải.
+  - *Alt 3 (Sau khi thua / thắng):* Hiện modal tổng kết (`SwampEndPanel`): khi thua hiển thị tỷ lệ phần trăm đòn đánh trúng Đầu / Hông / Đuôi và nút **Chơi lại ngay** khôi phục Tướng + quân số tại Bến thuyền; khi thắng hiển thị số sao (`1–3 ⭐`), `+10` thỏi sắt và đồng hồ đếm ngược hồi ải (`300 s`, cho phép chơi lại khi hết cooldown).
 - **Postconditions:** Trạng thái thắng/thua, sao, phần thưởng kho và cooldown hồi ải được cập nhật nhất quán.
 - **Acceptance Criteria:**
   - `AC46.1`: Khi Đập gỗ còn `0 HP` và trôi qua `10` giây, bùn không còn làm chậm.
   - `AC46.2`: Khi Thợ rèn vào Bến thuyền còn sống và Tướng còn sống thì Thắng.
   - `AC46.3 (Thủ công)`: Người chơi thử có thể thắng ải bằng ít nhất 3 chiến thuật khác nhau tự phát sinh từ luật (Nhử đánh hông, Lẻn cứu qua rừng tre & đống xác, Phá đập rút nước, hoặc Săn cá chúa) mà không lập trình kịch bản riêng cho cách nào.
+
+---
+
+## UC47: Không Khí Rùng Rợn, Cá Sấu Chìm, Hiệu Ứng Môi Trường & Âm Thanh
+- **ID:** UC47
+- **Actors:** Hệ thống môi trường (`SwampRegion`), `CrocodileAI`, `SwampAudioState`
+- **Description:** Tạo không khí đầm lầy âm u, rùng rợn chỉ bằng **hình ảnh và âm thanh** (không thay đổi luật, chỉ số, va chạm, tầm phát hiện hay tốc độ của `UC41`–`UC46`), chỉ áp dụng khi ở trong vùng Đầm Lầy (rời vùng thì khôi phục nguyên trạng).
+- **Preconditions:** Cảnh chính có đúng một `WorldEnvironment` và `DirectionalLight3D`.
+- **Basic Flow:**
+  1. **Ánh sáng & Sương mù (chỉ trong vùng Đầm Lầy):** Chỉnh `WorldEnvironment` (node đặt tên tường minh `"WorldEnvironment"` trong `world.gd`) sang `BG_COLOR` `#3a4a44`, `AMBIENT_SOURCE_COLOR` `#5d7468` (`energy = 0.6`), `fog_enabled = true`, `fog_light_color = #56695f`, `fog_density = 0.012`; Mặt trời `#c9b87a` (`energy = 0.6`, `rotation_degrees = (-25, -50, 0)`). Rời vùng Đầm Lầy tự động khôi phục các giá trị cũ.
+  2. **Bảng màu & Nước đục:** Cỏ `#5c6b3a`, Bùn `#4a3b2a`, Đất khô `#7a6a48`, Nước/vũng tù trong đầm (`TerrainView.SwampWaterMesh`) màu `#2f4438` (đục, không trong suốt, có ánh sáng môi trường, UV dịch `0.02/s`), Đốm lửa thợ rèn `#f2a63a`. Không đổi ranh giới địa hình trong `UC41`.
+  3. **Cá sấu chìm một phần (chỉ dịch model Y, giữ nguyên vị trí logic & va chạm):**
+     - Khi đứng yên (`IDLE` / `SLEEPING`) trên bùn/nước: Cá sấu thường chìm `-0.55 m`, Cá sấu chúa chìm `-1.05 m`.
+     - Khi chuyển sang đuổi, bị đánh, ăn mồi hoặc lên đất khô (hoặc khi `mud_drained == true`): trồi lên `0.0 m` trong `0.4 s`, bắn `12–20` hạt nước (`CPUParticles3D`, `lifetime = 0.6 s`) và phát `splash.ogg`.
+     - Khi quay về đứng yên trên bùn: chìm lại trong `1.0 s`. Cá đang chìm trong tầm nhìn vẫn bị chọn làm mục tiêu bình thường.
+  4. **Chuyển động môi trường (dùng `CPUParticles3D`, seed cố định, chạy theo `Engine.time_scale`):**
+     - 8 điểm phát bong bóng trên bùn (1 bong bóng mỗi `2–5 s`, đặt trong vùng `MUD`, ngưng phát khi `mud_drained == true`).
+     - 12 tấm sương là là `8 × 8 m`, cao `0.4 m`, `alpha = 0.15` (texture tròn mờ viền mềm), trôi `0.3 m/s`.
+     - 40 hạt đom đóm màu `#d8f08a` trong rừng tre.
+     - Lau sậy đung đưa `±4°` theo chu kỳ `3–5 s` lệch pha.
+     - Lửa thợ rèn có `OmniLight3D` bán kính `6 m`, cường độ dao động `0.8–1.2`.
+  5. **Âm thanh động (`SwampAudioState` + `SoundFX`):**
+     - Khi ở trong vùng Đầm Lầy, `SoundFX.set_swamp_ambient_suppressed(true)` tắt nhạc nền thành trì (`bgm_peace`) và tiếng thiên nhiên ban ngày (`amb_nature_day`); rời vùng sẽ bật lại.
+     - `wind_low.ogg` lặp suốt ải; `ambience_frogs.ogg` lặp theo `audio_state.frog_volume` khi Yên.
+     - Yên → Báo động: tắt ếch trong `0.3 s` → lặng `1.0 s` → phát `croc_alert.ogg` → lặp `tension_drum.ogg` theo `audio_state.drum_volume`. Nhóm thứ hai phát hiện khi đang Báo động thì phát `croc_alert.ogg` luôn, không lặp khoảng lặng.
+     - Báo động → Yên: không còn cá đuổi liên tục `5.0 s` → tắt trống → ếch kêu lại dần trong `3.0 s`.
+     - Thiếu file `.ogg` thì `push_warning` một lần + dùng fallback an toàn (hoặc bỏ qua), tuyệt đối không crash.
+  6. **Đồ vật kể chuyện (không có `CollisionShape3D`, tránh bán kính `3 m` quanh đống xác, đập, thợ rèn):**
+     - `dead_tree` (12–16), `reed_clump` (30–40), `boat_broken` (1 gần `(-8, 14)`), `spear_broken` (5 rải trong bùn), `helmet` (3 trên nước), `bone_pile` (6: 4 quanh cá chúa, 2 quanh nhóm B). Model mới chưa có file thì bỏ qua, không dựng tạm.
+- **Postconditions:** Không khí âm u, hiệu ứng chuyển động & âm thanh hoàn chỉnh mà vẫn đạt ≥ 60 FPS ở 1920×1080 và không phá vỡ luật `UC41`–`UC46`.
+- **Acceptance Criteria:**
+  - `AC47.1`: Trong vùng Đầm Lầy chỉ có đúng 1 `WorldEnvironment` với `fog_enabled = true`; rời vùng khôi phục environment cũ.
+  - `AC47.2`: Cá sấu thường đứng yên trên bùn có `sink_offset_y = -0.55`; khi bắt đầu đuổi sau `0.4 s` về `0.0`; khi `mud_drained = true` mọi cá có `sink_offset_y = 0.0`; vị trí logic/va chạm không đổi.
+  - `AC47.3`: Hết cá đuổi `4.9 s` vẫn ở trạng thái Báo động; đủ `5.0 s` chuyển về Yên. Thiếu file âm thanh không crash.
+  - `AC47.4`: Không đồ trang trí kể chuyện nào có `CollisionShape3D`.

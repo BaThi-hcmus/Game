@@ -30,6 +30,7 @@ var _march_timer: float = 0.0
 var _duck_timer: float = 0.0
 var _bgm_volume: float = 0.85
 var _sfx_volume: float = 0.90
+var _swamp_suppressed: bool = false
 
 
 func _ready() -> void:
@@ -262,7 +263,37 @@ func set_bgm_state(new_state: int, immediate: bool = false) -> void:
 	_bgm_fade_alpha = 0.0
 
 
+func set_swamp_ambient_suppressed(suppressed: bool) -> void:
+	if _swamp_suppressed == suppressed:
+		return
+	_swamp_suppressed = suppressed
+	if suppressed:
+		for bp in _bgm_players:
+			if is_instance_valid(bp):
+				bp.volume_db = -80.0
+		if _amb_nature != null and is_instance_valid(_amb_nature):
+			_amb_nature.volume_db = -80.0
+		if _amb_river_3d != null and is_instance_valid(_amb_river_3d):
+			_amb_river_3d.volume_db = -80.0
+	else:
+		if _bgm_players.size() > _bgm_active_idx and is_instance_valid(_bgm_players[_bgm_active_idx]):
+			_bgm_players[_bgm_active_idx].volume_db = -8.0
+		if _amb_nature != null and is_instance_valid(_amb_nature):
+			_amb_nature.volume_db = -16.0
+		if _amb_river_3d != null and is_instance_valid(_amb_river_3d):
+			_amb_river_3d.volume_db = -8.0
+
+
 func update_battlefield_mix(delta: float, active_combatants: int, target_bgm_state: int) -> void:
+	if _swamp_suppressed:
+		for bp in _bgm_players:
+			if is_instance_valid(bp):
+				bp.volume_db = move_toward(bp.volume_db, -80.0, delta * 60.0)
+		if _amb_nature != null and is_instance_valid(_amb_nature):
+			_amb_nature.volume_db = -80.0
+		if _amb_clamor != null and is_instance_valid(_amb_clamor):
+			_amb_clamor.volume_db = -80.0
+		return
 	set_bgm_state(target_bgm_state, false)
 	if _bgm_players.size() >= 2 and _bgm_fade_alpha < 1.0:
 		_bgm_fade_alpha = minf(1.0, _bgm_fade_alpha + delta * 0.5) # 2.0s smooth equal-power crossfade

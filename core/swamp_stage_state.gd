@@ -7,6 +7,13 @@ enum Result {
 	DEFEAT,
 }
 
+enum Phase {
+	SCOUTING,
+	PLANNING,
+	BATTLE,
+	ENDED,
+}
+
 const DAM_MAX_HP := 150
 const DAM_DRAIN_DELAY_S := 10.0
 const CARCASS_STIR_DIST := 3.0
@@ -16,8 +23,11 @@ const CARCASS_EAT_DURATION_S := 60.0
 const ESCORT_PICKUP_DIST := 4.0
 const IRON_REWARD := 10
 const REPLAY_COOLDOWN_S := 300.0
+const MAX_SWAMP_SQUADS := 3
+const MAX_SWAMP_SOLDIERS := 20
 
 var result: int = Result.ONGOING
+var phase: int = Phase.SCOUTING
 
 # Dam
 var dam_hp: int = DAM_MAX_HP
@@ -147,3 +157,52 @@ func compute_stars() -> int:
 	if boss_killed:
 		stars += 1
 	return stars
+
+
+func record_soldier_lost() -> void:
+	soldiers_lost += 1
+
+
+func can_replay() -> bool:
+	if result == Result.DEFEAT:
+		return true
+	return cooldown_remaining_s <= 0.0
+
+
+func reset_for_replay(force_allow: bool = false) -> bool:
+	if not force_allow and not can_replay():
+		return false
+	result = Result.ONGOING
+	phase = Phase.SCOUTING
+	dam_hp = DAM_MAX_HP
+	dam_broken = false
+	dam_drain_timer = 0.0
+	mud_drained = false
+	carcass_used = false
+	carcass_stir_timer = 0.0
+	blacksmith_hp = 60
+	blacksmith_pos = SwampTerrain.MOUND_CENTER
+	escort_squad_id = -1
+	general_hp = 300
+	soldiers_lost = 0
+	boss_killed = false
+	reward_iron_granted = 0
+	hit_counts = {"head": 0, "flank": 0, "tail": 0}
+	return true
+
+
+static func clamp_swamp_squad_ids(squad_ids: Array, squad_sizes: Dictionary) -> Array:
+	var out: Array = []
+	var total_soldiers := 0
+	for raw_sid in squad_ids:
+		if out.size() >= MAX_SWAMP_SQUADS:
+			break
+		var sid := int(raw_sid)
+		var sz := maxi(0, int(squad_sizes.get(sid, 0)))
+		if sz <= 0:
+			continue
+		if total_soldiers + sz > MAX_SWAMP_SOLDIERS:
+			continue
+		out.append(sid)
+		total_soldiers += sz
+	return out

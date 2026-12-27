@@ -143,29 +143,26 @@ Triển khai hành vi phát hiện, bầy đàn, giữ mục tiêu 3 giây, xoay
 
 ---
 
-### Giai đoạn 5: Nâng Cấp Bản Đồ Chiến Lược `[M]` (`UC45`)
+### Giai đoạn 5: Bản Đồ Chiến Lược Chung `[M]` (`UC45`)
 
 #### Mục tiêu
-Nâng cấp `StrategicMap` (`scenes/ui/strategic_map.gd`) để hỗ trợ điều quân trong ải Đầm Lầy mà **không tạo bản đồ mới**.
+Thống nhất `StrategicMap` (`scenes/ui/strategic_map.gd`) thành 1 bản đồ chung duy nhất cho toàn thế giới: xem hướng đi, hiển thị tooltip khi di chuột vào địa điểm, và điều Đội Trực Thành ra các Trạm gác (`GUARD_POST`).
 
 #### Thiết kế chi tiết
 - **File sửa:** `scenes/ui/strategic_map.gd`
-- **Giữ nguyên:** 2 chế độ sẵn có trên bản đồ chính (`POINT_GUARD` - chấm 1 điểm, `LINE_FORMATION` - vẽ 1 đường dàn trận).
-- **Mở rộng cho chế độ ải (`swamp_mode: bool`):**
-  - Khi mở `[M]` trong ải: đặt `Engine.time_scale = 0.2`, giữ nguyên tốc độ camera/UI (`process_mode = PROCESS_MODE_ALWAYS`). Khi đóng: trả `Engine.time_scale = 1.0`.
-  - Khi chọn 1 Đội ở cột trái, hiển thị 3 nút hành động của `swamp.md`:
-    1. **`TAN_CONG`:** Click chọn mục tiêu trên bản đồ (Cá sấu, Đập gỗ, Đống xác thú).
-    2. **`BO_TRI`:** Click chọn 1 điểm trên bản đồ để giữ vị trí.
-    3. **`NHU`:** Click chọn điểm chờ, sau đó **bấm và kéo** để vẽ mũi tên hướng chạy (giới hạn hiển thị tối đa `25 m`).
-  - Vẽ trên bản đồ: vị trí 3 nhóm cá sấu (hoặc bóng mờ vị trí thấy lần cuối ngoài tầm nhìn `12 m`), Thợ rèn, Đập gỗ, Đống xác thú, đường đi và mũi tên `NHU`.
-  - Phím `1`, `2`, `3`: Triển khai đội tương ứng ngay lập tức.
+- **Bỏ các chế độ phức tạp:** Loại bỏ `swamp_mode`, `0.2× time_scale`, `POINT_GUARD`, `LINE_FORMATION`, và nút hành động riêng của đầm lầy.
+- **Chức năng thống nhất:**
+  - Hiển thị toàn cảnh Thành trì, Trạm gác, Hang quái, và các địa điểm Đầm Lầy (Cầu, Bến thuyền, Gò Thợ rèn, Đập gỗ, Đống xác, Rừng tre, Bãi đá, Cá sấu).
+  - **Hover Label:** Di chuột vào địa điểm/biểu tượng nào trên bản đồ sẽ hiện tooltip tên & vai trò ngay cạnh con trỏ.
+  - Chọn Đội Trực Thành / Quân Dự Bị → Click Trạm gác (`≤ 8 m`) → Áp dụng để cử đội ra canh gác.
+  - Trong toàn game (kể cả Đầm Lầy), dùng chung 3 lệnh `1: Tiến | 2: Thủ | 3: Rút` cho quân Viễn Chinh.
 
 #### Kiểm thử Giai đoạn 5
 - **Unit Test (`tests/unit/test_m45_strategic_map_swamp.gd`):**
-  - `AC45.1`: Mở bản đồ trong `swamp_mode` → `Engine.time_scale == 0.2`; đóng → `1.0`.
-  - Kiểm tra chọn đội + chọn `TAN_CONG` / `BO_TRI` / `NHU` tạo đúng `TeamPlan` tương ứng.
+  - `AC45.1`: Mở bản đồ giữ nguyên `Engine.time_scale == 1.0`, chỉ hỗ trợ gán Trạm gác (`post`), không còn chế độ vẽ điểm/vạch.
+  - `AC45.2`: Di chuột lên các địa điểm (Tướng, Nhà chính, Trạm gác, Bến thuyền, Thợ rèn, Đập gỗ, Đống xác, Rừng tre, Bãi đá, Cá sấu) trả về đúng nhãn mô tả.
 - **E2E Test (`tests/integration/test_e2e_swamp_phase5.gd`):**
-  - Mở `StrategicMap`, chọn Đội 1 đặt `NHU` (điểm + hướng kéo), Đội 2 đặt `BO_TRI`, đóng bản đồ, nhấn phím `1` và `2` để Triển khai và xác nhận đội di chuyển đúng trên scene.
+  - Mở `StrategicMap`, kiểm tra hover label các địa điểm đầm lầy, chọn Đội/Dự bị cử ra Trạm gác, và kiểm tra lệnh `1/2/3` (`Tiến/Thủ/Rút`) hoạt động thống nhất trong đầm lầy.
 
 ---
 
