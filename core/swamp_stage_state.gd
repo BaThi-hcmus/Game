@@ -40,6 +40,40 @@ var soldiers_lost: int = 0
 var boss_killed: bool = false
 var cooldown_remaining_s: float = 0.0
 var reward_iron_granted: int = 0
+var hit_counts: Dictionary = {"head": 0, "flank": 0, "tail": 0}
+
+
+func record_hit_direction(dir_mult: float) -> void:
+	if dir_mult < 0.5:
+		hit_counts["head"] = int(hit_counts["head"]) + 1
+	elif dir_mult > 1.1:
+		hit_counts["tail"] = int(hit_counts["tail"]) + 1
+	else:
+		hit_counts["flank"] = int(hit_counts["flank"]) + 1
+
+
+func hit_direction_ratios() -> Dictionary:
+	var total := int(hit_counts["head"]) + int(hit_counts["flank"]) + int(hit_counts["tail"])
+	if total <= 0:
+		return {"head_pct": 0.0, "flank_pct": 0.0, "tail_pct": 0.0}
+	return {
+		"head_pct": float(hit_counts["head"]) * 100.0 / float(total),
+		"flank_pct": float(hit_counts["flank"]) * 100.0 / float(total),
+		"tail_pct": float(hit_counts["tail"]) * 100.0 / float(total),
+	}
+
+
+func step_cooldown(dt: float) -> void:
+	if cooldown_remaining_s > 0.0:
+		cooldown_remaining_s = maxf(0.0, cooldown_remaining_s - maxf(0.0, dt))
+
+
+func to_save_dict() -> Dictionary:
+	return {"cooldown_remaining_s": cooldown_remaining_s}
+
+
+func load_save_dict(d: Dictionary) -> void:
+	cooldown_remaining_s = maxf(0.0, float(d.get("cooldown_remaining_s", 0.0)))
 
 
 func damage_dam(dmg: int) -> bool:

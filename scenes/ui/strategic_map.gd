@@ -9,6 +9,7 @@ signal deploy_reserve_line_requested(p_start: Vector3, p_end: Vector3, facing_di
 signal recall_all_to_camp_requested
 signal restore_previous_deployments_requested
 signal toggle_delegation_requested
+signal swamp_plan_assigned(squad_id: int, plan: TeamPlan)
 signal closed
 
 const RESERVE_CARD_ID := -99
@@ -200,7 +201,19 @@ class MapCanvas extends Control:
 		# 6. Pending Order Preview (Golden Line / Cyan Snap / Formation Dots)
 		if owner_map.has_pending_order():
 			var pm := owner_map._pending_mode
-			if pm == "post":
+			if pm == "swamp_lure":
+				var p0 := world_to_screen(owner_map._pending_start)
+				var p1 := world_to_screen(owner_map._pending_end)
+				draw_circle(p0, 6.0, Color(1.0, 0.85, 0.2))
+				draw_line(p0, p1, Color(1.0, 0.65, 0.15), 3.5)
+				draw_circle(p1, 5.0, Color(1.0, 0.45, 0.15))
+			elif pm == "swamp_attack":
+				var pa := world_to_screen(owner_map._pending_start)
+				draw_arc(pa, 12.0, 0.0, TAU, 20, Color(1.0, 0.25, 0.25), 3.0)
+			elif pm == "swamp_hold":
+				var ph := world_to_screen(owner_map._pending_start)
+				draw_arc(ph, 12.0, 0.0, TAU, 20, Color(0.35, 0.85, 1.0), 3.0)
+			elif pm == "post":
 				var sp_post := world_to_screen(owner_map._pending_start)
 				draw_arc(sp_post, 15.0, 0.0, TAU, 24, Color(0.25, 1.0, 0.85), 3.0)
 			else:
@@ -234,6 +247,7 @@ var _confirm_btn: Button
 var _cancel_btn: Button
 var _flip_btn: Button
 var _delegate_btn: Button
+var _swamp_action_hb: HBoxContainer
 
 var _baked_dirty: bool = true
 var _last_territory_count: int = -1
@@ -250,9 +264,12 @@ var _draw_squads: Array = []
 var _draw_general_pos: Vector3 = Vector3.ZERO
 var _draw_raiders: Array = []
 var _draw_alerts: Array = []
+var _swamp_targets: Array = []
+var _swamp_plans_draw: Dictionary = {}
 
-var _pending_mode: String = "" # "", "post", "point", "line"
+var _pending_mode: String = "" # "", "post", "point", "line", "swamp_attack", "swamp_hold", "swamp_lure"
 var _pending_post_id: int = -1
+var _pending_swamp_target_id: int = -1
 var _pending_start: Vector3 = Vector3.ZERO
 var _pending_end: Vector3 = Vector3.ZERO
 var _pending_facing: Vector3 = Vector3(0, 0, -1)
@@ -390,6 +407,22 @@ func _ready() -> void:
 	bot_hb.add_child(restore_b)
 	root_vb.add_child(bot_hb)
 
+	_swamp_action_hb = HBoxContainer.new()
+	_swamp_action_hb.visible = false
+	_swamp_action_hb.add_theme_constant_override("separation", 8)
+	var b_atk := Button.new(); b_atk.text = "⚔️ Tấn công (Đầm lầy)"; UITheme.style_button(b_atk, Color(0.42, 0.18, 0.18), Color(0.92, 0.48, 0.42), 13, 34.0)
+	b_atk.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.TAN_CONG); _set_status("🐊 Kế hoạch Đầm Lầy: TẤN CÔNG mục tiêu"))
+	var b_hold := Button.new(); b_hold.text = "🛡️ Bố trí (Đầm lầy)"; UITheme.style_button(b_hold, Color(0.20, 0.34, 0.44), Color(0.52, 0.80, 0.96), 13, 34.0)
+	b_hold.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.BO_TRI); _set_status("🐊 Kế hoạch Đầm Lầy: BỐ TRÍ giữ điểm"))
+	var b_lure := Button.new(); b_lure.text = "🪝 Nhử (Đầm lầy)"; UITheme.style_button(b_lure, Color(0.36, 0.28, 0.14), Color(0.92, 0.78, 0.36), 13, 34.0)
+	b_lure.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.NHU); _set_status("🐊 Kế hoạch Đầm Lầy: NHỬ (bấm chờ rồi kéo hướng chạy ≤25m)"))
+	var clue_lbl := Label.new()
+	clue_lbl.text = "💡 “Da đầu chúng chém mẻ cả rìu.” • “Chúng bu quanh đống xác thú phía tây.” • “Con đập kia mục lắm rồi.”"
+	clue_lbl.add_theme_font_size_override("font_size", 12)
+	clue_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.55))
+	_swamp_action_hb.add_child(b_atk); _swamp_action_hb.add_child(b_hold); _swamp_action_hb.add_child(b_lure); _swamp_action_hb.add_child(clue_lbl)
+	root_vb.add_child(_swamp_action_hb)
+
 	_panel.add_child(root_vb)
 	add_child(_panel)
 
@@ -400,10 +433,19 @@ var swamp_action_type: int = TeamPlan.ActionType.BO_TRI
 
 func set_swamp_mode(enabled: bool) -> void:
 	swamp_mode = enabled
+	if _swamp_action_hb != null:
+		_swamp_action_hb.visible = enabled
 
 
 func set_swamp_action(action: int) -> void:
 	swamp_action_type = action
+
+
+func sync_swamp_state(targets: Array, plans: Dictionary) -> void:
+	_swamp_targets = targets
+	_swamp_plans_draw = plans
+	if _canvas != null:
+		_canvas.queue_redraw()
 
 
 func create_swamp_plan(
@@ -672,6 +714,44 @@ func _update_preview_from_drag(p_start: Vector3, p_end: Vector3) -> void:
 	var L := Vector2(p_end.x - p_start.x, p_end.z - p_start.z).length()
 	_pending_start = p_start
 	_pending_end = p_end
+	_pending_swamp_target_id = -1
+
+	if swamp_mode or SwampTerrain.is_world_in_swamp(p_start):
+		if not swamp_mode:
+			set_swamp_mode(true)
+		if swamp_action_type == TeamPlan.ActionType.NHU:
+			_pending_mode = "swamp_lure"
+			var dir_v := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
+			if dir_v.length() > TeamPlan.LURE_MAX_DIST:
+				_pending_end = p_start + dir_v.normalized() * TeamPlan.LURE_MAX_DIST
+			elif dir_v.length() < 2.0:
+				_pending_end = p_start + Vector3(0.0, 0.0, -15.0)
+			_set_status("🪝 NHỬ tại (%.0f, %.0f) → chạy %.0fm. Bấm [✔ Xong] rồi nhấn [1/2/3] để Triển khai!" % [
+				p_start.x, p_start.z, minf(TeamPlan.LURE_MAX_DIST, maxf(15.0, L))
+			])
+		elif swamp_action_type == TeamPlan.ActionType.TAN_CONG:
+			_pending_mode = "swamp_attack"
+			var best_tid := -1
+			var best_td := 14.0
+			for t in _swamp_targets:
+				var tp: Vector3 = t["pos"]
+				var d := Vector2(tp.x - p_start.x, tp.z - p_start.z).length()
+				if d < best_td:
+					best_td = d
+					best_tid = int(t["id"])
+					_pending_start = tp
+			_pending_swamp_target_id = best_tid
+			_set_status("⚔️ TẤN CÔNG %s tại (%.0f, %.0f). Bấm [✔ Xong] rồi nhấn [1/2/3] để Triển khai!" % [
+				("mục tiêu #%d" % best_tid) if best_tid > 0 else "điểm", _pending_start.x, _pending_start.z
+			])
+		else:
+			_pending_mode = "swamp_hold"
+			_set_status("🛡️ BỐ TRÍ giữ điểm (%.0f, %.0f). Bấm [✔ Xong] rồi nhấn [1/2/3] để Triển khai!" % [p_start.x, p_start.z])
+		if _confirm_btn != null: _confirm_btn.visible = true
+		if _cancel_btn != null: _cancel_btn.visible = true
+		if _flip_btn != null: _flip_btn.visible = false
+		return
+
 	if L < 4.0:
 		var snap_pid := -1
 		var best_d := 6.01
@@ -754,7 +834,23 @@ func confirm_pending_order() -> void:
 		else:
 			deploy_reserve_point_requested.emit(_pending_start, _pending_facing)
 	elif selected_squad_id > 0:
-		if _pending_mode == "post" and _pending_post_id > 0:
+		if _pending_mode == "swamp_lure":
+			var ldir := Vector3(_pending_end.x - _pending_start.x, 0.0, _pending_end.z - _pending_start.z)
+			set_swamp_action(TeamPlan.ActionType.NHU)
+			var p_lure := create_swamp_plan(selected_squad_id, true, _pending_start, _pending_start, -1, ldir)
+			p_lure.start_battle()
+			swamp_plan_assigned.emit(selected_squad_id, p_lure)
+		elif _pending_mode == "swamp_attack":
+			set_swamp_action(TeamPlan.ActionType.TAN_CONG)
+			var p_atk := create_swamp_plan(selected_squad_id, true, _pending_start, _pending_start, _pending_swamp_target_id)
+			p_atk.start_battle()
+			swamp_plan_assigned.emit(selected_squad_id, p_atk)
+		elif _pending_mode == "swamp_hold":
+			set_swamp_action(TeamPlan.ActionType.BO_TRI)
+			var p_hold := create_swamp_plan(selected_squad_id, true, _pending_start, _pending_start)
+			p_hold.start_battle()
+			swamp_plan_assigned.emit(selected_squad_id, p_hold)
+		elif _pending_mode == "post" and _pending_post_id > 0:
 			assign_post_requested.emit(selected_squad_id, _pending_post_id)
 		elif _pending_mode == "line":
 			assign_line_requested.emit(selected_squad_id, _pending_start, _pending_end, _pending_facing)

@@ -254,6 +254,7 @@ func _ready() -> void:
 		strategic_map.recall_all_to_camp_requested.connect(_on_recall_all_garrison_requested)
 		strategic_map.restore_previous_deployments_requested.connect(_on_restore_previous_deployments_requested)
 		strategic_map.toggle_delegation_requested.connect(_on_toggle_commander_delegation)
+		strategic_map.swamp_plan_assigned.connect(_on_swamp_plan_assigned)
 		building_inventory.inventory_changed.connect(func():
 			if hud != null:
 				hud.refresh_inventory_ui(building_inventory)
@@ -344,6 +345,7 @@ func _create_soldier(u: UnitState) -> void:
 	s.collision_layer = 4
 	s.collision_mask = 1
 	s.terrain_ref = _tgen
+	s.grid_ref = construction.grid
 	s.setup(u)
 	var model_path := "res://assets/models/soldier_infantry.glb"
 	if u.type == CombatRules.UnitType.ARCHER:
@@ -471,10 +473,24 @@ func _physics_process(delta: float) -> void:
 	step_auto_save(delta)
 	_step_consumption_rates(delta)
 
-	if Input.is_action_just_pressed("cmd_advance"):
+	var in_swamp := _swamp_region != null and SwampTerrain.is_world_in_swamp(general.global_position)
+	if in_swamp and not _swamp_region.plan_order.is_empty():
+		if _just_pressed_key(KEY_1):
+			if _swamp_region.deploy_slot(0):
+				sfx.play("advance")
+				if hud != null: hud.set_hint("🚩 Đã Triển khai Đội #1 trong Đầm Lầy!")
+		elif _just_pressed_key(KEY_2):
+			if _swamp_region.deploy_slot(1):
+				sfx.play("advance")
+				if hud != null: hud.set_hint("🚩 Đã Triển khai Đội #2 trong Đầm Lầy!")
+		elif _just_pressed_key(KEY_3):
+			if _swamp_region.deploy_slot(2):
+				sfx.play("advance")
+				if hud != null: hud.set_hint("🚩 Đã Triển khai Đội #3 trong Đầm Lầy!")
+	elif Input.is_action_just_pressed("cmd_advance") and not in_swamp:
 		army_controller.set_command(CombatRules.Command.ADVANCE)
 		sfx.play("advance")
-	elif Input.is_action_just_pressed("cmd_hold"):
+	elif Input.is_action_just_pressed("cmd_hold") and not in_swamp:
 		army_controller.set_command(CombatRules.Command.HOLD)
 		sfx.play("hold")
 	elif Input.is_action_just_pressed("cmd_retreat"):
@@ -671,7 +687,12 @@ func _physics_process(delta: float) -> void:
 
 		var sid_s := int(task.get("squad_id", -1))
 		var sq_s: Squad = command_center.squads.get(sid_s) if sid_s > 0 else null
-		if pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
+		if sid_s > 0 and _swamp_region != null and _swamp_region.has_active_plan_for(sid_s):
+			var sw_res := _swamp_region.step_squad_plan(sid_s, s.global_position, delta)
+			var sw_anchor: Vector3 = sw_res.get("anchor", s.global_position)
+			var sw_enemies: Array = enemy_dicts if bool(sw_res.get("can_attack", false)) else []
+			s.step_tactical(delta, task, sw_anchor, sw_anchor, 14.0, 20.0, 0.0, sw_enemies)
+		elif pool_val == CommandCenter.Pool.EXPEDITION and ast == CommandCenter.AssignState.FOLLOW and pid <= 0:
 			var t := s.unit_state.type
 			var idx: int = idx_by_type.get(t, 0)
 			idx_by_type[t] = idx + 1
@@ -1173,14 +1194,36 @@ func _follow_worker_waypoints(w: Dictionary, final_dest: Vector3, speed: float, 
 	var n: Node3D = w.get("node")
 	if n == null:
 		return
+	var w_wall_timer := float(w.get("wall_timer", 0.0)) - delta
+	var w_wall_path: Array = w.get("wall_path", [])
+	var w_wall_dest: Vector3 = w.get("wall_dest", Vector3(99999, 0, 99999))
+	var w_dest_changed := Vector2(final_dest.x - w_wall_dest.x, final_dest.z - w_wall_dest.z).length() > 3.5
+	var w_wp_blocked := (not w_wall_path.is_empty()) and w_wall_timer <= 0.0 and construction.grid.has_wall_on_segment(n.global_position, w_wall_path[0])
+	if w_wall_path.is_empty() or w_dest_changed or w_wp_blocked:
+		if construction.grid.has_wall_on_segment(n.global_position, final_dest):
+			w_wall_path = construction.grid.find_wall_path(n.global_position, final_dest)
+		else:
+			w_wall_path = [final_dest]
+		w["wall_path"] = w_wall_path
+		w["wall_dest"] = final_dest
+		w["wall_timer"] = 0.8
+	else:
+		w["wall_timer"] = w_wall_timer
+	while w_wall_path.size() > 1:
+		var wp_w: Vector3 = w_wall_path[0]
+		if Vector2(wp_w.x - n.global_position.x, wp_w.z - n.global_position.z).length() <= 1.4 or not construction.grid.has_wall_on_segment(n.global_position, w_wall_path[1]):
+			w_wall_path.remove_at(0)
+		else:
+			break
+	var routed_dest: Vector3 = w_wall_path[0] if not w_wall_path.is_empty() else final_dest
 	var path: Array = w.get("path", [])
 	var need_repath := path.is_empty()
 	if not need_repath:
 		var last_p: Vector3 = path[path.size() - 1]
-		if Vector2(last_p.x - final_dest.x, last_p.z - final_dest.z).length() > 2.0:
+		if Vector2(last_p.x - routed_dest.x, last_p.z - routed_dest.z).length() > 2.0:
 			need_repath = true
 	if need_repath:
-		var new_path := WorkerAI.find_terrain_path(n.global_position, final_dest, _tgen)
+		var new_path := WorkerAI.find_terrain_path(n.global_position, routed_dest, _tgen)
 		w["path"] = new_path
 		w["path_i"] = 0
 		path = new_path
@@ -1193,7 +1236,7 @@ func _follow_worker_waypoints(w: Dictionary, final_dest: Vector3, speed: float, 
 		else:
 			break
 	w["path_i"] = idx
-	var wp: Vector3 = path[idx] if not path.is_empty() else final_dest
+	var wp: Vector3 = path[idx] if not path.is_empty() else routed_dest
 	var diff := Vector3(wp.x - n.global_position.x, 0.0, wp.z - n.global_position.z)
 	if diff.length_squared() < 0.0001:
 		n.position.y = _ground_y(n.global_position.x, n.global_position.z)
@@ -1202,18 +1245,18 @@ func _follow_worker_waypoints(w: Dictionary, final_dest: Vector3, speed: float, 
 	var cur_y := _ground_y(n.global_position.x, n.global_position.z)
 	var chosen := dir
 	var probe := n.global_position + dir * 1.6
-	if _ground_y(probe.x, probe.z) - cur_y > WorkerAI.MAX_CLIMB:
+	if construction.grid.is_wall_blocked_at(probe) or _ground_y(probe.x, probe.z) - cur_y > WorkerAI.MAX_CLIMB:
 		var found_dir := false
 		for deg in [35.0, -35.0, 70.0, -70.0, 105.0, -105.0, 140.0, -140.0]:
 			var cand := dir.rotated(Vector3.UP, deg_to_rad(deg))
 			var cp := n.global_position + cand * 1.8
-			if _ground_y(cp.x, cp.z) - cur_y <= WorkerAI.MAX_CLIMB:
+			if not construction.grid.is_wall_blocked_at(cp) and _ground_y(cp.x, cp.z) - cur_y <= WorkerAI.MAX_CLIMB:
 				chosen = cand
 				found_dir = true
 				break
 		if not found_dir:
 			# Force repath around blocked cliff
-			w["path"] = WorkerAI.find_terrain_path(n.global_position, final_dest, _tgen)
+			w["path"] = WorkerAI.find_terrain_path(n.global_position, routed_dest, _tgen)
 			w["path_i"] = 0
 	var flat_chosen := Vector3(chosen.x, 0.0, chosen.z)
 	if n.is_inside_tree() and flat_chosen.length_squared() > 0.0001:
@@ -2777,7 +2820,7 @@ func _confirm_resize_gate() -> void:
 			else:
 				hud.set_hint("✅ Đã kéo dài cổng thành x%.2f!" % float(res["new_scale"]))
 		_refresh_selected_edit_bar()
-		_auto_save()
+		_auto_save(true)
 	else:
 		var reason := str(res.get("reason", ""))
 		if hud != null and reason == "insufficient_resources":
@@ -3705,8 +3748,9 @@ func _on_authenticated(username: String, save_path: String) -> void:
 						var bmhp := int(Construction.MAX_HP.get(bt, {}).get(blvl, 500))
 						var bhp := clampi(int(b.get("hp", bmhp)), 0, bmhp)
 						var bruined := bool(b.get("ruined", false)) or bhp <= 0
+						var b_gate_scale := clampf(float(b.get("gate_scale", 1.0)), 1.0, Construction.GATE_MAX_SCALE)
 						construction.grid.place(new_id, bt, cell, rot)
-						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": blvl, "hp": bhp, "max_hp": bmhp, "ruined": bruined, "build_left": 0.0, "paid": saved_paid}
+						construction.buildings[new_id] = {"id": new_id, "type": bt, "cell": cell, "rot": rot, "level": blvl, "hp": bhp, "max_hp": bmhp, "ruined": bruined, "build_left": 0.0, "paid": saved_paid, "gate_scale": b_gate_scale}
 						if bruined:
 							construction.set_ruined_passable(new_id, true)
 						var wpos := _placement_world_pos(bt, cell, rot)
@@ -3780,6 +3824,8 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				raid_director.load_save_dict(st["raid_director"])
 			if st.has("garrison_commander") and st["garrison_commander"] is Dictionary:
 				garrison_commander.load_save_dict(st["garrison_commander"])
+			if _swamp_region != null and st.has("swamp") and st["swamp"] is Dictionary:
+				_swamp_region.state.load_save_dict(st["swamp"])
 			_sync_commander_visuals()
 			if hud != null:
 				hud.refresh_commander_shop_ui(garrison_commander)
@@ -3842,7 +3888,7 @@ func flush_auto_save_now() -> bool:
 		blist.append({
 			"id": id, "type": b["type"], "cell": [b["cell"].x, b["cell"].y],
 			"rot": b["rot"], "level": b["level"], "hp": int(b.get("hp", 500)), "max_hp": int(b.get("max_hp", 500)),
-			"ruined": b["ruined"], "build_left": b["build_left"], "paid": b.get("paid", {}), "queue": 0, "progress": 0.0
+			"ruined": b["ruined"], "build_left": b["build_left"], "paid": b.get("paid", {}), "gate_scale": float(b.get("gate_scale", 1.0)), "queue": 0, "progress": 0.0
 		})
 	st["buildings"] = blist
 	st["workers"] = {"woodcutter": _woodcutters.size(), "miner": _miners.size(), "builder": _builders.size()}
@@ -3860,6 +3906,8 @@ func flush_auto_save_now() -> bool:
 	st["garrison_commander"] = garrison_commander.to_save_dict()
 	st["territory_plots"] = territory_system.to_save_array()
 	st["inventory"] = building_inventory.to_save_array()
+	if _swamp_region != null:
+		st["swamp"] = _swamp_region.state.to_save_dict()
 	var write_err := SaveData.write(st, _save_path)
 	if write_err == OK:
 		_save_dirty = false
@@ -4287,6 +4335,19 @@ func _sync_strategic_map_now() -> void:
 		apts,
 		_clamp_slot_to_valid_ground
 	)
+	if _swamp_region != null:
+		strategic_map.sync_swamp_state(_swamp_region.gather_map_targets(), _swamp_region.plans)
+
+
+func _on_swamp_plan_assigned(squad_id: int, plan: TeamPlan) -> void:
+	if _swamp_region == null or plan == null:
+		return
+	_swamp_region.assign_plan(squad_id, plan)
+	var slot_num := _swamp_region.plan_order.find(squad_id) + 1
+	sfx.play("advance")
+	if hud != null:
+		hud.set_hint("🐊 Đã gán kế hoạch Đầm Lầy cho Đội #%d! Nhấn phím [%d] để Triển khai." % [squad_id, maxi(1, slot_num)])
+	_sync_strategic_map_now()
 
 
 func _on_assign_squad_point_requested(squad_id: int, pos: Vector3, facing_dir: Vector3) -> void:
@@ -4760,7 +4821,23 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 				already_covered = true
 				break
 		if not already_covered:
-			alert_system.report_threat(ep, 1, float(ed.get("power", 10.0)), _ally_power_near(ep), false)
+			var edir := AlertSystem.direction_from_pos(ep)
+			var grp_sum := Vector3.ZERO
+			var grp_cnt := 0
+			var grp_pow := 0.0
+			for ed2 in enemy_dicts:
+				if int(ed2.get("hp", 0)) <= 0 or not bool(ed2.get("is_raider", false)):
+					continue
+				var ep2: Vector3 = ed2.get("position", Vector3.ZERO)
+				if AlertSystem.direction_from_pos(ep2) == edir or Vector2(ep2.x - ep.x, ep2.z - ep.z).length() <= 45.0:
+					grp_sum += ep2
+					grp_cnt += 1
+					grp_pow += float(ed2.get("power", 10.0))
+			var cpos := (grp_sum / float(grp_cnt)) if grp_cnt > 0 else ep
+			alert_system.report_threat(cpos, maxi(1, grp_cnt), maxf(10.0, grp_pow), _ally_power_near(cpos), false)
+			if garrison_commander != null and garrison_commander.is_active():
+				garrison_commander._battle_warm_timer = 35.0
+				garrison_commander.decision_cooldown_timer = 0.0
 
 
 func _spawn_raider_enemy(kind: String, pos: Vector3, group_id: int, elite_mul: float = 1.0) -> Enemy:

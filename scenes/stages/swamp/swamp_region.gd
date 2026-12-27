@@ -18,6 +18,9 @@ const DEAD_TREE_MODEL := SWAMP_MODELS + "dead_tree.glb"
 
 const CROC_ID_BASE := 9001
 const DAM_TARGET_ID := 9100
+const CARCASS_TARGET_ID := 9101
+const BLACKSMITH_ID := -900
+const VISION_RANGE_M := 12.0
 
 var state: SwampStageState = SwampStageState.new()
 var _tgen: TerrainGen = null
@@ -33,6 +36,106 @@ var _dam_node: Node3D = null
 var _dam_broken_node: Node3D = null
 var _hud_banner: PanelContainer = null
 var _hud_lbl: Label = null
+var plans: Dictionary = {} # squad_id -> TeamPlan
+var plan_order: Array[int] = []
+var _plan_tick_cache: Dictionary = {} # squad_id -> Dictionary
+
+
+func assign_plan(squad_id: int, plan: TeamPlan) -> void:
+	if squad_id <= 0 or plan == null:
+		return
+	plans[squad_id] = plan
+	if not (squad_id in plan_order):
+		if plan_order.size() >= 3:
+			var removed := plan_order[0]
+			plan_order.remove_at(0)
+			plans.erase(removed)
+		plan_order.append(squad_id)
+	_plan_tick_cache.erase(squad_id)
+
+
+func deploy_slot(slot_idx: int) -> bool:
+	if slot_idx < 0 or slot_idx >= plan_order.size():
+		return false
+	var sid := plan_order[slot_idx]
+	if not plans.has(sid):
+		return false
+	(plans[sid] as TeamPlan).deploy()
+	_plan_tick_cache.erase(sid)
+	return true
+
+
+func has_active_plan_for(squad_id: int) -> bool:
+	return plans.has(squad_id)
+
+
+func step_squad_plan(squad_id: int, squad_pos: Vector3, dt: float) -> Dictionary:
+	if not plans.has(squad_id):
+		return {}
+	var plan: TeamPlan = plans[squad_id]
+	var anchor := squad_pos
+	if plan.state == TeamPlan.PlanState.DANG_DEN:
+		anchor = plan.wait_point if plan.has_wait_point else squad_pos
+		if Vector2(squad_pos.x - anchor.x, squad_pos.z - anchor.z).length() <= 1.8:
+			plan.on_arrived_wait_point()
+	elif plan.state == TeamPlan.PlanState.SAN_SANG:
+		anchor = plan.wait_point if plan.has_wait_point else squad_pos
+	elif plan.state == TeamPlan.PlanState.DANG_THI_HANH:
+		if plan.action_type == TeamPlan.ActionType.BO_TRI:
+			anchor = plan.target_pos
+		elif plan.action_type == TeamPlan.ActionType.TAN_CONG:
+			var tpos: Variant = _resolve_target_pos(plan.target_id, plan.target_pos)
+			if tpos == null:
+				plan.complete_action()
+				anchor = squad_pos
+			else:
+				anchor = tpos as Vector3
+		elif plan.action_type == TeamPlan.ActionType.NHU:
+			var nearest_d := INF
+			var has_chasers := false
+			for c in _crocs:
+				var ai: CrocodileAI = c["ai"]
+				if ai.state == CrocodileAI.State.CHASE:
+					has_chasers = true
+					nearest_d = minf(nearest_d, Vector2(ai.position.x - squad_pos.x, ai.position.z - squad_pos.z).length())
+			var mode := plan.update_lure(nearest_d, has_chasers, 5.5 * dt)
+			if mode == "RUN":
+				anchor = plan.wait_point + plan.lure_dir * plan.lure_traveled
+			else:
+				anchor = squad_pos
+	elif plan.state == TeamPlan.PlanState.XONG:
+		anchor = squad_pos
+	return {
+		"anchor": anchor,
+		"can_attack": plan.can_auto_attack(),
+		"state": plan.state,
+	}
+
+
+func _resolve_target_pos(tid: int, fallback: Vector3) -> Variant:
+	if tid == DAM_TARGET_ID:
+		return null if state.dam_broken else SwampTerrain.world_dam_pos()
+	if tid == CARCASS_TARGET_ID:
+		return null if state.carcass_used else SwampTerrain.WORLD_CARCASS_POS
+	if tid > 0:
+		for c in _crocs:
+			var ai: CrocodileAI = c["ai"]
+			if ai.id == tid:
+				return null if ai.state == CrocodileAI.State.DEAD else ai.position
+	return fallback
+
+
+func gather_map_targets() -> Array:
+	var out: Array = []
+	if not state.dam_broken:
+		out.append({"id": DAM_TARGET_ID, "pos": SwampTerrain.world_dam_pos(), "kind": "dam"})
+	if not state.carcass_used:
+		out.append({"id": CARCASS_TARGET_ID, "pos": SwampTerrain.WORLD_CARCASS_POS, "kind": "carcass"})
+	for c in _crocs:
+		var ai: CrocodileAI = c["ai"]
+		if ai.state != CrocodileAI.State.DEAD:
+			out.append({"id": ai.id, "pos": ai.position, "kind": "boss" if ai.is_boss else "croc"})
+	return out
 
 
 func setup(p_tgen: TerrainGen, p_general: General, p_soldiers: Array, p_stockpile: Stockpile, p_sfx: SoundFX, p_map: StrategicMap, p_hud: Control) -> void:
@@ -255,6 +358,7 @@ func apply_hit(target_id: int, base_dmg: int, attacker_world_pos: Vector3, attac
 		if ai.id != target_id or ai.state == CrocodileAI.State.DEAD:
 			continue
 		var dir_mult := CombatRules.directional_armor_multiplier(attacker_world_pos, ai.position, ai.facing)
+		state.record_hit_direction(dir_mult)
 		var final_dmg := maxi(1, int(floor(float(base_dmg) * dir_mult + 0.5)))
 		ai.on_damaged(final_dmg, attacker_id)
 		for other in _crocs:
@@ -281,6 +385,7 @@ func _process(delta: float) -> void:
 	if _general == null:
 		return
 
+	state.step_cooldown(delta)
 	var gen_in_swamp := SwampTerrain.is_world_in_swamp(_general.global_position)
 	if _strategic_map != null and _strategic_map.swamp_mode != gen_in_swamp:
 		_strategic_map.set_swamp_mode(gen_in_swamp)
@@ -305,6 +410,8 @@ func _process(delta: float) -> void:
 	var gpos := _general.global_position
 	state.general_hp = _general.unit_state.hp
 	candidates.append({"id": 0, "hp": state.general_hp, "position": gpos, "last_attack_age_s": 5.0})
+	if state.blacksmith_hp > 0:
+		candidates.append({"id": BLACKSMITH_ID, "hp": state.blacksmith_hp, "position": state.blacksmith_pos, "last_attack_age_s": 5.0})
 	var carcass_wp := SwampTerrain.WORLD_CARCASS_POS
 	var nearest_carcass_dist := Vector2(gpos.x - carcass_wp.x, gpos.z - carcass_wp.z).length()
 	var escort_allies: Array = [{"id": 0, "alive_count": 1 if state.general_hp > 0 else 0, "position": gpos}]
@@ -374,9 +481,12 @@ func _process(delta: float) -> void:
 			var dist := diff.length()
 			if dist > ai.attack_range:
 				moving = true
-				ai.facing = diff.normalized()
-				ai.position += ai.facing * c_spd * delta
+				ai.turn_towards(diff, delta)
+				var next_p := ai.position + ai.facing * c_spd * delta
+				if SwampTerrain.get_world_zone(next_p, state.mud_drained) != SwampTerrain.Zone.DOCK:
+					ai.position = next_p
 			elif float(c["atk_cd"]) <= 0.0:
+				ai.turn_towards(diff, delta)
 				c["atk_cd"] = ai.cooldown_s
 				if cnode != null:
 					CombatFX.play_anim(cnode, "attack", true)
@@ -386,7 +496,7 @@ func _process(delta: float) -> void:
 			to_home.y = 0.0
 			if to_home.length() > 0.5:
 				moving = true
-				ai.facing = to_home.normalized()
+				ai.turn_towards(to_home, delta)
 				ai.position += ai.facing * c_spd * delta
 			else:
 				ai.state = CrocodileAI.State.IDLE
@@ -395,7 +505,7 @@ func _process(delta: float) -> void:
 			to_bait.y = 0.0
 			if to_bait.length() > 1.5:
 				moving = true
-				ai.facing = to_bait.normalized()
+				ai.turn_towards(to_bait, delta)
 				ai.position += ai.facing * c_spd * delta
 			else:
 				ai.eat_timer -= delta
@@ -408,19 +518,34 @@ func _process(delta: float) -> void:
 			var look_wp := Vector3(ai.position.x + ai.facing.x, cwp.y, ai.position.z + ai.facing.z)
 			if cwp.distance_to(look_wp) > 0.05:
 				cnode.look_at(look_wp, Vector3.UP)
+			# 12m vision fog in swamp
+			var in_vision := not gen_in_swamp
+			if gen_in_swamp:
+				for cand in candidates:
+					if int(cand["id"]) == BLACKSMITH_ID:
+						continue
+					var cp: Vector3 = cand["position"]
+					if Vector2(cp.x - ai.position.x, cp.z - ai.position.z).length() <= VISION_RANGE_M:
+						in_vision = true
+						break
+			cnode.visible = in_vision
 			if ai.state == CrocodileAI.State.SLEEPING:
 				CombatFX.play_anim(cnode, "sleep")
 			else:
 				CombatFX.play_anim(cnode, "walk" if moving else "idle")
 
-	# Win/Loss evaluation in world coords
+	# Win/Loss evaluation in world coords (Defeat takes precedence on same frame)
 	if state.blacksmith_hp <= 0 or state.general_hp <= 0:
 		state.result = SwampStageState.Result.DEFEAT
 	elif SwampTerrain.get_world_zone(state.blacksmith_pos, state.mud_drained) == SwampTerrain.Zone.DOCK:
 		state.result = SwampStageState.Result.VICTORY
-		state.reward_iron_granted = SwampStageState.IRON_REWARD
-		if _stockpile != null:
-			_stockpile.add_stored("iron_ingot", state.reward_iron_granted)
+		if state.cooldown_remaining_s <= 0.0:
+			state.reward_iron_granted = SwampStageState.IRON_REWARD
+			state.cooldown_remaining_s = SwampStageState.REPLAY_COOLDOWN_S
+			if _stockpile != null:
+				_stockpile.add_stored("iron_ingot", state.reward_iron_granted)
+		else:
+			state.reward_iron_granted = 0
 
 	if _hud_banner != null and _hud_lbl != null:
 		_hud_banner.visible = gen_in_swamp or state.result != SwampStageState.Result.ONGOING
@@ -428,7 +553,8 @@ func _process(delta: float) -> void:
 			if state.result == SwampStageState.Result.VICTORY:
 				_hud_lbl.text = " 🎉 ĐẦM LẦY: CHIẾN THẮNG! (%d/3 ⭐) +%d Thỏi sắt vào kho " % [state.compute_stars(), state.reward_iron_granted]
 			elif state.result == SwampStageState.Result.DEFEAT:
-				_hud_lbl.text = " 💀 ĐẦM LẦY: THẤT BẠI! Thợ rèn hoặc Tướng đã gục "
+				var r := state.hit_direction_ratios()
+				_hud_lbl.text = " 💀 ĐẦM LẦY: THẤT BẠI! Trúng Đầu %.0f%% • Hông %.0f%% • Đuôi %.0f%% " % [r["head_pct"], r["flank_pct"], r["tail_pct"]]
 			else:
 				_hud_lbl.text = " 🐊 Đầm Lầy Cá Sấu | Thợ rèn (giữa đầm): %d HP | Đập gỗ: %s | Bùn: %s " % [
 					state.blacksmith_hp,
@@ -438,6 +564,12 @@ func _process(delta: float) -> void:
 
 
 func _deal_croc_damage(target_id: int, dmg: int) -> void:
+	if target_id == BLACKSMITH_ID:
+		state.blacksmith_hp = maxi(0, state.blacksmith_hp - dmg)
+		if _blacksmith_node != null:
+			CombatFX.spawn_damage_number(self, _blacksmith_node.global_position, dmg, Color(1.0, 0.25, 0.25))
+			CombatFX.update_overhead_hp(_blacksmith_node, state.blacksmith_hp, 60)
+		return
 	if target_id == 0 and _general != null:
 		_general.unit_state.take_damage(dmg)
 		CombatFX.spawn_damage_number(self, _general.global_position, dmg, Color(1.0, 0.25, 0.25))

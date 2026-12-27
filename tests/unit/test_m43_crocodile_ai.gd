@@ -34,3 +34,12 @@ func test_boss_sleep_and_wake() -> void:
 	assert_eq(boss.state, CrocodileAI.State.SLEEPING)
 	boss.step_ai(0.1, [{"id": 1, "hp": 100, "position": Vector3(6.0, 0.0, -23.0)}]) # 4m away
 	assert_ne(boss.state, CrocodileAI.State.SLEEPING)
+
+
+func test_turn_speed_limits_instant_rotation() -> void:
+	var croc := CrocodileAI.new(1, 0, Vector3.ZERO, false)
+	croc.facing = Vector3(0.0, 0.0, -1.0) # North
+	# Target is directly behind (South): 180 deg away; in 1.0s at 60 deg/s, can only rotate ~60 deg
+	croc.turn_towards(Vector3(0.0, 0.0, 1.0), 1.0)
+	var ang := rad_to_deg(acos(clampf(croc.facing.dot(Vector3(0.0, 0.0, -1.0)), -1.0, 1.0)))
+	assert_almost_eq(ang, 60.0, 1.0, "Crocodile must rotate at 60 deg/s, not instantaneously")

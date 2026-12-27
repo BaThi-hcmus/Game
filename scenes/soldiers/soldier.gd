@@ -21,6 +21,7 @@ var aura_speed_mul: float = 1.0
 var aura_dr_mul: float = 1.0
 var move_speed_mul: float = 1.0
 var terrain_ref: TerrainGen = null
+var grid_ref: BaseGrid = null
 var _disengage_timer: float = 0.0
 var _regen_accum: float = 0.0
 var _stuck_timer: float = 0.0
@@ -29,6 +30,9 @@ var _avoid_sign: float = 1.0
 var _avoid_timer: float = 0.0
 var _steer_timer: float = 0.0
 var _cached_steer_dir: Vector3 = Vector3.ZERO
+var _wall_path: Array[Vector3] = []
+var _wall_path_dest: Vector3 = Vector3(99999, 0, 99999)
+var _wall_path_timer: float = 0.0
 
 
 func setup(p_state: UnitState) -> void:
@@ -254,8 +258,28 @@ func _engage_enemy_dict(target_enemy: Dictionary, delta: float, fallback_anchor:
 
 func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_teleport_general: bool = true) -> void:
 	var cur_pos := global_position if is_inside_tree() else position
-	# Route across nearest river bridge if cur_pos and dest are on opposite banks
-	var effective_dest := _route_via_river_bridge(cur_pos, dest)
+	# Route across nearest river bridge / around city walls using cached Grid A*
+	var bridge_dest := _route_via_river_bridge(cur_pos, dest)
+	var effective_dest := bridge_dest
+	if grid_ref != null:
+		_wall_path_timer = maxf(0.0, _wall_path_timer - delta)
+		var dest_changed := Vector2(bridge_dest.x - _wall_path_dest.x, bridge_dest.z - _wall_path_dest.z).length() > 3.5
+		var cur_wp_blocked := (not _wall_path.is_empty()) and _wall_path_timer <= 0.0 and grid_ref.has_wall_on_segment(cur_pos, _wall_path[0])
+		if _wall_path.is_empty() or dest_changed or cur_wp_blocked:
+			if grid_ref.has_wall_on_segment(cur_pos, bridge_dest):
+				_wall_path = grid_ref.find_wall_path(cur_pos, bridge_dest)
+			else:
+				_wall_path = [bridge_dest]
+			_wall_path_dest = bridge_dest
+			_wall_path_timer = 0.75
+		while _wall_path.size() > 1:
+			var wp0 := _wall_path[0]
+			if Vector2(wp0.x - cur_pos.x, wp0.z - cur_pos.z).length() <= 1.4 or not grid_ref.has_wall_on_segment(cur_pos, _wall_path[1]):
+				_wall_path.remove_at(0)
+			else:
+				break
+		if not _wall_path.is_empty():
+			effective_dest = _wall_path[0]
 	var diff := Vector3(effective_dest.x - cur_pos.x, 0.0, effective_dest.z - cur_pos.z)
 	if diff.length() <= 0.15:
 		velocity = Vector3.ZERO
@@ -336,9 +360,11 @@ func _route_via_river_bridge(cur_pos: Vector3, dest: Vector3) -> Vector3:
 
 
 func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist: float) -> bool:
+	var p := cur_pos + cand_dir * dist
+	if grid_ref != null and grid_ref.is_wall_blocked_at(p):
+		return true
 	if terrain_ref == null:
 		return false
-	var p := cur_pos + cand_dir * dist
 	if terrain_ref.cached_surface_at(p.x, p.z) == TerrainGen.Surface.WATER:
 		if not _on_bridge_surface(p.x, p.z):
 			return true

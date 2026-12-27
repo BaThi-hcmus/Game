@@ -39,3 +39,23 @@ func test_carcass_stir_and_stars() -> void:
 	st.boss_killed = true
 	st.evaluate_outcome()
 	assert_eq(st.compute_stars(), 3)
+
+
+func test_hit_direction_ratios_and_cooldown_save() -> void:
+	var st := SwampStageState.new()
+	st.record_hit_direction(0.2)  # head
+	st.record_hit_direction(1.0)  # flank
+	st.record_hit_direction(1.25) # tail
+	st.record_hit_direction(1.25) # tail
+	var r := st.hit_direction_ratios()
+	assert_almost_eq(float(r["head_pct"]), 25.0, 0.01)
+	assert_almost_eq(float(r["flank_pct"]), 25.0, 0.01)
+	assert_almost_eq(float(r["tail_pct"]), 50.0, 0.01)
+
+	st.cooldown_remaining_s = 120.0
+	var saved := st.to_save_dict()
+	var st2 := SwampStageState.new()
+	st2.load_save_dict(saved)
+	assert_almost_eq(st2.cooldown_remaining_s, 120.0, 0.01)
+	st2.step_cooldown(20.0)
+	assert_almost_eq(st2.cooldown_remaining_s, 100.0, 0.01)

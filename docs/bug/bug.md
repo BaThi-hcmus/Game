@@ -1,0 +1,5 @@
+1. ở các bãi farm quái, tôi lại gần, bọn chúng đuổi theo tôi, khi đi xa tới 1 giới hạn nào đó thì bọn chúng không đuổi theo nữa, trong lúc bọn chúng quay về thì dù tôi có lại gần thì bọn chúng cũng không phản ứng, như vậy là không hợp lý nhé
+
+2. Khi mới vào game (hoặc khi chỉ huy chết và được hồi sinh về thành) thì quân lính tự động di chuyển lại về vị trí cũ, tôi không muốn như vậy, khi vào game phải tự render lính ở vị trí cũ luôn, chứ phải chờ thời gian cho chúng đi bộ về vị trí cũ thì không hợp lý và lâu nữa
+
+3. Tôi vừa gặp 1 tình huống lạ, 1 đợt đại tập kích bắt đầu, quân tôi chết hết, sau đó tôi về thanh để quân tự hồi sinh lại, lúc đó quái vật đi đến cầu rồi, có 2 chuyện tôi thấy không hợp lý: 1 là quân ở trạm số 1 vẫn chạy về báo cáo tình hình tiếp (có lẻ do nó vừa được hồi sinh và thấy quái ở câu đang nằm trong phạm vi có thể quan sát được hay chăng), thứ 2 là quân tôi ra cổng chính nhưng không đánh được quái ngay cây cầu, tất cả bị dồn lại 1 cục, lúc mở đầu đợt tập kích thì chúng đi qua cầu và đánh bình thường được mà, nhưng sau khi được hồi sinh thì xay ra 1 số bug như trên

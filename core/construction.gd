@@ -369,4 +369,8 @@ func resize_gate(id: int, new_scale: float, stockpile: Stockpile, economy: Econo
 	if not _pay(cost, stockpile, economy):
 		return {"ok": false, "reason": "insufficient_resources", "cost": cost}
 	b["gate_scale"] = snappedf(clamped_new, 0.05)
+	if not b.has("paid"):
+		b["paid"] = {}
+	for k in cost.keys():
+		b["paid"][k] = int(b["paid"].get(k, 0)) + int(cost[k])
 	return {"ok": true, "cost": cost, "old_scale": old_scale, "new_scale": b["gate_scale"]}

@@ -23,3 +23,21 @@ func test_e2e_swamp_phase5_map_plan_and_deploy() -> void:
 	plan2.deploy()
 	assert_eq(plan1.state, TeamPlan.PlanState.DANG_THI_HANH)
 	assert_eq(plan2.state, TeamPlan.PlanState.DANG_THI_HANH)
+
+	# Verify SwampRegion + StrategicMap signal integration
+	var region := SwampRegion.new()
+	add_child_autofree(region)
+	var received: Array = []
+	map.swamp_plan_assigned.connect(func(sid: int, pl: TeamPlan):
+		region.assign_plan(sid, pl)
+		received.append(sid)
+	)
+	map.selected_squad_id = 1
+	map.set_swamp_action(TeamPlan.ActionType.BO_TRI)
+	map._update_preview_from_drag(SwampTerrain.WORLD_DOCK_POS, SwampTerrain.WORLD_DOCK_POS)
+	map.confirm_pending_order()
+	assert_eq(received.size(), 1)
+	assert_true(region.has_active_plan_for(1))
+	assert_true(region.deploy_slot(0))
+	var res := region.step_squad_plan(1, SwampTerrain.WORLD_DOCK_POS, 0.1)
+	assert_true(bool(res.get("can_attack", false)))

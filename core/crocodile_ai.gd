@@ -68,6 +68,24 @@ func current_speed(mud_drained: bool) -> float:
 	return speed_dry
 
 
+func turn_towards(target_dir: Vector3, dt: float) -> void:
+	var desired := Vector2(target_dir.x, target_dir.z)
+	if desired.length_squared() < 0.00001:
+		return
+	desired = desired.normalized()
+	var cur := Vector2(facing.x, facing.z)
+	if cur.length_squared() < 0.00001:
+		facing = Vector3(desired.x, 0.0, desired.y)
+		return
+	cur = cur.normalized()
+	var cur_ang := atan2(cur.y, cur.x)
+	var dst_ang := atan2(desired.y, desired.x)
+	var diff := wrapf(dst_ang - cur_ang, -PI, PI)
+	var max_step := deg_to_rad(turn_speed_deg) * maxf(0.0, dt)
+	var new_ang := cur_ang + clampf(diff, -max_step, max_step)
+	facing = Vector3(cos(new_ang), 0.0, sin(new_ang))
+
+
 func can_detect_unit(unit_pos: Vector3, last_attack_age_s: float) -> bool:
 	var dist := Vector2(unit_pos.x - position.x, unit_pos.z - position.z).length()
 	if state == State.EATING:
