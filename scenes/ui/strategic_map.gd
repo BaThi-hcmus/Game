@@ -246,8 +246,12 @@ var _status_lbl: Label
 var _confirm_btn: Button
 var _cancel_btn: Button
 var _flip_btn: Button
-var _delegate_btn: Button
-var _swamp_action_hb: HBoxContainer
+var _recall_btn: Button
+var _restore_btn: Button
+var _swamp_atk_btn: Button
+var _swamp_hold_btn: Button
+var _swamp_lure_btn: Button
+var _swamp_clue_btn: Button
 
 var _baked_dirty: bool = true
 var _last_territory_count: int = -1
@@ -301,7 +305,7 @@ func _ready() -> void:
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 12)
 	var ttl := Label.new()
-	ttl.text = "🗺️ BẢN ĐỒ CHIẾN LƯỢC TOÀN CỤC [Phím M] — Click chọn Đội → Click Trạm / Chốt hoặc Kéo Vẽ Đường Dàn Hàng"
+	ttl.text = "🗺️ BẢN ĐỒ CHIẾN LƯỢC [M]"
 	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ttl.add_theme_font_size_override("font_size", 17)
 	ttl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
@@ -372,56 +376,48 @@ func _ready() -> void:
 	_cancel_btn.pressed.connect(clear_pending_order)
 
 	_confirm_btn = Button.new()
-	_confirm_btn.text = "✔ Xong (Áp dụng) [Enter]"
+	_confirm_btn.text = "✔ Áp dụng [Enter]"
 	_confirm_btn.visible = false
 	UITheme.style_button(_confirm_btn, Color(0.18, 0.44, 0.24), Color(0.54, 0.92, 0.58), 15, 38.0)
 	_confirm_btn.pressed.connect(confirm_pending_order)
 
-	_delegate_btn = Button.new()
-	_delegate_btn.text = "🤝 Ủy quyền Đồn Trưởng: TẮT"
-	UITheme.style_button(_delegate_btn, Color(0.32, 0.26, 0.16), Color(0.92, 0.72, 0.36), 14, 38.0)
-	_delegate_btn.pressed.connect(func(): toggle_delegation_requested.emit())
-
-	var recall_b := Button.new()
-	recall_b.text = "🏰 Triệu hồi vào Thành"
-	UITheme.style_button(recall_b, Color(0.20, 0.30, 0.46), Color(0.50, 0.74, 0.96), 14, 38.0)
-	recall_b.pressed.connect(func():
+	_recall_btn = Button.new()
+	_recall_btn.text = "🏰 Về Thành"
+	UITheme.style_button(_recall_btn, Color(0.20, 0.30, 0.46), Color(0.50, 0.74, 0.96), 14, 38.0)
+	_recall_btn.pressed.connect(func():
 		clear_pending_order()
 		recall_all_to_camp_requested.emit()
 	)
 
-	var restore_b := Button.new()
-	restore_b.text = "↩️ Trở về vị trí cũ"
-	UITheme.style_button(restore_b, Color(0.24, 0.36, 0.28), Color(0.52, 0.86, 0.62), 14, 38.0)
-	restore_b.pressed.connect(func():
+	_restore_btn = Button.new()
+	_restore_btn.text = "↩️ Vị trí cũ"
+	UITheme.style_button(_restore_btn, Color(0.24, 0.36, 0.28), Color(0.52, 0.86, 0.62), 14, 38.0)
+	_restore_btn.pressed.connect(func():
 		clear_pending_order()
 		restore_previous_deployments_requested.emit()
 	)
+
+	_swamp_atk_btn = Button.new(); _swamp_atk_btn.text = "⚔️ Tấn công"; UITheme.style_button(_swamp_atk_btn, Color(0.42, 0.18, 0.18), Color(0.92, 0.48, 0.42), 14, 38.0)
+	_swamp_atk_btn.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.TAN_CONG); _set_status("⚔️ Chọn đội → Click Cá sấu / Đập gỗ / Đống xác"))
+	_swamp_hold_btn = Button.new(); _swamp_hold_btn.text = "🛡️ Bố trí"; UITheme.style_button(_swamp_hold_btn, Color(0.20, 0.34, 0.44), Color(0.52, 0.80, 0.96), 14, 38.0)
+	_swamp_hold_btn.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.BO_TRI); _set_status("🛡️ Chọn đội → Click điểm giữ vị trí"))
+	_swamp_lure_btn = Button.new(); _swamp_lure_btn.text = "🪝 Nhử"; UITheme.style_button(_swamp_lure_btn, Color(0.36, 0.28, 0.14), Color(0.92, 0.78, 0.36), 14, 38.0)
+	_swamp_lure_btn.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.NHU); _set_status("🪝 Chọn đội → Bấm chờ rồi kéo hướng chạy ≤25m"))
+	_swamp_clue_btn = Button.new(); _swamp_clue_btn.text = "💡 Manh mối"; UITheme.style_button(_swamp_clue_btn, Color(0.24, 0.24, 0.32), Color(0.92, 0.84, 0.48), 14, 38.0)
+	_swamp_clue_btn.pressed.connect(func(): _set_status("💡 “Da đầu chúng chém mẻ cả rìu.” • “Bu quanh đống xác phía tây.” • “Con đập mục lắm rồi.”"))
 
 	bot_hb.add_child(_status_lbl)
 	bot_hb.add_child(_flip_btn)
 	bot_hb.add_child(_cancel_btn)
 	bot_hb.add_child(_confirm_btn)
-	bot_hb.add_child(_delegate_btn)
-	bot_hb.add_child(recall_b)
-	bot_hb.add_child(restore_b)
+	bot_hb.add_child(_recall_btn)
+	bot_hb.add_child(_restore_btn)
+	bot_hb.add_child(_swamp_atk_btn)
+	bot_hb.add_child(_swamp_hold_btn)
+	bot_hb.add_child(_swamp_lure_btn)
+	bot_hb.add_child(_swamp_clue_btn)
 	root_vb.add_child(bot_hb)
-
-	_swamp_action_hb = HBoxContainer.new()
-	_swamp_action_hb.visible = false
-	_swamp_action_hb.add_theme_constant_override("separation", 8)
-	var b_atk := Button.new(); b_atk.text = "⚔️ Tấn công (Đầm lầy)"; UITheme.style_button(b_atk, Color(0.42, 0.18, 0.18), Color(0.92, 0.48, 0.42), 13, 34.0)
-	b_atk.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.TAN_CONG); _set_status("🐊 Kế hoạch Đầm Lầy: TẤN CÔNG mục tiêu"))
-	var b_hold := Button.new(); b_hold.text = "🛡️ Bố trí (Đầm lầy)"; UITheme.style_button(b_hold, Color(0.20, 0.34, 0.44), Color(0.52, 0.80, 0.96), 13, 34.0)
-	b_hold.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.BO_TRI); _set_status("🐊 Kế hoạch Đầm Lầy: BỐ TRÍ giữ điểm"))
-	var b_lure := Button.new(); b_lure.text = "🪝 Nhử (Đầm lầy)"; UITheme.style_button(b_lure, Color(0.36, 0.28, 0.14), Color(0.92, 0.78, 0.36), 13, 34.0)
-	b_lure.pressed.connect(func(): set_swamp_action(TeamPlan.ActionType.NHU); _set_status("🐊 Kế hoạch Đầm Lầy: NHỬ (bấm chờ rồi kéo hướng chạy ≤25m)"))
-	var clue_lbl := Label.new()
-	clue_lbl.text = "💡 “Da đầu chúng chém mẻ cả rìu.” • “Chúng bu quanh đống xác thú phía tây.” • “Con đập kia mục lắm rồi.”"
-	clue_lbl.add_theme_font_size_override("font_size", 12)
-	clue_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.55))
-	_swamp_action_hb.add_child(b_atk); _swamp_action_hb.add_child(b_hold); _swamp_action_hb.add_child(b_lure); _swamp_action_hb.add_child(clue_lbl)
-	root_vb.add_child(_swamp_action_hb)
+	_refresh_bottom_context_buttons()
 
 	_panel.add_child(root_vb)
 	add_child(_panel)
@@ -433,8 +429,17 @@ var swamp_action_type: int = TeamPlan.ActionType.BO_TRI
 
 func set_swamp_mode(enabled: bool) -> void:
 	swamp_mode = enabled
-	if _swamp_action_hb != null:
-		_swamp_action_hb.visible = enabled
+	_refresh_bottom_context_buttons()
+
+
+func _refresh_bottom_context_buttons() -> void:
+	var drawing := has_pending_order()
+	if _recall_btn != null: _recall_btn.visible = (not drawing) and (not swamp_mode)
+	if _restore_btn != null: _restore_btn.visible = (not drawing) and (not swamp_mode)
+	if _swamp_atk_btn != null: _swamp_atk_btn.visible = (not drawing) and swamp_mode
+	if _swamp_hold_btn != null: _swamp_hold_btn.visible = (not drawing) and swamp_mode
+	if _swamp_lure_btn != null: _swamp_lure_btn.visible = (not drawing) and swamp_mode
+	if _swamp_clue_btn != null: _swamp_clue_btn.visible = (not drawing) and swamp_mode
 
 
 func set_swamp_action(action: int) -> void:
@@ -608,16 +613,6 @@ func sync_world_state(
 				"member_positions": mpts,
 			})
 
-	if _delegate_btn != null:
-		if gc == null or not gc.is_appointed():
-			_delegate_btn.text = "🤝 Ủy quyền: Chưa có Đồn Trưởng"
-		elif cmd != null and cmd.commander_delegated:
-			_delegate_btn.text = "🤝 Ủy quyền Đồn Trưởng: BẬT"
-			UITheme.style_button(_delegate_btn, Color(0.18, 0.38, 0.24), Color(0.50, 0.88, 0.56), 14, 38.0)
-		else:
-			_delegate_btn.text = "🤝 Ủy quyền Đồn Trưởng: TẮT"
-			UITheme.style_button(_delegate_btn, Color(0.32, 0.26, 0.16), Color(0.92, 0.72, 0.36), 14, 38.0)
-
 	_rebuild_left_squad_list()
 	if _canvas != null:
 		_canvas.queue_redraw()
@@ -698,6 +693,7 @@ func clear_pending_order() -> void:
 	if _confirm_btn != null: _confirm_btn.visible = false
 	if _cancel_btn != null: _cancel_btn.visible = false
 	if _flip_btn != null: _flip_btn.visible = false
+	_refresh_bottom_context_buttons()
 	if _canvas != null: _canvas.queue_redraw()
 
 
@@ -750,6 +746,7 @@ func _update_preview_from_drag(p_start: Vector3, p_end: Vector3) -> void:
 		if _confirm_btn != null: _confirm_btn.visible = true
 		if _cancel_btn != null: _cancel_btn.visible = true
 		if _flip_btn != null: _flip_btn.visible = false
+		_refresh_bottom_context_buttons()
 		return
 
 	if L < 4.0:
@@ -787,6 +784,7 @@ func _update_preview_from_drag(p_start: Vector3, p_end: Vector3) -> void:
 	if _confirm_btn != null: _confirm_btn.visible = true
 	if _cancel_btn != null: _cancel_btn.visible = true
 	if _flip_btn != null: _flip_btn.visible = (_pending_mode != "post")
+	_refresh_bottom_context_buttons()
 
 
 func _recompute_preview_dots() -> void:

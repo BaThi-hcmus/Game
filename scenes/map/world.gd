@@ -2759,7 +2759,7 @@ func _refresh_selected_edit_bar() -> void:
 	var mhp := int(b.get("max_hp", 500))
 	var st_txt := "ĐỔ NÁT" if bool(b.get("ruined", false)) else ("Hư hại" if hp < mhp else "Bình thường")
 	var title := "%s (Cấp %d) • ❤️ %d/%d [%s]" % [GameCatalog.building_name(bt), blvl, hp, mhp, st_txt]
-	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt), same_cnt, false, bt.begins_with("gate_"))
+	hud.set_edit_mode_ui(true, title, GameCatalog.building_desc(bt), same_cnt, false, bt.begins_with("gate_"), hp < mhp or bool(b.get("ruined", false)))
 
 
 func _on_edit_resize_gate() -> void:
