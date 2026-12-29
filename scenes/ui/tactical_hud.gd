@@ -844,7 +844,7 @@ func refresh_tactical_state(
 		var aprefix := "🚨 ĐẠI TẬP KÍCH" if raid.current_is_major else "🔥 ĐANG TẬP KÍCH"
 		raid_line = "%s ĐỢT #%d: Còn %d quái!" % [aprefix, raid.next_wave, raider_count]
 	elif raid.state == RaidDirector.State.COOLDOWN:
-		raid_line = "🛡️ Đã đẩy lùi quái (Đợt #%d sau %.0fs)" % [raid.next_wave, raid.cooldown_left]
+		raid_line = "Đã đẩy lùi quái (Đợt #%d sau %.0fs)" % [raid.next_wave, raid.cooldown_left]
 
 	var rep_est := repair_sys.estimate_summary(buildings, builder_count, stockpile)
 	var dmg_cnt := int(rep_est["damaged_count"])
@@ -854,16 +854,16 @@ func refresh_tactical_state(
 	var rep_mode := "BẬT" if repair_sys.auto_repair else "TẮT"
 	var hut_lvl := repair_sys.highest_active_builder_hut_level(buildings)
 	var hut_txt := (" (+%d%% tốc)" % int(round((repair_sys.builder_hut_speed_multiplier(buildings) - 1.0) * 100.0))) if hut_lvl > 0 else ""
-	var rep_line := "🔧 Tự sửa [G]: %s • Thợ xây: %d/%d%s" % [rep_mode, builder_count, max_builders, hut_txt]
+	var rep_line := "Tự sửa [G]: %s • Thợ xây: %d/%d%s" % [rep_mode, builder_count, max_builders, hut_txt]
 	if dmg_cnt > 0:
 		var eta_txt := ""
 		if builder_count <= 0:
 			eta_txt = " (Chưa có Thợ xây!)"
 		elif eta > 0.0:
 			eta_txt = " (~%.0fs)" % eta
-		rep_line += "\n🏚️ Cần sửa: %d công trình%s" % [dmg_cnt, eta_txt]
+		rep_line += "\nCần sửa: %d công trình%s" % [dmg_cnt, eta_txt]
 		if miss_res != "":
-			rep_line += "\n⚠️ Tạm dừng sửa %s: Thiếu %s!" % [GameCatalog.building_name(blk_btype), GameCatalog.resource_name(miss_res)]
+			rep_line += "\nTạm dừng sửa %s: Thiếu %s!" % [GameCatalog.building_name(blk_btype), GameCatalog.resource_name(miss_res)]
 
 	if shelter_sys != null:
 		var s_st := shelter_sys.summary_stats()
@@ -873,11 +873,11 @@ func refresh_tactical_state(
 		var sh_exp := int(s_st["exposed"])
 		var sh_wnd := int(s_st["wounded"])
 		if bool(s_st["evacuation_active"]):
-			var exp_warn := (" • ⚠️ %d ngoài hầm!" % sh_exp) if sh_exp > 0 else " • An toàn"
-			rep_line += "\n🏠 Trú ẩn [V]: %d/%d chỗ (Tổng %d thợ%s)" % [sh_occ, sh_cap, tot_civ, exp_warn]
+			var exp_warn := (" • %d ngoài hầm!" % sh_exp) if sh_exp > 0 else " • An toàn"
+			rep_line += "\nTrú ẩn [V]: %d/%d chỗ (Tổng %d thợ%s)" % [sh_occ, sh_cap, tot_civ, exp_warn]
 		else:
-			var wnd_txt := (" • 🩸 %d dưỡng thương" % sh_wnd) if sh_wnd > 0 else ""
-			rep_line += "\n🏠 Sức chứa Hầm: %d/%d thợ%s" % [sh_cap, tot_civ, wnd_txt]
+			var wnd_txt := (" • %d dưỡng thương" % sh_wnd) if sh_wnd > 0 else ""
+			rep_line += "\nSức chứa Hầm: %d/%d thợ%s" % [sh_cap, tot_civ, wnd_txt]
 
 	if _status_label != null:
 		_status_label.text = raid_line + "\n" + rep_line

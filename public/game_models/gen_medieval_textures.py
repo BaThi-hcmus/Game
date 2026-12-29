@@ -7,7 +7,7 @@ Generates smooth, eye-friendly, seamless (toroidal wrap-around) 512x512 RGBA8 me
 import math
 import os
 import random
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 OUT_DIR = "/home/ba-thi/Documents/Game/assets/textures"
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -273,6 +273,89 @@ def gen_wood():
     save_rgba("medieval_wood.png", buf, blur_r=1.25)
 
 
+def gen_grass_card():
+    sz = 256
+    im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    rng = random.Random(611)
+    blades = []
+    for i in range(22):
+        bx = rng.uniform(sz * 0.24, sz * 0.76)
+        tip_dx = (bx - sz * 0.5) * rng.uniform(0.9, 1.8) + rng.uniform(-28.0, 28.0)
+        h = rng.uniform(sz * 0.42, sz * 0.88)
+        w_base = rng.uniform(5.5, 9.5)
+        tone = rng.uniform(0.85, 1.15)
+        blades.append((h, bx, tip_dx, w_base, tone, i % 3 == 0))
+    # Draw taller back blades first, shorter front blades last
+    blades.sort(key=lambda b: -b[0])
+    for h, bx, tip_dx, w_base, tone, is_straw in blades:
+        segs = 10
+        left_pts = []
+        right_pts = []
+        for s in range(segs + 1):
+            t = s / segs
+            y = sz - 1 - t * h
+            curve = (t * t) * tip_dx
+            cx = bx + curve
+            half_w = w_base * (1.0 - t * 0.92)
+            left_pts.append((cx - half_w, y))
+            right_pts.append((cx + half_w, y))
+        poly = left_pts + list(reversed(right_pts))
+        if is_straw:
+            col = (clamp_u8(122 * tone), clamp_u8(110 * tone), clamp_u8(54 * tone), 255)
+        else:
+            col = (clamp_u8(88 * tone), clamp_u8(102 * tone), clamp_u8(50 * tone), 255)
+        draw.polygon(poly, fill=col)
+    # Soft root ambient-occlusion darkening at bottom 24%
+    px = im.load()
+    for y in range(int(sz * 0.72), sz):
+        ao = 0.52 + 0.48 * ((sz - y) / (sz * 0.28))
+        for x in range(sz):
+            r, g, b, a = px[x, y]
+            if a > 0:
+                px[x, y] = (clamp_u8(r * ao), clamp_u8(g * ao), clamp_u8(b * ao), a)
+    im.save(os.path.join(OUT_DIR, "medieval_grass_card.png"), "PNG")
+    print("Saved medieval_grass_card.png")
+
+
+def gen_reeds_card():
+    sz = 256
+    im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    rng = random.Random(612)
+    for i in range(16):
+        bx = rng.uniform(sz * 0.22, sz * 0.78)
+        tip_dx = (bx - sz * 0.5) * rng.uniform(0.7, 1.4) + rng.uniform(-22.0, 22.0)
+        h = rng.uniform(sz * 0.55, sz * 0.94)
+        w_base = rng.uniform(4.0, 6.5)
+        tone = rng.uniform(0.86, 1.14)
+        segs = 10
+        left_pts = []
+        right_pts = []
+        for s in range(segs + 1):
+            t = s / segs
+            y = sz - 1 - t * h
+            cx = bx + (t * t) * tip_dx
+            half_w = w_base * (1.0 - t * 0.88)
+            left_pts.append((cx - half_w, y))
+            right_pts.append((cx + half_w, y))
+        col = (clamp_u8(84 * tone), clamp_u8(96 * tone), clamp_u8(50 * tone), 255)
+        draw.polygon(left_pts + list(reversed(right_pts)), fill=col)
+        if i in (3, 7, 12):
+            tx = bx + 0.72 * tip_dx
+            ty = sz - 1 - 0.82 * h
+            draw.rounded_rectangle([tx - 4, ty - 14, tx + 4, ty + 14], radius=3, fill=(88, 66, 44, 255))
+    px = im.load()
+    for y in range(int(sz * 0.75), sz):
+        ao = 0.50 + 0.50 * ((sz - y) / (sz * 0.25))
+        for x in range(sz):
+            r, g, b, a = px[x, y]
+            if a > 0:
+                px[x, y] = (clamp_u8(r * ao), clamp_u8(g * ao), clamp_u8(b * ao), a)
+    im.save(os.path.join(OUT_DIR, "medieval_reeds_card.png"), "PNG")
+    print("Saved medieval_reeds_card.png")
+
+
 if __name__ == "__main__":
     gen_noise_pack()
     gen_velvet_grass("medieval_grass.png", (96, 108, 58), (112, 122, 66), (80, 90, 48), 101)
@@ -281,3 +364,5 @@ if __name__ == "__main__":
     gen_rock()
     gen_stone_masonry()
     gen_wood()
+    gen_grass_card()
+    gen_reeds_card()

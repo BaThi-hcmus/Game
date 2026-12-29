@@ -86,6 +86,25 @@ void fragment() {
 		float roof_moss = smoothstep(0.60, 0.85, n_pack.r);
 		col = mix(col, moss_color.rgb * 0.85, roof_moss * 0.36);
 		rough = 0.87;
+	} else if (mat_kind == 5) {
+		// Half-Timbered Medieval Lime Plaster & Dark Oak Framing Beams (like house in refs/cong_go.png)
+		vec4 pl = texture(tex_noise, tuv * 0.85);
+		vec4 wd = texture(tex_wood, vec2(tuv.x * 0.85, tuv.y * 0.45));
+		h_bump = pl.b;
+		vec3 plaster_col = mix(primary_color.rgb * 0.86, primary_color.rgb, 0.42 + 0.58 * pl.g);
+		// Vertical framing posts every 1.45m + horizontal storey/eave beams on vertical walls
+		float is_wall = 1.0 - smoothstep(0.55, 0.82, abs(v_world_normal.y));
+		float post_u = abs(fract((v_local_pos.x + v_local_pos.z) / 1.45) - 0.5) * 2.0;
+		float beam_v1 = abs(v_local_pos.y - 1.35);
+		float beam_v2 = abs(v_local_pos.y - 2.35);
+		float beam_v0 = abs(v_local_pos.y - 0.35);
+		float post_m = smoothstep(0.84, 0.91, post_u);
+		float horiz_m = max(1.0 - smoothstep(0.06, 0.11, beam_v1), max(1.0 - smoothstep(0.06, 0.11, beam_v2), 1.0 - smoothstep(0.05, 0.10, beam_v0)));
+		float timber_m = clamp(max(post_m, horiz_m) * is_wall, 0.0, 1.0);
+		vec3 beam_col = secondary_color.rgb * (0.85 + 0.25 * wd.g);
+		col = mix(plaster_col, beam_col, timber_m);
+		col *= mix(0.76, 1.0, smoothstep(0.0, 0.95, h_above));
+		rough = mix(0.94, 0.89, timber_m);
 	} else {
 		// mat_kind == 4: Textured Stratified Cliff Rock (rocky ledges with patchy moss)
 		vec2 cliff_uv = vec2((v_world_pos.x + v_world_pos.z * 0.62) * 0.13, v_world_pos.y * 0.22);

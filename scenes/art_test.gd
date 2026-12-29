@@ -307,6 +307,8 @@ func _process(delta: float) -> void:
 		_atmo.apply_cycle(_day_night.t, false, true)
 	if _tview != null:
 		_tview.set_night_factor(nf)
+	if _mat_lib != null:
+		_mat_lib.set_night_factor(nf)
 	if _fires != null:
 		var fp := _general.global_position if _general != null else Vector3.ZERO
 		_fires.step_fires(delta, nf, fp)

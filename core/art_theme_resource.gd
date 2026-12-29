@@ -41,8 +41,8 @@ extends Resource
 @export var pine_foliage_color: Color = Color("#2e3b27")
 @export var water_day_deep_color: Color = Color("#2f5556")
 @export var water_day_shallow_color: Color = Color("#6b654d")
-@export var water_night_deep_color: Color = Color("#122236")
-@export var water_night_shallow_color: Color = Color("#24323d")
+@export var water_night_deep_color: Color = Color("#0f1e33")
+@export var water_night_shallow_color: Color = Color("#465b6e")
 @export var territory_border_color: Color = Color(0.72, 0.59, 0.27, 0.38)
 
 @export_group("Atmosphere - Cycle & Tonemap")
@@ -66,12 +66,12 @@ extends Resource
 @export var dawn_sky_horizon_color: Color = Color("#8a685b")
 
 @export_group("Atmosphere - Day")
-@export var day_sun_color: Color = Color("#ffd9a8")
-@export var day_sun_energy: float = 1.18
-@export var day_sun_pitch_deg: float = -33.0
+@export var day_sun_color: Color = Color("#ffe3bc")
+@export var day_sun_energy: float = 0.94
+@export var day_sun_pitch_deg: float = -40.0
 @export var day_sun_yaw_deg: float = -68.0
-@export var day_ambient_color: Color = Color("#5b6978")
-@export var day_ambient_energy: float = 0.34
+@export var day_ambient_color: Color = Color("#6b7985")
+@export var day_ambient_energy: float = 0.50
 @export var day_fog_color: Color = Color("#6d787d")
 @export var day_sky_top_color: Color = Color("#6c7c87")
 @export var day_sky_horizon_color: Color = Color("#6d787d")
@@ -134,9 +134,9 @@ extends Resource
 @export var fire_ground_glow_color: Color = Color("#e07a2b")
 @export var fire_omni_color: Color = Color("#ffa64d")
 @export_range(1, 8, 1) var max_active_omni_lights: int = 5
-@export var omni_light_range: float = 8.5
-@export var omni_light_attenuation: float = 1.4
-@export var omni_light_energy: float = 1.65
-@export var fire_ground_glow_radius: float = 6.5
+@export var omni_light_range: float = 12.5
+@export var omni_light_attenuation: float = 1.25
+@export var omni_light_energy: float = 2.15
+@export var fire_ground_glow_radius: float = 8.5
 @export var fire_flicker_speed: float = 7.5
 @export var fire_particle_cull_dist: float = 75.0

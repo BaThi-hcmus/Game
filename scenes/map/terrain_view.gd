@@ -393,6 +393,15 @@ func _sample_smooth_normal(tgen: TerrainGen, wx: float, wz: float) -> Vector3:
 	return Vector3(hl - hr, 2.0 * eps, hd - hu).normalized()
 
 
+func _sample_analytic_normal(tgen: TerrainGen, wx: float, wz: float) -> Vector3:
+	var eps := 0.75
+	var hl := tgen.height_at(wx - eps, wz)
+	var hr := tgen.height_at(wx + eps, wz)
+	var hd := tgen.height_at(wx, wz - eps)
+	var hu := tgen.height_at(wx, wz + eps)
+	return Vector3(hl - hr, 2.0 * eps, hd - hu).normalized()
+
+
 func _build_chunk(tgen: TerrainGen, key: Vector2i, x0: int, x1: int, z0: int, z1: int, step: int) -> void:
 	if _chunks.has(key):
 		var old_info: Dictionary = _chunks[key]
@@ -498,14 +507,41 @@ func _build_chunk(tgen: TerrainGen, key: Vector2i, x0: int, x1: int, z0: int, z1
 				var wx1 := float(x1) if (rx + 1 >= cols) else float(x0 + (rx + 1) * step)
 				var wz0 := float(z0 + rz * step)
 				var wz1 := float(z1) if (rz + 1 >= rows) else float(z0 + (rz + 1) * step)
-				_emit_smooth_quad(
-					st,
-					Vector3(wx0, v_heights[i00], wz0), v_normals[i00],
-					Vector3(wx1, v_heights[i10], wz0), v_normals[i10],
-					Vector3(wx1, v_heights[i11], wz1), v_normals[i11],
-					Vector3(wx0, v_heights[i01], wz1), v_normals[i01]
-				)
-				tri_count += 2
+				var h00 := v_heights[i00]
+				var h10 := v_heights[i10]
+				var h01 := v_heights[i01]
+				var h11 := v_heights[i11]
+				var min_h := minf(minf(h00, h10), minf(h01, h11))
+				var max_h := maxf(maxf(h00, h10), maxf(h01, h11))
+				var in_swamp := wx0 >= 122.0 and wx1 <= 242.0 and wz0 >= 18.0 and wz1 <= 136.0
+				# Subdivide ONLY cells that actually cross WATER_Y outside the swamp basin so lake & river rims curve smoothly (<56k tris)
+				if (not in_swamp) and min_h < WATER_Y + 0.30 and max_h > WATER_Y - 0.85:
+					var wxm := (wx0 + wx1) * 0.5
+					var wzm := (wz0 + wz1) * 0.5
+					var hm0 := tgen.height_at(wxm, wz0)
+					var h0m := tgen.height_at(wx0, wzm)
+					var hmm := tgen.height_at(wxm, wzm)
+					var h1m := tgen.height_at(wx1, wzm)
+					var hm1 := tgen.height_at(wxm, wz1)
+					var nm0 := _sample_analytic_normal(tgen, wxm, wz0)
+					var n0m := _sample_analytic_normal(tgen, wx0, wzm)
+					var nmm := _sample_analytic_normal(tgen, wxm, wzm)
+					var n1m := _sample_analytic_normal(tgen, wx1, wzm)
+					var nm1 := _sample_analytic_normal(tgen, wxm, wz1)
+					_emit_smooth_quad(st, Vector3(wx0, h00, wz0), v_normals[i00], Vector3(wxm, hm0, wz0), nm0, Vector3(wxm, hmm, wzm), nmm, Vector3(wx0, h0m, wzm), n0m)
+					_emit_smooth_quad(st, Vector3(wxm, hm0, wz0), nm0, Vector3(wx1, h10, wz0), v_normals[i10], Vector3(wx1, h1m, wzm), n1m, Vector3(wxm, hmm, wzm), nmm)
+					_emit_smooth_quad(st, Vector3(wx0, h0m, wzm), n0m, Vector3(wxm, hmm, wzm), nmm, Vector3(wxm, hm1, wz1), nm1, Vector3(wx0, h01, wz1), v_normals[i01])
+					_emit_smooth_quad(st, Vector3(wxm, hmm, wzm), nmm, Vector3(wx1, h1m, wzm), n1m, Vector3(wx1, h11, wz1), v_normals[i11], Vector3(wxm, hm1, wz1), nm1)
+					tri_count += 8
+				else:
+					_emit_smooth_quad(
+						st,
+						Vector3(wx0, h00, wz0), v_normals[i00],
+						Vector3(wx1, h10, wz0), v_normals[i10],
+						Vector3(wx1, h11, wz1), v_normals[i11],
+						Vector3(wx0, h01, wz1), v_normals[i01]
+					)
+					tri_count += 2
 
 	var mesh := ArrayMesh.new()
 	if tri_count > 0:
@@ -691,8 +727,10 @@ func _update_water_depth_texture(tgen: TerrainGen) -> void:
 		for px in range(dres):
 			var wx := float(_bounds_x_min) + (float(px) + 0.5) / float(dres) * span_x
 			var h := tgen.cached_height_at(wx, wz)
-			if h < WATER_Y + 0.25:
-				bytes[row_off + px] = clampi(int(round(clampf((WATER_Y - h) / 1.85, 0.0, 1.0) * 255.0)), 0, 255)
+			if h < WATER_Y + 0.45:
+				var exact_h := tgen.height_at(wx, wz)
+				if exact_h < WATER_Y + 0.25:
+					bytes[row_off + px] = clampi(int(round(clampf((WATER_Y - exact_h) / 1.85, 0.0, 1.0) * 255.0)), 0, 255)
 	_water_depth_img = Image.create_from_data(dres, dres, false, Image.FORMAT_R8, bytes)
 	if _water_depth_tex == null:
 		_water_depth_tex = ImageTexture.create_from_image(_water_depth_img)
@@ -728,14 +766,14 @@ func _sync_water_shader_params() -> void:
 	var day_sh := th.water_day_shallow_color
 	var day_dp := th.water_day_deep_color
 	var day_md := day_sh.lerp(day_dp, 0.58)
-	var ngt_sh := th.water_night_shallow_color.lightened(0.16)
+	var ngt_sh := th.water_night_shallow_color
 	var ngt_dp := th.water_night_deep_color
-	var ngt_md := ngt_sh.lerp(ngt_dp, 0.52)
+	var ngt_md := ngt_sh.lerp(ngt_dp, 0.54)
 	sm.set_shader_parameter("day_shore_mud_color", th.dirt_wet_color)
 	sm.set_shader_parameter("day_shallow_color", day_sh)
 	sm.set_shader_parameter("day_mid_color", day_md)
 	sm.set_shader_parameter("day_deep_color", day_dp)
-	sm.set_shader_parameter("night_shore_mud_color", th.water_night_shallow_color.darkened(0.32))
+	sm.set_shader_parameter("night_shore_mud_color", th.water_night_shallow_color.darkened(0.28))
 	sm.set_shader_parameter("night_shallow_color", ngt_sh)
 	sm.set_shader_parameter("night_mid_color", ngt_md)
 	sm.set_shader_parameter("night_deep_color", ngt_dp)

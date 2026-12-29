@@ -8,6 +8,7 @@ var _decal_shader: Shader = null
 var _core_mat: StandardMaterial3D = null
 var _halo_mat: StandardMaterial3D = null
 var _ember_mat: StandardMaterial3D = null
+var _smoke_mat: StandardMaterial3D = null
 var _arrow_fire_mat: StandardMaterial3D = null
 
 # Anchor entry: {"id": String, "pos": Vector3, "ground_pos": Vector3, "radius": float, "scale": float, "node": Node3D, "decal_mat": ShaderMaterial, "core": MeshInstance3D, "halo": MeshInstance3D, "particles": CPUParticles3D, "phase": float}
@@ -54,6 +55,19 @@ func _init_shared_materials() -> void:
 	_ember_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_ember_mat.albedo_color = theme.fire_core_color.lightened(0.15)
 	_ember_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+
+	_smoke_mat = StandardMaterial3D.new()
+	_smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	var simg := Image.create(24, 24, false, Image.FORMAT_RGBA8)
+	for py in range(24):
+		for px in range(24):
+			var u := (float(px) + 0.5) / 12.0 - 1.0
+			var v := (float(py) + 0.5) / 12.0 - 1.0
+			var sa := pow(maxf(0.0, 1.0 - sqrt(u * u + v * v)), 1.8) * 0.24
+			simg.set_pixel(px, py, Color(0.55, 0.50, 0.46, sa))
+	_smoke_mat.albedo_texture = ImageTexture.create_from_image(simg)
 
 	_arrow_fire_mat = StandardMaterial3D.new()
 	_arrow_fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -174,6 +188,26 @@ func register_fire_source(id: String, flame_pos: Vector3, ground_y: float, glow_
 		pts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		holder.add_child(pts)
 
+	# 5. Soft rising campfire smoke on hearth fires (flame_scale >= 1.0)
+	var smoke: CPUParticles3D = null
+	if with_particles and flame_scale >= 1.0:
+		smoke = CPUParticles3D.new()
+		smoke.position = Vector3(0.0, rel_y + 0.35, 0.0)
+		smoke.amount = 4
+		smoke.lifetime = 2.3
+		smoke.emitting = false
+		var sq := QuadMesh.new()
+		sq.size = Vector2(0.85 * flame_scale, 0.85 * flame_scale)
+		sq.material = _smoke_mat
+		smoke.mesh = sq
+		smoke.direction = Vector3(0.08, 1.0, 0.05)
+		smoke.spread = 14.0
+		smoke.gravity = Vector3(0.0, 0.12, 0.0)
+		smoke.initial_velocity_min = 0.50
+		smoke.initial_velocity_max = 0.82
+		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(smoke)
+
 	_anchors.append({
 		"id": id,
 		"pos": flame_pos,
@@ -185,6 +219,7 @@ func register_fire_source(id: String, flame_pos: Vector3, ground_y: float, glow_
 		"core": core,
 		"halo": halo,
 		"particles": pts,
+		"smoke": smoke,
 		"phase": float(_anchors.size()) * 1.73,
 	})
 
@@ -222,6 +257,10 @@ func apply_graphics_preset(preset: String) -> void:
 			if is_instance_valid(pts):
 				pts.emitting = false
 				pts.visible = false
+			var smk: CPUParticles3D = a.get("smoke")
+			if is_instance_valid(smk):
+				smk.emitting = false
+				smk.visible = false
 
 
 func step_fires(delta: float, night_factor: float, focus_world_pos: Vector3) -> void:
@@ -243,6 +282,9 @@ func step_fires(delta: float, night_factor: float, focus_world_pos: Vector3) -> 
 			var pts: CPUParticles3D = a.get("particles")
 			if is_instance_valid(pts) and pts.emitting:
 				pts.emitting = false
+			var smk: CPUParticles3D = a.get("smoke")
+			if is_instance_valid(smk) and smk.emitting:
+				smk.emitting = false
 		for ol in _omni_pool:
 			if is_instance_valid(ol) and ol.visible:
 				ol.visible = false
@@ -271,6 +313,12 @@ func step_fires(delta: float, night_factor: float, focus_world_pos: Vector3) -> 
 			pts.visible = near_cam
 			if pts.emitting != near_cam:
 				pts.emitting = near_cam
+		var smk: CPUParticles3D = a.get("smoke")
+		if is_instance_valid(smk):
+			var near_smk := focus_world_pos.distance_squared_to(a["pos"]) <= cull_sq and _current_preset != "low"
+			smk.visible = near_smk
+			if smk.emitting != near_smk:
+				smk.emitting = near_smk
 		a["last_eff"] = eff * sc_base
 
 	# Reassign fixed OmniLight3D pool to the N closest fires around camera focus every 0.20s

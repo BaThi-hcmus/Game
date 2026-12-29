@@ -179,34 +179,43 @@ func setup(
 						var gxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * gsc), Vector3(gx, gy, gz))
 						_add_to_bucket(buckets, mpath, gxf, BaseGrid.world_to_cell(Vector3(gx, 0.0, gz)), 0)
 
-	# 3. Medieval settlement props dense around castle perimeter & workshops (barrels, crates, carts, firewood, hay, tents)
-	var settlement_props := [
-		["res://assets/models/barrel.glb", 0.85, 1.05, 0],
-		["res://assets/models/crate.glb", 0.85, 1.05, 0],
-		["res://assets/models/deco_log.glb", 0.90, 1.15, 0],
-		["res://assets/models/hay_bale.glb", 0.85, 1.15, 1],
-		["res://assets/models/cart.glb", 0.85, 1.0, 1],
-		["res://assets/models/camp_tent.glb", 0.85, 1.0, 1],
+	# 3. Organized medieval supply clusters tucked along outer castle perimeter & camp fringes (never littering open courtyard or gate roads!)
+	var cluster_specs := [
+		["res://assets/models/barrel.glb", 0.88, 1.04],
+		["res://assets/models/crate.glb", 0.86, 1.02],
+		["res://assets/models/hay_bale.glb", 0.88, 1.12],
+		["res://assets/models/deco_log.glb", 0.88, 1.06],
 	]
-	for _i in range(85):
+	for _ci in range(16):
 		var ring_ang := rng.randf_range(0.0, TAU)
-		var ring_r := rng.randf_range(9.5, 28.0)
-		var wx := cos(ring_ang) * ring_r
-		var wz := sin(ring_ang) * ring_r
-		if absf(wx) < 3.6 and wz < 4.0:
-			continue # Keep north gate road corridor clear
-		if _is_near_world_path(wx, wz, world_cfg, 3.6):
+		var ring_r := rng.randf_range(19.5, 31.0)
+		var cx := cos(ring_ang) * ring_r
+		var cz := sin(ring_ang) * ring_r
+		if absf(cx) < 6.5 and cz < 12.0:
+			continue # Keep north gate & road corridor completely clear
+		if absf(cz) < 6.5:
+			continue # Keep east/west gate corridors clear
+		if _is_near_world_path(cx, cz, world_cfg, 4.5):
 			continue
-		if tgen.cached_surface_at(wx, wz) == TerrainGen.Surface.WATER or tgen.slope_deg_at(wx, wz) > 12.0:
+		if tgen.cached_surface_at(cx, cz) == TerrainGen.Surface.WATER or tgen.slope_deg_at(cx, cz) > 10.0:
 			continue
-		var pick_idx := rng.randi() % 4
-		if ring_r > 19.5 and rng.randf() < 0.35:
-			pick_idx = 4 + (rng.randi() % 2) # Carts and tents outside inner keep ring
-		var spec: Array = settlement_props[pick_idx]
-		var sc := rng.randf_range(float(spec[1]), float(spec[2]))
-		var wy := tgen.cached_height_at(wx, wz)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), Vector3(wx, wy, wz))
-		_add_to_bucket(buckets, str(spec[0]), xf, BaseGrid.world_to_cell(Vector3(wx, 0.0, wz)), int(spec[3]))
+		# Cluster 2-3 cohesive props tightly together
+		var n_items := rng.randi_range(2, 3)
+		for _pi in range(n_items):
+			var spec: Array = cluster_specs[rng.randi() % cluster_specs.size()]
+			var px := cx + rng.randf_range(-1.15, 1.15)
+			var pz := cz + rng.randf_range(-1.15, 1.15)
+			var sc := rng.randf_range(float(spec[1]), float(spec[2]))
+			var py := tgen.cached_height_at(px, pz)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), Vector3(px, py, pz))
+			_add_to_bucket(buckets, str(spec[0]), xf, BaseGrid.world_to_cell(Vector3(px, 0.0, pz)), 1)
+		if rng.randf() < 0.35:
+			var tx := cx + rng.randf_range(-2.2, 2.2)
+			var tz := cz + rng.randf_range(-2.2, 2.2)
+			var ty := tgen.cached_height_at(tx, tz)
+			var m_extra := "res://assets/models/cart.glb" if rng.randf() < 0.5 else "res://assets/models/camp_tent.glb"
+			var xfe := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * 0.92), Vector3(tx, ty, tz))
+			_add_to_bucket(buckets, m_extra, xfe, BaseGrid.world_to_cell(Vector3(tx, 0.0, tz)), 1)
 
 	# 4. Lush Lake & River Shoreline Belts: Reeds in shallow water + dense Grass Tufts & Bushes along damp banks!
 	for lake in world_cfg.get("lakes", []):

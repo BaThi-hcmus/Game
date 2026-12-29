@@ -2213,6 +2213,8 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 			mname = "gate_lv3"
 		n = _place_glb("res://assets/models/%s.glb" % mname, wpos)
 		if n != null:
+			if btype == "shelter":
+				_attach_shelter_roof_cap(n)
 			n.rotation_degrees.y = float(rot)
 			if btype.begins_with("gate_"):
 				var gs := 1.0
@@ -2268,6 +2270,43 @@ func _spawn_building_visual(id: int, btype: String, wpos: Vector3, rot: int, lvl
 		_flush_dirty_wall_lv3_plots()
 		_refresh_medieval_ground_and_scatter()
 	return n
+
+
+func _attach_shelter_roof_cap(shelter_node: Node3D) -> void:
+	if shelter_node == null or shelter_node.get_node_or_null("ShelterRoofCap") != null:
+		return
+	_ensure_art_systems()
+	var hx := 3.65
+	# Barrel-vault 5-profile canopy hugging the curved shelter ribs (no ribs poking through!)
+	var prof := [
+		Vector2(-3.55, 2.50),
+		Vector2(-2.55, 3.80),
+		Vector2(-1.25, 4.35),
+		Vector2(0.0, 4.52),
+		Vector2(1.25, 4.35),
+		Vector2(2.55, 3.80),
+		Vector2(3.55, 2.50),
+	]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(prof.size() - 1):
+		var a: Vector2 = prof[i]
+		var b: Vector2 = prof[i + 1]
+		var p0 := Vector3(-hx, a.y, a.x)
+		var p1 := Vector3(hx, a.y, a.x)
+		var p2 := Vector3(hx, b.y, b.x)
+		var p3 := Vector3(-hx, b.y, b.x)
+		var nrm: Vector3 = ((p1 - p0).cross(p2 - p0)).normalized()
+		for v in [p0, p1, p2, p0, p2, p3]:
+			st.set_normal(nrm)
+			st.add_vertex(v)
+	var mesh := st.commit()
+	var mi := MeshInstance3D.new()
+	mi.name = "ShelterRoofCap"
+	mi.mesh = mesh
+	mi.material_override = _mat_lib.roof_material()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if graphics_preset != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shelter_node.add_child(mi)
 
 
 func _get_baked_wall_4_mesh(glb_path: String) -> ArrayMesh:
@@ -3717,6 +3756,8 @@ func _step_sky_and_clouds(delta: float) -> void:
 	var nf := DayNight.night_factor(_day_night.t)
 	if _tview != null:
 		_tview.set_night_factor(nf)
+	if _mat_lib != null:
+		_mat_lib.set_night_factor(nf)
 	if _night_fires != null:
 		var fp := general.global_position if general != null else CAMP_CENTER
 		_night_fires.step_fires(delta, nf, fp)

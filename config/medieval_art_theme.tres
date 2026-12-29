@@ -1,9 +1,9 @@
 [gd_resource type="Resource" script_class="ArtThemeResource" load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://core/art_theme_resource.gd" id="1_xbd5h"]
+[ext_resource type="Script" path="res://core/art_theme_resource.gd" id="1_4ghpu"]
 
 [resource]
-script = ExtResource("1_xbd5h")
+script = ExtResource("1_4ghpu")
 camera_fov = 32.0
 camera_near = 0.2
 camera_far = 420.0
@@ -41,8 +41,8 @@ roof_moss_color = Color(0.270588, 0.239216, 0.203922, 1)
 pine_foliage_color = Color(0.180392, 0.231373, 0.152941, 1)
 water_day_deep_color = Color(0.184314, 0.333333, 0.337255, 1)
 water_day_shallow_color = Color(0.419608, 0.396078, 0.301961, 1)
-water_night_deep_color = Color(0.0705882, 0.133333, 0.211765, 1)
-water_night_shallow_color = Color(0.141176, 0.196078, 0.239216, 1)
+water_night_deep_color = Color(0.0588235, 0.117647, 0.2, 1)
+water_night_shallow_color = Color(0.27451, 0.356863, 0.431373, 1)
 territory_border_color = Color(0.72, 0.59, 0.27, 0.38)
 day_night_enabled = true
 day_night_speed_scale = 1.0
@@ -60,12 +60,12 @@ dawn_ambient_energy = 0.32
 dawn_fog_color = Color(0.360784, 0.301961, 0.305882, 1)
 dawn_sky_top_color = Color(0.301961, 0.321569, 0.388235, 1)
 dawn_sky_horizon_color = Color(0.541176, 0.407843, 0.356863, 1)
-day_sun_color = Color(1, 0.85098, 0.658824, 1)
-day_sun_energy = 1.18
-day_sun_pitch_deg = -33.0
+day_sun_color = Color(1, 0.890196, 0.737255, 1)
+day_sun_energy = 0.94
+day_sun_pitch_deg = -40.0
 day_sun_yaw_deg = -68.0
-day_ambient_color = Color(0.356863, 0.411765, 0.470588, 1)
-day_ambient_energy = 0.34
+day_ambient_color = Color(0.419608, 0.47451, 0.521569, 1)
+day_ambient_energy = 0.5
 day_fog_color = Color(0.427451, 0.470588, 0.490196, 1)
 day_sky_top_color = Color(0.423529, 0.486275, 0.529412, 1)
 day_sky_horizon_color = Color(0.427451, 0.470588, 0.490196, 1)
@@ -116,9 +116,9 @@ fire_core_color = Color(1, 0.705882, 0.352941, 1)
 fire_ground_glow_color = Color(0.878431, 0.478431, 0.168627, 1)
 fire_omni_color = Color(1, 0.65098, 0.301961, 1)
 max_active_omni_lights = 5
-omni_light_range = 8.5
-omni_light_attenuation = 1.4
-omni_light_energy = 1.65
-fire_ground_glow_radius = 6.5
+omni_light_range = 12.5
+omni_light_attenuation = 1.25
+omni_light_energy = 2.15
+fire_ground_glow_radius = 8.5
 fire_flicker_speed = 7.5
 fire_particle_cull_dist = 75.0

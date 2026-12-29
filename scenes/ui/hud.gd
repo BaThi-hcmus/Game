@@ -114,7 +114,7 @@ func _ready() -> void:
 	quick_hb.add_theme_constant_override("separation", 6)
 
 	var shop_btn := Button.new()
-	shop_btn.text = "🛒 Xây [B]"
+	shop_btn.text = "Xây [B]"
 	UITheme.style_button(shop_btn, Color(0.22, 0.34, 0.22), Color(0.55, 0.80, 0.45), 14, 34.0)
 	shop_btn.pressed.connect(func():
 		close_feature_menu()
@@ -123,7 +123,7 @@ func _ready() -> void:
 	quick_hb.add_child(shop_btn)
 
 	_edit_btn = Button.new()
-	_edit_btn.text = "🛠️ Sửa"
+	_edit_btn.text = "Sửa"
 	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 14, 34.0)
 	_edit_btn.pressed.connect(func():
 		close_feature_menu()
@@ -132,7 +132,7 @@ func _ready() -> void:
 	quick_hb.add_child(_edit_btn)
 
 	var cmd_btn := Button.new()
-	cmd_btn.text = "🎖️ Quân [T]"
+	cmd_btn.text = "Quân [T]"
 	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 14, 34.0)
 	cmd_btn.pressed.connect(func():
 		close_feature_menu()
@@ -143,7 +143,7 @@ func _ready() -> void:
 	quick_hb.add_child(cmd_btn)
 
 	var map_btn := Button.new()
-	map_btn.text = "🗺️ Bản đồ [M]"
+	map_btn.text = "Bản đồ [M]"
 	UITheme.style_button(map_btn, Color(0.18, 0.34, 0.42), Color(0.45, 0.85, 0.95), 14, 34.0)
 	map_btn.pressed.connect(func():
 		close_feature_menu()
@@ -154,7 +154,7 @@ func _ready() -> void:
 	quick_hb.add_child(map_btn)
 
 	_alarm_btn = Button.new()
-	_alarm_btn.text = "🔔 Trú ẩn [V]"
+	_alarm_btn.text = "Trú ẩn [V]"
 	UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 14, 34.0)
 	_alarm_btn.pressed.connect(func():
 		close_feature_menu()
@@ -163,7 +163,7 @@ func _ready() -> void:
 	quick_hb.add_child(_alarm_btn)
 
 	_menu_btn = Button.new()
-	_menu_btn.text = "⚙️ Khác ▾"
+	_menu_btn.text = "Khác ▾"
 	_menu_btn.tooltip_text = "Túi đồ [I], Mở rộng đất [L], Tự sửa, Cài đặt âm thanh & đồ họa"
 	UITheme.style_button(_menu_btn, Color(0.16, 0.24, 0.36, 0.96), Color(0.62, 0.78, 0.98, 0.95), 14, 34.0)
 	_menu_btn.pressed.connect(toggle_feature_menu)
@@ -960,16 +960,16 @@ func set_shelter_alarm_ui(active: bool, manual: bool = false) -> void:
 	if _alarm_btn == null:
 		return
 	if active:
-		_alarm_btn.text = "🔔 Trú ẩn: %s [V]" % ("BẬT (Tay)" if manual else "BÁO ĐỘNG!")
+		_alarm_btn.text = "Trú ẩn: %s [V]" % ("BẬT (Tay)" if manual else "BÁO ĐỘNG!")
 		UITheme.style_button(_alarm_btn, Color(0.55, 0.16, 0.14), Color(1.0, 0.55, 0.42), 15, 38.0)
 	else:
-		_alarm_btn.text = "🔔 Trú ẩn: TẮT [V]"
+		_alarm_btn.text = "Trú ẩn: TẮT [V]"
 		UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
 
 
 func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "", same_type_count: int = 0, multi_selected: bool = false, is_gate: bool = false, is_damaged: bool = false) -> void:
 	if _edit_btn != null:
-		_edit_btn.text = "🛠️ Đang sửa" if active else "🛠️ Sửa"
+		_edit_btn.text = "Đang sửa" if active else "Sửa"
 	if _edit_bar != null:
 		_edit_bar.visible = active and selected_title != ""
 		if _edit_bar.visible:
@@ -1011,7 +1011,7 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "❤️ %d/%d  •  🪙 %d (+%d)  •  📦 Kho %d  •  %s\n🪵 %d   🪨 %d   ⛏️ %d   |   Ván %d   ĐáK %d   Thỏi %d\n🚩 %s [1:Tiến | 2:Thủ | 3:Rút]" % [
+	_info_label.text = "HP %d/%d  •  Vàng %d (+%d)  •  Kho %d  •  %s\nGỗ %d   Đá %d   Sắt %d   |   Ván %d   ĐáK %d   Thỏi %d\nLệnh: %s [1:Tiến | 2:Thủ | 3:Rút]" % [
 		general_hp, general_max_hp, banked_gold, pending_gold, storage_cap, army_summary,
 		wood_stored, stone_stored, iron_stored,
 		plank_stored, block_stored, ingot_stored,

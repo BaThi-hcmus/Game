@@ -2,6 +2,7 @@ class_name MedievalMaterialLibrary
 extends RefCounted
 
 const TRIPLANAR_SHADER_PATH := "res://assets/shaders/triplanar_medieval.gdshader"
+const NIGHT_WINDOW_SHADER_PATH := "res://assets/shaders/night_window_medieval.gdshader"
 
 const CHARACTER_MODEL_PREFIXES := [
 	"general",
@@ -28,6 +29,9 @@ var _tex_stone: Texture2D = null
 var _tex_wood: Texture2D = null
 var _tex_rock: Texture2D = null
 var _tex_noise: Texture2D = null
+var _tex_grass_card: Texture2D = null
+var _tex_reeds_card: Texture2D = null
+var _night_window_mat: Material = null
 var _cache: Dictionary = {}
 
 
@@ -43,6 +47,10 @@ func _init(p_theme: ArtThemeResource = null) -> void:
 		_tex_rock = load("res://assets/textures/medieval_rock.png") as Texture2D
 	if ResourceLoader.exists("res://assets/textures/medieval_noise.png"):
 		_tex_noise = load("res://assets/textures/medieval_noise.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_grass_card.png"):
+		_tex_grass_card = load("res://assets/textures/medieval_grass_card.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_reeds_card.png"):
+		_tex_reeds_card = load("res://assets/textures/medieval_reeds_card.png") as Texture2D
 
 
 func _make_triplanar(
@@ -104,6 +112,23 @@ func _make_standard(key: String, col: Color, rough: float = 0.88, metal: float =
 	return m
 
 
+func _make_alpha_card(key: String, tex: Texture2D, tint: Color) -> StandardMaterial3D:
+	if _cache.has(key):
+		return _cache[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	if tex != null:
+		m.albedo_texture = tex
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.42
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+	m.roughness = 0.92
+	m.metallic = 0.0
+	_cache[key] = m
+	return m
+
+
 func stone_wall_material(world_merged: bool = false) -> Material:
 	var key := "stone_wall_world" if world_merged else "stone_wall_local"
 	return _make_triplanar(
@@ -142,6 +167,38 @@ func plaster_material() -> Material:
 		theme.plaster_wall_color, theme.plaster_wall_color.darkened(0.22), theme.wall_moss_color,
 		0.75, false, 0.94
 	)
+
+
+func half_timber_material() -> Material:
+	return _make_triplanar(
+		"half_timber", 5,
+		theme.plaster_wall_color, theme.wood_dark_color, theme.wall_moss_color,
+		0.80, false, 0.93
+	)
+
+
+func night_window_material() -> Material:
+	if _night_window_mat != null:
+		return _night_window_mat
+	if ResourceLoader.exists(NIGHT_WINDOW_SHADER_PATH):
+		var sh := ResourceLoader.load(NIGHT_WINDOW_SHADER_PATH) as Shader
+		if sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = sh
+			sm.set_shader_parameter("night_emission", 0.0)
+			_night_window_mat = sm
+			return sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("#1a1613")
+	m.roughness = 0.85
+	_night_window_mat = m
+	return m
+
+
+func set_night_factor(nf: float) -> void:
+	if _night_window_mat is ShaderMaterial:
+		var k := smoothstep(0.16, 0.72, clampf(nf, 0.0, 1.0))
+		(_night_window_mat as ShaderMaterial).set_shader_parameter("night_emission", k * 1.45)
 
 
 func roof_material() -> Material:
@@ -191,10 +248,10 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 			return timber_material(true)
 		return timber_material(false)
 
-	# Meadow grass tufts & wild scrub bushes (harmonized with olive-moss & dry straw ground palette)
-	if fname.begins_with("deco_grass"):
-		if mname == "leaf_l":
-			return _make_standard("grass_tuft_dry", theme.grass_dry_color.darkened(0.06), 0.93)
+	# Meadow grass tufts (alpha-tested crossed grass cards) & wild scrub bushes
+	if fname.begins_with("deco_grass") or mname == "grass_card":
+		if _tex_grass_card != null:
+			return _make_alpha_card("grass_card_mat", _tex_grass_card, Color(0.95, 0.97, 0.90))
 		return _make_standard("grass_tuft_moss", theme.grass_moss_color.darkened(0.06), 0.93)
 
 	if fname.begins_with("deco_bush"):
@@ -211,7 +268,9 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 		if mname in ["pine", "leaf", "leaf_l"]:
 			return _make_standard("pine_main", theme.pine_foliage_color.lightened(0.06), 0.93)
 
-	if fname.begins_with("reeds"):
+	if fname.begins_with("reeds") or mname == "reeds_card":
+		if _tex_reeds_card != null:
+			return _make_alpha_card("reeds_card_mat", _tex_reeds_card, Color(0.94, 0.96, 0.88))
 		if mname == "seed":
 			return _make_standard("reed_seed", Color("#594430"), 0.92)
 		return _make_standard("reed_stalk", Color("#5c6437"), 0.90)
@@ -220,9 +279,9 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 	if mname.begins_with("roof") or mname.begins_with("slate") or mname == "tile":
 		return roof_material()
 
-	# Plaster / Daub upper walls
+	# Half-timbered Plaster / Daub upper walls
 	if mname in ["plaster", "wall", "sand"]:
-		return plaster_material()
+		return half_timber_material()
 
 	# Stone masonry foundations & stonework
 	if mname.begins_with("stone") or mname.begins_with("floor"):
@@ -244,6 +303,8 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 	if mname == "gold":
 		return _make_standard("aged_bronze", Color("#7d6438"), 0.48, 0.35)
 	if mname == "dark":
+		if fname.begins_with("town_hall") or fname.begins_with("house_") or fname.begins_with("warehouse") or fname.begins_with("shelter") or fname.begins_with("builder_hut") or fname.begins_with("forge") or fname.begins_with("sawmill"):
+			return night_window_material()
 		return _make_standard("interior_dark", Color("#171412"), 0.96)
 	if mname in ["cloth", "red"]:
 		return _make_standard("heraldic_cloth", Color("#63342c"), 0.90)

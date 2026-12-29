@@ -70,17 +70,17 @@ def v_norm(a):
 
 class MeshBuilder:
     def __init__(self):
-        # mat_name -> (hex_color, roughness, P, N, I)
+        # mat_name -> [hex_color, roughness, P, N, UV, I]
         self.surfs = {}
 
     def _surf(self, mat_name, hex_col, rough=0.9):
         if mat_name not in self.surfs:
-            self.surfs[mat_name] = [hex_col, rough, [], [], []]
+            self.surfs[mat_name] = [hex_col, rough, [], [], [], []]
         return self.surfs[mat_name]
 
     def add_tri(self, mat_name, hex_col, p0, p1, p2, rough=0.9):
         s = self._surf(mat_name, hex_col, rough)
-        P, N, I = s[2], s[3], s[4]
+        P, N, I = s[2], s[3], s[5]
         n = v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)))
         k = len(P)
         P.extend([p0, p1, p2])
@@ -89,11 +89,21 @@ class MeshBuilder:
 
     def add_quad(self, mat_name, hex_col, p0, p1, p2, p3, rough=0.9):
         s = self._surf(mat_name, hex_col, rough)
-        P, N, I = s[2], s[3], s[4]
+        P, N, I = s[2], s[3], s[5]
         n = v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)))
         k = len(P)
         P.extend([p0, p1, p2, p3])
         N.extend([n, n, n, n])
+        I.extend([k, k + 1, k + 2, k, k + 2, k + 3])
+
+    def add_quad_uv(self, mat_name, hex_col, p0, p1, p2, p3, uv0, uv1, uv2, uv3, rough=0.92):
+        s = self._surf(mat_name, hex_col, rough)
+        P, N, UV, I = s[2], s[3], s[4], s[5]
+        n = v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)))
+        k = len(P)
+        P.extend([p0, p1, p2, p3])
+        N.extend([n, n, n, n])
+        UV.extend([uv0, uv1, uv2, uv3])
         I.extend([k, k + 1, k + 2, k, k + 2, k + 3])
 
     def add_box(self, mat_name, hex_col, center, size, yaw=0.0, pitch=0.0, roll=0.0, rough=0.9):
@@ -201,7 +211,7 @@ def export_glb(filename, root_node, animations=None):
         return idx
 
     def add_acc(data, typ, comp=5126, target=None, with_minmax=False):
-        n_comp = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[typ]
+        n_comp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[typ]
         while len(buf) % 4:
             buf.append(0)
         off = len(buf)
@@ -240,16 +250,19 @@ def export_glb(filename, root_node, animations=None):
 
         if n.mb.surfs:
             prims = []
-            for mname, (hex_col, rough, P, Nm, Ind) in n.mb.surfs.items():
+            for mname, (hex_col, rough, P, Nm, UV, Ind) in n.mb.surfs.items():
                 if not P:
                     continue
                 midx = get_mat_idx(mname, hex_col, rough)
                 comp_i = 5125 if len(P) > 65530 else 5123
+                attrs = {
+                    "POSITION": add_acc(P, "VEC3", 5126, 34962, True),
+                    "NORMAL": add_acc(Nm, "VEC3", 5126, 34962, False),
+                }
+                if len(UV) == len(P):
+                    attrs["TEXCOORD_0"] = add_acc(UV, "VEC2", 5126, 34962, False)
                 prims.append({
-                    "attributes": {
-                        "POSITION": add_acc(P, "VEC3", 5126, 34962, True),
-                        "NORMAL": add_acc(Nm, "VEC3", 5126, 34962, False),
-                    },
+                    "attributes": attrs,
                     "indices": add_acc(Ind, "SCALAR", comp_i, 34963, False),
                     "material": midx,
                 })
@@ -412,7 +425,7 @@ def build_pine_variant(fname, seed, total_h, base_r, tiers):
 
 
 # ==============================================================================
-# 4. Layered Horizontal-Strata Cliff Modules (cliff_layered_v1..v4.glb)
+# 4. Craggy Stratified Cliff Modules (cliff_layered_v1..v4.glb — irregular rock buttresses)
 # ==============================================================================
 def build_cliff_module(fname, seed, width, height, depth):
     rng = random.Random(seed)
@@ -421,82 +434,85 @@ def build_cliff_module(fname, seed, width, height, depth):
     layer_h = height / n_layers
     for li in range(n_layers):
         y0 = li * layer_h
-        shrink = 1.0 - (li / n_layers) * 0.24
+        shrink = 1.0 - (li / n_layers) * 0.28
         n_cols = 4
         col_w = (width * shrink) / n_cols
         for ci in range(n_cols):
-            cx = -width * shrink * 0.5 + (ci + 0.5) * col_w + rng.uniform(-0.35, 0.35)
-            cz = rng.uniform(-0.45, 0.45) - (li * 0.18)
-            bw = col_w * rng.uniform(1.05, 1.32)
-            bd = depth * shrink * rng.uniform(0.82, 1.15)
-            bh = layer_h * rng.uniform(0.96, 1.14)
-            yaw = rng.uniform(-11.0, 11.0)
-            roll = rng.uniform(-3.5, 3.5)
+            cx = -width * shrink * 0.5 + (ci + 0.5) * col_w + rng.uniform(-0.45, 0.45)
+            cz = rng.uniform(-0.65, 0.65) - (li * 0.24)
+            rx = col_w * rng.uniform(0.68, 0.92)
+            rz = depth * shrink * rng.uniform(0.45, 0.65)
+            bh = layer_h * rng.uniform(0.95, 1.18)
+            yaw = rng.uniform(0.0, 360.0)
             mname = "cliff_rock" if (li + ci) % 2 == 0 else "cliff_dark"
             col = "#5e5a52" if mname == "cliff_rock" else "#47443f"
-            root.mb.add_box(mname, col, (cx, y0 + bh * 0.5, cz), (bw, bh, bd), yaw=yaw, roll=roll, rough=0.94)
-            # Prominent horizontal sedimentary shelf lip
-            if rng.random() < 0.75:
-                root.mb.add_box("cliff_dark", "#3f3c3a", (cx, y0 + bh * 0.86, cz + bd * 0.12), (bw * 1.06, layer_h * 0.22, bd * 0.92), yaw=yaw * 0.7, rough=0.95)
+            # Tapered irregular 7-sided craggy rock buttress instead of rectangular boxes
+            root.mb.add_frustum(
+                mname, col, (cx, y0, cz),
+                max(rx, rz), max(rx, rz) * rng.uniform(0.62, 0.84),
+                bh, sides=7, yaw=yaw,
+                tilt_x=rng.uniform(-0.22, 0.22), tilt_z=rng.uniform(-0.22, 0.22),
+                jitter=0.26, rng=rng, cap_top=True
+            )
+            if rng.random() < 0.70:
+                root.mb.add_frustum(
+                    "cliff_dark", "#3f3c3a", (cx, y0 + bh * 0.78, cz + rz * 0.14),
+                    max(rx, rz) * 0.92, max(rx, rz) * 0.74,
+                    layer_h * 0.24, sides=6, yaw=yaw + 22.0,
+                    jitter=0.24, rng=rng, cap_top=True
+                )
     export_glb(fname, root)
 
 
 # ==============================================================================
-# 5. Organic Meadow Grass Clumps, Wild Shrubs & Shoreline Reeds (deco_grass, deco_bush, reeds)
+# 5. Alpha-Tested Crossed Grass & Reed Cards + Organic Meadow Shrubs
 # ==============================================================================
+def _add_crossed_cards(mb, mat_name, hex_col, width, height, rng):
+    for ang_deg in (0.0, 60.0, 120.0):
+        ang = math.radians(ang_deg + rng.uniform(-10.0, 10.0))
+        hw = width * 0.5 * rng.uniform(0.90, 1.12)
+        h = height * rng.uniform(0.90, 1.12)
+        dx = math.cos(ang) * hw
+        dz = math.sin(ang) * hw
+        lean_x = rng.uniform(-0.06, 0.06)
+        lean_z = rng.uniform(-0.06, 0.06)
+        p0 = (-dx, -0.04, -dz)
+        p1 = (dx, -0.04, dz)
+        p2 = (dx + lean_x, h, dz + lean_z)
+        p3 = (-dx + lean_x, h, -dz + lean_z)
+        mb.add_quad_uv(mat_name, hex_col, p0, p1, p2, p3, (0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0))
+
+
 def build_grass_tuft():
     rng = random.Random(601)
     root = GlbNode("deco_grass")
-    # 20 fuller, softly-arching grass blades in two-tone olive-moss & golden-straw hues
-    for i in range(20):
-        ang = (i / 20.0) * math.tau + rng.uniform(-0.20, 0.20)
-        dist = rng.uniform(0.04, 0.48)
-        bx = math.cos(ang) * dist
-        bz = math.sin(ang) * dist
-        h = rng.uniform(0.52, 0.96) * (1.15 - dist * 0.45)
-        lean = dist * 0.68 + rng.uniform(0.10, 0.30)
-        tx = math.cos(ang) * lean
-        tz = math.sin(ang) * lean
-        mname = "leaf" if i % 3 != 0 else "leaf_l"
-        col = "#566335" if mname == "leaf" else "#6f7240"
-        root.mb.add_frustum(mname, col, (bx, -0.04, bz), 0.088, 0.016, h, sides=3, yaw=math.degrees(ang), tilt_x=tx, tilt_z=tz, cap_top=False)
+    _add_crossed_cards(root.mb, "grass_card", "#636e3b", 1.15, 0.85, rng)
     export_glb("deco_grass", root)
 
 
 def build_meadow_shrub():
     rng = random.Random(602)
     root = GlbNode("deco_bush")
-    # Low organic multi-mound wild scrub bush (like hillside bushes in refs/cong_go.png)
+    # Soft irregular multi-mound leafy shrub (high jitter 7-sided organic cushions)
     mounds = [
-        (0.0, 0.0, 0.62, 0.72),
-        (-0.36, 0.22, 0.48, 0.54),
-        (0.38, -0.18, 0.50, 0.58),
-        (0.14, 0.36, 0.44, 0.48),
-        (-0.24, -0.32, 0.46, 0.50),
+        (0.0, 0.0, 0.65, 0.72),
+        (-0.34, 0.20, 0.50, 0.52),
+        (0.36, -0.16, 0.52, 0.56),
+        (0.14, 0.34, 0.45, 0.48),
+        (-0.22, -0.30, 0.46, 0.48),
     ]
     for idx, (mx, mz, rad, mh) in enumerate(mounds):
         col = "#43502a" if idx % 2 == 0 else "#515e33"
         mname = "pine_d" if idx % 2 == 0 else "pine"
-        root.mb.add_frustum(mname, col, (mx, -0.04, mz), rad * 0.92, rad * 0.68, mh * 0.55, sides=6, yaw=rng.uniform(0, 60), jitter=0.14, rng=rng, cap_top=False)
-        root.mb.add_frustum(mname, col, (mx, mh * 0.51, mz), rad * 0.68, rad * 0.18, mh * 0.45, sides=6, yaw=rng.uniform(0, 60), jitter=0.14, rng=rng, cap_top=True)
+        root.mb.add_frustum(mname, col, (mx, -0.04, mz), rad * 0.94, rad * 0.68, mh * 0.55, sides=7, yaw=rng.uniform(0, 60), jitter=0.22, rng=rng, cap_top=False)
+        root.mb.add_frustum(mname, col, (mx, mh * 0.51, mz), rad * 0.68, rad * 0.16, mh * 0.45, sides=7, yaw=rng.uniform(0, 60), jitter=0.22, rng=rng, cap_top=True)
     export_glb("deco_bush", root)
 
 
 def build_shoreline_reeds():
     rng = random.Random(603)
     root = GlbNode("reeds")
-    # Dense tall shoreline sedge grass & cattail reeds
-    for i in range(15):
-        ang = (i / 15.0) * math.tau + rng.uniform(-0.2, 0.2)
-        dist = rng.uniform(0.04, 0.46)
-        bx = math.cos(ang) * dist
-        bz = math.sin(ang) * dist
-        h = rng.uniform(0.85, 1.55)
-        tx = math.cos(ang) * rng.uniform(0.08, 0.26)
-        tz = math.sin(ang) * rng.uniform(0.08, 0.26)
-        root.mb.add_frustum("reed", "#5a6337", (bx, -0.08, bz), 0.036, 0.010, h, sides=3, yaw=math.degrees(ang), tilt_x=tx, tilt_z=tz, cap_top=False)
-        if i % 3 == 0:
-            root.mb.add_box("seed", "#6e583f", (bx + tx * 0.88, h * 0.82, bz + tz * 0.88), (0.048, 0.22, 0.048))
+    _add_crossed_cards(root.mb, "reeds_card", "#5a6337", 1.25, 1.48, rng)
     export_glb("reeds", root)
 
 
