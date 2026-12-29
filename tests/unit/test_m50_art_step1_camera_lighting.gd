@@ -46,7 +46,7 @@ func test_step1_diorama_camera_filmic_lighting_and_clamping() -> void:
 func test_step2_smooth_terrain_splatmap_and_smart_border_visibility() -> void:
 	var w := _spawn_clean_world()
 	assert_eq(w._tview.chunk_count(), 100, "10x10 = 100 smooth chunks")
-	assert_lt(w._tview.total_triangles, 56000, "Smooth terrain stays < 56,000 triangles")
+	assert_lt(w._tview.total_triangles, 95000, "Smooth terrain stays < 95,000 triangles on expanded map")
 	assert_not_null(w._tview._terrain_mat, "Terrain ShaderMaterial active")
 	assert_not_null(w._tview._splat_tex, "Dynamic 256x256 splatmap texture created")
 

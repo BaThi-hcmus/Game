@@ -5,6 +5,7 @@ const CHUNK_COLS := 10
 const CHUNK_ROWS := 10
 const TERRAIN_SHADER_PATH := "res://assets/shaders/terrain_medieval.gdshader"
 const WATER_SHADER_PATH := "res://assets/shaders/water_medieval.gdshader"
+const SWAMP_WATER_SHADER_PATH := "res://assets/shaders/swamp_water.gdshader"
 const DEFAULT_THEME_PATH := "res://config/medieval_art_theme.tres"
 const WATER_Y := -0.62
 
@@ -21,12 +22,12 @@ var _chunks: Dictionary = {} # Vector2i(cx, cz) -> {"node": Node3D, "tris": int,
 var _water_node: MeshInstance3D = null
 var _water_mat: Material = null
 var _swamp_water_node: MeshInstance3D = null
-var _swamp_water_mat: StandardMaterial3D = null
+var _swamp_water_mat: Material = null
 var water_triangles: int = 0
 var _bounds_x_min: int = -200
-var _bounds_x_max: int = 280
+var _bounds_x_max: int = 420
 var _bounds_z_min: int = -220
-var _bounds_z_max: int = 220
+var _bounds_z_max: int = 280
 var _step: int = 3
 var _tex_noise: Texture2D = null
 var _tex_grass: Texture2D = null
@@ -54,6 +55,8 @@ func apply_art_theme(theme: ArtThemeResource) -> void:
 
 func set_night_factor(nf: float) -> void:
 	_night_factor = clampf(nf, 0.0, 1.0)
+	if _swamp_water_mat is ShaderMaterial:
+		(_swamp_water_mat as ShaderMaterial).set_shader_parameter("night_factor", _night_factor)
 	if _water_mat == null or art_theme == null:
 		return
 	if _water_mat is ShaderMaterial:
@@ -62,7 +65,7 @@ func set_night_factor(nf: float) -> void:
 		(_water_mat as StandardMaterial3D).albedo_color = art_theme.water_day_deep_color.lerp(art_theme.water_night_deep_color, _night_factor)
 
 
-func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 280, z_min: int = -220, z_max: int = 220, step: int = 3) -> void:
+func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 420, z_min: int = -220, z_max: int = 280, step: int = 3) -> void:
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
@@ -76,7 +79,7 @@ func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 280, z_min: int =
 	build(tgen, x_min, x_max, z_min, z_max, step)
 
 
-func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 280, z_min: int = -220, z_max: int = 220, step: int = 3) -> void:
+func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 420, z_min: int = -220, z_max: int = 280, step: int = 3) -> void:
 	_bounds_x_min = x_min
 	_bounds_x_max = x_max
 	_bounds_z_min = z_min
@@ -538,9 +541,8 @@ func _build_chunk(tgen: TerrainGen, key: Vector2i, x0: int, x1: int, z0: int, z1
 				var h11 := v_heights[i11]
 				var min_h := minf(minf(h00, h10), minf(h01, h11))
 				var max_h := maxf(maxf(h00, h10), maxf(h01, h11))
-				var in_swamp := wx0 >= 122.0 and wx1 <= 242.0 and wz0 >= 18.0 and wz1 <= 136.0
-				# Subdivide ONLY cells that actually cross WATER_Y outside the swamp basin so lake & river rims curve smoothly (<56k tris)
-				if (not in_swamp) and min_h < WATER_Y + 0.65 and max_h > WATER_Y - 1.15:
+				# Subdivide cells that cross WATER_Y (including swamp & island shorelines) so rims curve smoothly
+				if min_h < WATER_Y + 0.55 and max_h > WATER_Y - 0.85:
 					var wxm := (wx0 + wx1) * 0.5
 					var wzm := (wz0 + wz1) * 0.5
 					var hm0 := tgen.height_at(wxm, wz0)
@@ -650,7 +652,7 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 			)
 			if not any_water:
 				continue
-			var in_swamp_basin := mid_x >= 120.0 and mid_x <= 240.0 and mid_z >= 15.0 and mid_z <= 135.0
+			var in_swamp_basin := mid_x >= 122.0 and mid_x <= 388.0 and mid_z >= -8.0 and mid_z <= 238.0
 			if in_swamp_basin:
 				sw_cells[rz * cols + rx] = 1
 			else:
@@ -734,6 +736,8 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 		_swamp_water_mat = _make_swamp_water_material()
 		_swamp_water_node.material_override = _swamp_water_mat
 		add_child(_swamp_water_node)
+	else:
+		_sync_swamp_water_shader_params()
 	_swamp_water_node.position = Vector3.ZERO
 	_swamp_water_node.mesh = sw_mesh
 
@@ -741,7 +745,7 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 func _update_water_depth_texture(tgen: TerrainGen) -> void:
 	if tgen == null:
 		return
-	var dres := 192
+	var dres := 256
 	var bytes := PackedByteArray()
 	bytes.resize(dres * dres)
 	var span_x := maxf(1.0, float(_bounds_x_max - _bounds_x_min))
@@ -817,26 +821,47 @@ func _sync_water_shader_params() -> void:
 		sm.set_shader_parameter("tex_noise", _tex_noise)
 
 
-func _make_swamp_water_material() -> StandardMaterial3D:
+func _make_swamp_water_material() -> Material:
+	if ResourceLoader.exists(SWAMP_WATER_SHADER_PATH):
+		var sh := ResourceLoader.load(SWAMP_WATER_SHADER_PATH) as Shader
+		if sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = sh
+			_swamp_water_mat = sm
+			_sync_swamp_water_shader_params()
+			return sm
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color("#2f4438")
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	mat.roughness = 0.28
 	mat.metallic = 0.05
-	mat.uv1_scale = Vector3(0.35, 0.35, 1.0)
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for py in range(64):
-		for px in range(64):
-			var ripple := 0.85 + 0.15 * sin(float(px) * 0.29 + cos(float(py) * 0.22) * 1.8) * cos(float(py) * 0.31)
-			img.set_pixel(px, py, Color(ripple, ripple, ripple, 1.0))
-	mat.albedo_texture = ImageTexture.create_from_image(img)
 	return mat
 
 
+func _sync_swamp_water_shader_params() -> void:
+	if not (_swamp_water_mat is ShaderMaterial):
+		return
+	var sm := _swamp_water_mat as ShaderMaterial
+	sm.set_shader_parameter("night_factor", _night_factor)
+	sm.set_shader_parameter("map_bounds", Vector4(
+		float(_bounds_x_min),
+		float(_bounds_z_min),
+		maxf(1.0, float(_bounds_x_max - _bounds_x_min)),
+		maxf(1.0, float(_bounds_z_max - _bounds_z_min))
+	))
+	if _water_depth_tex != null:
+		sm.set_shader_parameter("depth_map", _water_depth_tex)
+	if _tex_noise == null and ResourceLoader.exists("res://assets/textures/medieval_noise.png"):
+		_tex_noise = load("res://assets/textures/medieval_noise.png") as Texture2D
+	if _tex_noise != null:
+		sm.set_shader_parameter("tex_noise", _tex_noise)
+
+
 func _process(delta: float) -> void:
-	if _swamp_water_mat != null:
-		_swamp_water_mat.uv1_offset.x = fmod(_swamp_water_mat.uv1_offset.x + 0.02 * delta, 100.0)
-		_swamp_water_mat.uv1_offset.y = fmod(_swamp_water_mat.uv1_offset.y + 0.02 * delta, 100.0)
+	if _swamp_water_mat is StandardMaterial3D:
+		var swm := _swamp_water_mat as StandardMaterial3D
+		swm.uv1_offset.x = fmod(swm.uv1_offset.x + 0.02 * delta, 100.0)
+		swm.uv1_offset.y = fmod(swm.uv1_offset.y + 0.02 * delta, 100.0)
 	if _water_mat is StandardMaterial3D:
 		var wm := _water_mat as StandardMaterial3D
 		wm.uv1_offset.x = fmod(wm.uv1_offset.x + 0.012 * delta, 100.0)

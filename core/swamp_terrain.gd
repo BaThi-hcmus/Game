@@ -44,14 +44,14 @@ const MUD_MULT_CAVALRY := 0.4
 const MUD_MULT_OTHER := 0.5
 const BAMBOO_ATTACK_REVEAL_S := 3.0
 
-# Real-world placement far East across the river (center (180, 75))
-const WORLD_CENTER := Vector3(180.0, 0.0, 75.0)
+# Real-world placement far East across the river (expanded swamp centered at (240, 100))
+const WORLD_CENTER := Vector3(240.0, 0.0, 100.0)
 const WORLD_BRIDGE_POS := Vector3(180.0, 0.0, -39.3)
 const WORLD_DOCK_POS := Vector3(180.0, 0.0, -31.0)
-const WORLD_MOUND_CENTER := Vector3(180.0, 0.0, 75.0)
-const WORLD_BOSS_POS := Vector3(190.0, 0.0, 68.0)
-const WORLD_CARCASS_POS := Vector3(144.0, 0.0, 72.0)
-const WORLD_BAIT_POS := Vector3(160.0, 0.0, 72.0)
+const WORLD_MOUND_CENTER := Vector3(240.0, 0.0, 100.0)
+const WORLD_BOSS_POS := Vector3(254.0, 0.0, 90.0)
+const WORLD_CARCASS_POS := Vector3(192.0, 0.0, 95.0)
+const WORLD_BAIT_POS := Vector3(212.0, 0.0, 95.0)
 
 
 static func world_dam_pos() -> Vector3:
@@ -71,13 +71,13 @@ static func world_to_local(world_pos: Vector3) -> Vector3:
 static func get_world_zone(world_pos: Vector3, mud_drained: bool = false) -> int:
 	if Vector2(world_pos.x - WORLD_DOCK_POS.x, world_pos.z - WORLD_DOCK_POS.z).length() <= 10.0:
 		return Zone.DOCK
-	if Vector2(world_pos.x - WORLD_MOUND_CENTER.x, world_pos.z - WORLD_MOUND_CENTER.z).length() <= 9.0:
+	if Vector2(world_pos.x - WORLD_MOUND_CENTER.x, world_pos.z - WORLD_MOUND_CENTER.z).length() <= 11.5:
 		return Zone.MOUND
-	if world_pos.x >= 105.0 and world_pos.x <= 148.0 and world_pos.z >= 25.0 and world_pos.z <= 125.0:
+	if world_pos.x >= 120.0 and world_pos.x <= 175.0 and world_pos.z >= 35.0 and world_pos.z <= 175.0:
 		return Zone.BAMBOO
-	if world_pos.x >= 215.0 and world_pos.x <= 258.0 and world_pos.z >= 30.0 and world_pos.z <= 115.0:
+	if world_pos.x >= 315.0 and world_pos.x <= 368.0 and world_pos.z >= 45.0 and world_pos.z <= 165.0:
 		return Zone.ROCKS
-	if not mud_drained and Vector2(world_pos.x - WORLD_CENTER.x, world_pos.z - WORLD_CENTER.z).length() <= 48.0:
+	if not mud_drained and Vector2(world_pos.x - WORLD_CENTER.x, world_pos.z - WORLD_CENTER.z).length() <= 95.0:
 		return Zone.MUD
 	return Zone.DRY
 
@@ -89,7 +89,7 @@ static func world_speed_multiplier(unit_type: int, world_pos: Vector3, mud_drain
 
 
 static func is_world_in_swamp(world_pos: Vector3) -> bool:
-	return world_pos.x >= 95.0 and world_pos.x <= 265.0 and world_pos.z >= -48.0 and world_pos.z <= 145.0
+	return world_pos.x >= 115.0 and world_pos.x <= 385.0 and world_pos.z >= -48.0 and world_pos.z <= 240.0
 
 
 static func _in_rect(pos: Vector3, min_x: float, max_x: float, min_z: float, max_z: float) -> bool:

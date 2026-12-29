@@ -63,6 +63,7 @@ var _fog_sheets: Array[MeshInstance3D] = []
 var _mud_bubbles: Array[CPUParticles3D] = []
 var _swaying_reeds: Array[Dictionary] = []
 var _missing_audio_warned: Dictionary = {}
+var _mat_lib: MedievalMaterialLibrary = null
 
 var _wind_player: AudioStreamPlayer = null
 var _frog_player: AudioStreamPlayer = null
@@ -236,23 +237,7 @@ func _build_story_props_and_atmosphere() -> void:
 		_mud_bubbles.append(bub)
 		mud_placed += 1
 
-	# 4. 12 Low Fog Sheets (8x8m, height 0.4m, soft radial alpha 0.15)
-	var fog_plane := PlaneMesh.new()
-	fog_plane.size = Vector2(8.0, 8.0)
-	var fog_mat := StandardMaterial3D.new()
-	fog_mat.albedo_color = Color(0.337, 0.412, 0.373, 0.15) # #56695f alpha 0.15
-	fog_mat.albedo_texture = _make_soft_fog_texture()
-	fog_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fog_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fog_plane.material = fog_mat
-	for i in range(12):
-		var fp := SwampTerrain.WORLD_CENTER + Vector3(rng.randf_range(-34, 34), 0.0, rng.randf_range(-34, 34))
-		var fmi := MeshInstance3D.new()
-		fmi.name = "SwampFogSheet_%d" % i
-		fmi.mesh = fog_plane
-		fmi.position = Vector3(fp.x, _ground_y(fp.x, fp.z) + 0.4, fp.z)
-		add_child(fmi)
-		_fog_sheets.append(fmi)
+	# 4. Bỏ lớp màn sương mù nổi (SwampFogSheet) theo yêu cầu giữ màn hình trong trẻo
 
 	# 5. 40 Fireflies (#d8f08a) in Bamboo Forest
 	var ff := CPUParticles3D.new()
@@ -479,19 +464,19 @@ func _set_swamp_atmosphere(active: bool) -> void:
 				"fog_col": e.fog_light_color,
 				"fog_den": e.fog_density,
 			}
-			e.background_mode = Environment.BG_COLOR
+			e.background_mode = Environment.BG_SKY
 			e.background_color = Color("#3a4a44")
 			e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 			e.ambient_light_color = Color("#5d7468")
-			e.ambient_light_energy = 0.6
+			e.ambient_light_energy = 0.42
 			e.fog_enabled = true
-			e.fog_light_color = Color("#56695f")
-			e.fog_density = 0.012
+			e.fog_light_color = Color("#6d787d")
+			e.fog_density = 0.0015
 		if sun != null:
 			_saved_sun_props = {"col": sun.light_color, "en": sun.light_energy, "rot": sun.rotation_degrees}
-			sun.light_color = Color("#c9b87a")
-			sun.light_energy = 0.6
-			sun.rotation_degrees = Vector3(-25.0, -50.0, 0.0)
+			sun.light_color = Color("#f2deb0")
+			sun.light_energy = 1.05
+			sun.rotation_degrees = Vector3(-30.0, -40.0, 0.0)
 		if _sfx != null:
 			_sfx.set_swamp_ambient_suppressed(true)
 		_atmo_applied = true
@@ -569,6 +554,11 @@ func _place_world_glb(glb_path: String, wp: Vector3, yaw: float = 0.0, scale_f: 
 		return null
 	if custom_name != "":
 		inst.name = custom_name
+	if glb_path.begins_with("res://assets/models/"):
+		if _mat_lib == null:
+			var th: ArtThemeResource = ResourceLoader.load("res://config/medieval_art_theme.tres") as ArtThemeResource
+			_mat_lib = MedievalMaterialLibrary.new(th)
+		_mat_lib.reskin_node_tree(inst, glb_path)
 	inst.position = Vector3(wp.x, _ground_y(wp.x, wp.z) + y_offset, wp.z)
 	inst.rotation.y = yaw
 	inst.scale = Vector3.ONE * scale_f
@@ -600,49 +590,88 @@ func _build_region_props() -> void:
 	if _dam_node != null:
 		CombatFX.update_overhead_hp(_dam_node, state.dam_hp, SwampStageState.DAM_MAX_HP)
 
-	# 3. Gò thợ rèn ngay chính giữa đầm lầy (180, 75) dùng smith_mound.glb
+	# 3. Gò thợ rèn ngay chính giữa đầm lầy (nền đảo mượt của TerrainGen, không đặt khối vuông smith_mound.glb)
 	var mc := SwampTerrain.WORLD_MOUND_CENTER
-	_place_world_glb(SMITH_MOUND_MODEL, mc, 0.0, 1.6, "SwampSmithMound")
 	_place_world_glb("res://assets/models/camp_fire.glb", mc + Vector3(2.4, 0.0, -1.2), 0.0, 1.1)
 	_place_world_glb("res://assets/models/torch_post.glb", mc + Vector3(-2.8, 0.0, 1.2), 0.0, 1.1)
+	for i in range(6):
+		var a := float(i) * TAU / 6.0 + 0.3
+		var rim_p := mc + Vector3(cos(a) * 8.5, 0.0, sin(a) * 8.5)
+		_place_world_glb("res://assets/models/deco_bush.glb" if i % 2 == 0 else REED_MODEL, rim_p, a, 1.15)
 
-	# 4. Đống xác thú dùng carcass_pile.glb
-	var cp := SwampTerrain.WORLD_CARCASS_POS
-	_carcass_node = _place_world_glb(CARCASS_MODEL, cp, 0.3, 1.8, "SwampCarcassPile")
-	_place_world_glb("res://assets/models/skull_pole.glb", cp + Vector3(-1.4, 0.0, -1.2), 0.4, 1.3)
-
-	# 5. Rừng tre RỘNG LỚN dùng bamboo_cluster.glb (x 105..148, z 25..125)
+	# 4. Bỏ xác thú & rừng tre theo yêu cầu tinh gọn cảnh quan đầm lầy
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261226
-	for i in range(95):
-		var bx := rng.randf_range(106.0, 147.0)
-		var bz := rng.randf_range(26.0, 124.0)
-		var m := BAMBOO_MODEL if i % 3 != 0 else REED_MODEL
-		if i % 7 == 0:
-			m = "res://assets/models/tree.glb"
-		_place_world_glb(m, Vector3(bx, 0.0, bz), rng.randf_range(0.0, TAU), rng.randf_range(1.1, 1.75))
 
-	# 6. Bãi đá RỘNG LỚN (x 215..258, z 30..115)
-	for i in range(48):
-		var rx := rng.randf_range(216.0, 256.0)
-		var rz := rng.randf_range(32.0, 113.0)
+	# 5. Bãi đá bờ Đông đầm lầy (khớp Zone.ROCKS: x 318..362, z 45..165)
+	for i in range(28):
+		var rx := rng.randf_range(322.0, 366.0)
+		var rz := rng.randf_range(45.0, 165.0)
 		var m := "res://assets/models/rock_cluster.glb" if i % 3 == 0 else ("res://assets/models/rock_big.glb" if i % 2 == 0 else "res://assets/models/rock.glb")
-		if i % 9 == 0:
-			m = "res://assets/models/cliff_segment.glb"
-		_place_world_glb(m, Vector3(rx, 0.0, rz), rng.randf_range(0.0, TAU), rng.randf_range(1.0, 1.75))
+		_place_world_glb(m, Vector3(rx, 0.0, rz), rng.randf_range(0.0, TAU), rng.randf_range(0.9, 1.4))
 
-	# 7. Lau sậy, cây chết rải tự nhiên quanh đầm lầy
-	for i in range(55):
+	# 6. Phủ rừng cây mềm mại (giống cây gần thành: tree_pine_v1..v3) mật độ cao lên các đảo & ven bờ đầm
+	var lush_islands := [
+		{"c": Vector3(192.0, 0.0, 62.0), "r": 15.0, "trees": 30, "bushes": 24, "reeds": 22},
+		{"c": Vector3(292.0, 0.0, 52.0), "r": 17.5, "trees": 38, "bushes": 28, "reeds": 26},
+		{"c": Vector3(332.0, 0.0, 118.0), "r": 19.5, "trees": 42, "bushes": 30, "reeds": 28},
+		{"c": Vector3(288.0, 0.0, 162.0), "r": 16.0, "trees": 34, "bushes": 24, "reeds": 24},
+		{"c": Vector3(198.0, 0.0, 152.0), "r": 14.5, "trees": 28, "bushes": 22, "reeds": 22},
+		{"c": Vector3(238.0, 0.0, 48.0), "r": 8.5, "trees": 10, "bushes": 14, "reeds": 16},
+		{"c": Vector3(244.0, 0.0, 158.0), "r": 9.5, "trees": 12, "bushes": 16, "reeds": 18},
+	]
+	var tree_pool := [
+		"res://assets/models/tree_pine_v1.glb",
+		"res://assets/models/tree_pine_v2.glb",
+		"res://assets/models/tree_pine_v3.glb",
+	]
+	for isl in lush_islands:
+		var ic: Vector3 = isl["c"]
+		var ir: float = isl["r"]
+		for t_i in range(int(isl["trees"])):
+			var ta := rng.randf_range(0.0, TAU)
+			var tr := rng.randf_range(0.0, ir * 0.68)
+			var tp := ic + Vector3(cos(ta) * tr, 0.0, sin(ta) * tr)
+			var tm: String = tree_pool[(t_i + int(ic.x)) % tree_pool.size()]
+			_place_world_glb(tm, tp, rng.randf_range(0.0, TAU), rng.randf_range(1.15, 1.75))
+		for b_i in range(int(isl["bushes"])):
+			var ba := rng.randf_range(0.0, TAU)
+			var br := rng.randf_range(ir * 0.20, ir * 0.88)
+			var bp2 := ic + Vector3(cos(ba) * br, 0.0, sin(ba) * br)
+			_place_world_glb("res://assets/models/deco_bush.glb", bp2, rng.randf_range(0.0, TAU), rng.randf_range(0.95, 1.45))
+		for r_i in range(int(isl["reeds"])):
+			var ra := float(r_i) * TAU / float(isl["reeds"]) + rng.randf_range(-0.15, 0.15)
+			var rr := rng.randf_range(ir * 0.78, ir * 1.05)
+			var rp2 := ic + Vector3(cos(ra) * rr, 0.0, sin(ra) * rr)
+			_place_world_glb(REED_MODEL, rp2, rng.randf_range(0.0, TAU), rng.randf_range(1.0, 1.45))
+
+	# 7. Rừng cây dày bao quanh vành đai đầm lầy (Tây, Bắc, Đông, Nam) tạo cảm giác rừng rậm
+	for p_i in range(130):
+		var pang := rng.randf_range(0.0, TAU)
+		var prad := rng.randf_range(102.0, 138.0)
+		var px := mc.x + cos(pang) * prad * 1.12
+		var pz := mc.z + sin(pang) * prad
+		if absf(px - 180.0) < 18.0 and pz < 20.0:
+			continue # Chừa lối cầu & bến thuyền
+		if _ground_y(px, pz) < -0.3:
+			continue
+		var ptm: String = tree_pool[p_i % tree_pool.size()]
+		_place_world_glb(ptm, Vector3(px, 0.0, pz), rng.randf_range(0.0, TAU), rng.randf_range(1.2, 1.85))
+		if p_i % 2 == 0:
+			_place_world_glb("res://assets/models/deco_bush.glb", Vector3(px + rng.randf_range(-2.5, 2.5), 0.0, pz + rng.randf_range(-2.5, 2.5)), rng.randf_range(0.0, TAU), rng.randf_range(1.0, 1.5))
+
+	# 8. Điểm nhấn lau sậy, cây khô & khúc gỗ rải quanh lòng đầm mở rộng
+	for i in range(60):
 		var ang := rng.randf_range(0.0, TAU)
-		var rad := rng.randf_range(13.0, 48.0)
+		var rad := rng.randf_range(16.0, 88.0)
 		var mx := mc.x + cos(ang) * rad
 		var mz := mc.z + sin(ang) * rad
 		var m := REED_MODEL
-		if i % 6 == 0:
+		if i % 15 == 0:
 			m = DEAD_TREE_MODEL
-		elif i % 4 == 0:
+		elif i % 7 == 0:
 			m = "res://assets/models/deco_log.glb"
-		elif i % 3 == 0:
+		elif i % 5 == 0:
 			m = "res://assets/models/river_rock.glb"
 		_place_world_glb(m, Vector3(mx, 0.0, mz), rng.randf_range(0.0, TAU), rng.randf_range(0.95, 1.45))
 
@@ -657,14 +686,33 @@ func _spawn_blacksmith() -> void:
 
 func _spawn_crocodiles() -> void:
 	var cid := CROC_ID_BASE
-	var ga := Vector3(165.0, 0.0, 68.0)
-	var gb := Vector3(195.0, 0.0, 82.0)
+	var ga := SwampTerrain.WORLD_CENTER + Vector3(-24.0, 0.0, -10.0)
+	var gb := SwampTerrain.WORLD_CENTER + Vector3(24.0, 0.0, 12.0)
+	var gc := SwampTerrain.WORLD_CENTER + Vector3(45.0, 0.0, 38.0)
+	var gd := SwampTerrain.WORLD_CENTER + Vector3(42.0, 0.0, -40.0)
 	for offset in [Vector3(-4.0, 0, -4.0), Vector3(4.0, 0, -4.0), Vector3(-4.0, 0, 4.0), Vector3(4.0, 0, 4.0)]:
 		_spawn_one_croc(cid, 0, ga + (offset as Vector3), false)
 		cid += 1
 		_spawn_one_croc(cid, 1, gb + (offset as Vector3), false)
 		cid += 1
-	_spawn_one_croc(cid, 2, Vector3(182.0, 0.0, 64.0), true)
+		_spawn_one_croc(cid, 3, gc + (offset as Vector3), false)
+		cid += 1
+		_spawn_one_croc(cid, 4, gd + (offset as Vector3), false)
+		cid += 1
+	# Cá sấu nằm phơi nắng trên bờ & trên các đảo
+	var shore_crocs := [
+		Vector3(198.0, 0.0, 72.0),
+		Vector3(282.0, 0.0, 62.0),
+		Vector3(318.0, 0.0, 114.0),
+		Vector3(280.0, 0.0, 152.0),
+		Vector3(206.0, 0.0, 144.0),
+		Vector3(236.0, 0.0, 52.0),
+	]
+	for sp in shore_crocs:
+		_spawn_one_croc(cid, 5, sp, false)
+		cid += 1
+	# Boss Cá sấu chúa luôn đặt cuối cùng để giữ hợp đồng _crocs.back()
+	_spawn_one_croc(cid, 2, SwampTerrain.WORLD_BOSS_POS, true)
 
 
 func _spawn_one_croc(cid: int, gid: int, world_pos: Vector3, is_boss: bool) -> void:
@@ -994,15 +1042,7 @@ func _process(delta: float) -> void:
 	_was_in_swamp = gen_in_swamp
 
 	if _vignette_rect != null:
-		_vignette_rect.visible = gen_in_swamp
-		if gen_in_swamp:
-			if audio_state.mode == SwampAudioState.Mode.ALERT:
-				var pulse := 0.85 + 0.15 * sin(_swamp_time * 6.0)
-				_vignette_rect.modulate = Color(1.35 * pulse, 0.85, 0.85, 1.0)
-			elif audio_state.mode == SwampAudioState.Mode.SILENCE:
-				_vignette_rect.modulate = Color(0.75, 0.75, 0.80, 1.0)
-			else:
-				_vignette_rect.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		_vignette_rect.visible = false
 
 	if _smith_light != null:
 		_smith_light.light_energy = 1.0 + 0.2 * sin(_swamp_time * 9.5)
@@ -1267,7 +1307,7 @@ func _refresh_hud_banner(gen_in_swamp: bool) -> void:
 	else:
 		var alert_txt := ""
 		if audio_state.mode == SwampAudioState.Mode.SILENCE:
-			alert_txt = " | 👁️ Im lặng chết chóc..."
+			alert_txt = " | Im lặng chết chóc..."
 		elif audio_state.mode == SwampAudioState.Mode.ALERT:
 			alert_txt = " | ⚠️ BỊ TRUY ĐUỔI!"
 		var dam_txt := "Đã cạn" if state.mud_drained else ("Đang rút %.0fs" % state.dam_drain_timer if state.dam_broken else "Đập %d HP" % state.dam_hp)

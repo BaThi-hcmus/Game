@@ -4,9 +4,9 @@ extends RefCounted
 enum Surface { GRASS, ROCK, DIRT, SAND, WATER }
 
 const CACHE_X_MIN := -204
-const CACHE_X_MAX := 284
+const CACHE_X_MAX := 424
 const CACHE_Z_MIN := -224
-const CACHE_Z_MAX := 224
+const CACHE_Z_MAX := 284
 const CACHE_W := CACHE_X_MAX - CACHE_X_MIN + 1
 const CACHE_H := CACHE_Z_MAX - CACHE_Z_MIN + 1
 
@@ -109,6 +109,9 @@ func walkable_height_at(x: float, z: float) -> float:
 	# Swamp dock bridge at (180, -39.3)
 	if absf(x - 180.0) <= 3.2 and z >= -46.5 and z <= -32.0:
 		return maxf(h, 0.05)
+	# Units wading in water or mossy shallows (below -0.52m) must stay clearly submerged below WATER_Y (-0.62)
+	if height_at(x, z) < -0.52:
+		return minf(h, -1.25)
 	return h
 
 
@@ -202,24 +205,42 @@ func height_at(x: float, z: float) -> float:
 	# Keep dry land >= 0.0 so noise valleys never flood under the water plane
 	h = maxf(0.0, h)
 
-	# Organic Swamp Basin at (180, 75) with Center Mound for Blacksmith & Rocky Outcrop on East
-	var swamp_d := Vector2(x - 180.0, z - 75.0).length()
-	var swamp_wobble := _noise.get_noise_2d(x * 1.4, z * 1.4) * 14.0
+	# Expanded Organic Swamp Basin at (240, 100) with Center Mound & lush surrounding islands
+	var swamp_d := Vector2((x - 240.0) / 1.15, z - 100.0).length()
+	var swamp_wobble := _noise.get_noise_2d(x * 1.1, z * 1.1) * 18.0
 	var swamp_eff_d := swamp_d + swamp_wobble
-	if swamp_eff_d < 52.0:
-		if swamp_d <= 9.0:
-			# Center island mound for Blacksmith
-			h = maxf(h, 1.2 * smoothstep(11.0, 5.0, swamp_d))
-		else:
-			var mud_t := smoothstep(52.0, 32.0, swamp_eff_d)
-			var pool_n := _noise.get_noise_2d(x * 2.2 + 50.0, z * 2.2)
-			var target_swamp_h := -0.65 if pool_n < -0.25 else -0.15
-			h = lerpf(h, target_swamp_h, mud_t)
+	if swamp_eff_d < 118.0:
+		var basin_t := smoothstep(118.0, 82.0, swamp_eff_d)
+		var channel_n := _noise.get_noise_2d(x * 1.6 + 50.0, z * 1.6)
+		var water_floor := lerpf(-0.98, -1.55, smoothstep(-0.22, 0.48, channel_n))
+		h = lerpf(h, water_floor, basin_t)
 
-	# Rocky Outcrop hills east of swamp (x 215..258, z 30..115)
-	var rock_d := Vector2((x - 236.0) / 22.0, (z - 72.0) / 42.0).length()
-	if rock_d < 1.2:
-		h = maxf(h, 2.8 * smoothstep(1.2, 0.4, rock_d))
+		# Central Blacksmith Island + 7 organic lush islands / shoals inside the swamp
+		var isl_wob := _noise.get_noise_2d(x * 2.4 + 17.0, z * 2.4 - 13.0) * 4.2
+		var islands := [
+			[240.0, 100.0, 13.0, 1.15],
+			[192.0, 62.0, 17.5, 1.55],
+			[292.0, 52.0, 20.0, 1.70],
+			[332.0, 118.0, 22.0, 1.75],
+			[288.0, 162.0, 18.5, 1.50],
+			[198.0, 152.0, 17.0, 1.40],
+			[238.0, 48.0, 10.5, 0.42],
+			[244.0, 158.0, 11.5, 0.48],
+		]
+		for isl in islands:
+			var ix: float = isl[0]
+			var iz: float = isl[1]
+			var ir: float = isl[2]
+			var ih: float = isl[3]
+			var id := Vector2(x - ix, z - iz).length() + isl_wob
+			var isl_t := smoothstep(ir + 3.5, ir * 0.36, id)
+			if isl_t > 0.0:
+				h = maxf(h, lerpf(water_floor, ih, isl_t))
+
+	# Gentle Rocky Outcrop hills east of swamp (x 352..395, z 40..170)
+	var rock_d := Vector2((x - 372.0) / 22.0, (z - 105.0) / 62.0).length()
+	if rock_d < 1.25:
+		h = maxf(h, 2.4 * smoothstep(1.25, 0.35, rock_d))
 
 	# Tributary stream from swamp (z = 42) north to main river (z = -42)
 	if z >= -42.0 and z <= 42.0:
@@ -274,11 +295,15 @@ func _surface_at_with_h(x: float, z: float, h: float) -> int:
 		return Surface.WATER
 	if slope_deg_at(x, z) > 35.0:
 		return Surface.ROCK
-	var swamp_d := Vector2(x - 180.0, z - 75.0).length()
-	var swamp_eff_d := swamp_d + _noise.get_noise_2d(x * 1.4, z * 1.4) * 14.0
-	if swamp_eff_d < 50.0 and swamp_d > 9.5:
-		return Surface.WATER if h < -0.5 else Surface.DIRT
-	if x >= 215.0 and x <= 258.0 and z >= 30.0 and z <= 115.0:
+	var swamp_d := Vector2((x - 240.0) / 1.15, z - 100.0).length()
+	var swamp_eff_d := swamp_d + _noise.get_noise_2d(x * 1.1, z * 1.1) * 18.0
+	if swamp_eff_d < 115.0:
+		if h < -0.55:
+			return Surface.WATER
+		if h < 0.15:
+			return Surface.DIRT
+		return Surface.GRASS
+	if x >= 352.0 and x <= 395.0 and z >= 40.0 and z <= 170.0:
 		return Surface.DIRT
 	for lake in _cfg.get("lakes", []):
 		var lc: Array = lake["center"]

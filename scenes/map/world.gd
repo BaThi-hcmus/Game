@@ -335,7 +335,7 @@ func _init_terrain() -> void:
 	_tview = TerrainView.new()
 	_tview.apply_art_theme(art_theme)
 	add_child(_tview)
-	_tview.build(_tgen, -200, 280, -220, 220)
+	_tview.build(_tgen, -200, 420, -220, 280)
 	_rebuild_owned_territory_borders()
 
 
@@ -1014,8 +1014,8 @@ func _revive_all_soldiers(force_reposition_all_in_camp: bool = false) -> void:
 				spawn_p = general.global_position + Vector3(cos(ang) * 2.5, 0.0, sin(ang) * 2.5)
 			else:
 				spawn_p = command_center.garrison_slot_pos(gar_i, s.unit_state.type, CAMP_CENTER)
-			spawn_p.x = clampf(spawn_p.x, -185.0, 268.0)
-			spawn_p.z = clampf(spawn_p.z, -205.0, 208.0)
+			spawn_p.x = clampf(spawn_p.x, -185.0, 405.0)
+			spawn_p.z = clampf(spawn_p.z, -205.0, 265.0)
 			spawn_p.y = _ground_y(spawn_p.x, spawn_p.z) + 0.25
 			s.global_position = spawn_p
 			s.velocity = Vector3.ZERO
@@ -1030,8 +1030,8 @@ func _clamp_body_above_ground(body: CharacterBody3D) -> void:
 	if body == null or not is_instance_valid(body) or not body.is_inside_tree():
 		return
 	var p := body.global_position
-	var clamped_x := clampf(p.x, -188.0, 270.0)
-	var clamped_z := clampf(p.z, -208.0, 210.0)
+	var clamped_x := clampf(p.x, -188.0, 408.0)
+	var clamped_z := clampf(p.z, -208.0, 268.0)
 	var fy := _ground_y(clamped_x, clamped_z)
 	if p.x != clamped_x or p.z != clamped_z or p.y < fy - 0.30:
 		body.global_position = Vector3(clamped_x, fy + 0.18, clamped_z)
@@ -4339,7 +4339,7 @@ func _refresh_lieutenant_badges() -> void:
 
 
 func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 0, -1)) -> Vector3:
-	var p := Vector3(clampf(pos.x, -196.0, 270.0), 0.0, clampf(pos.z, -216.0, 210.0))
+	var p := Vector3(clampf(pos.x, -196.0, 412.0), 0.0, clampf(pos.z, -216.0, 272.0))
 	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
 	fdir = fdir.normalized() if fdir.length_squared() > 0.001 else Vector3(0, 0, -1)
 	var is_valid := func(cand: Vector3) -> bool:
@@ -4354,8 +4354,8 @@ func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 
 		return p
 	for step_r in [1.5, 3.0, 4.5, 6.0]:
 		var back: Vector3 = p - fdir * step_r
-		back.x = clampf(back.x, -196.0, 270.0)
-		back.z = clampf(back.z, -216.0, 210.0)
+		back.x = clampf(back.x, -196.0, 412.0)
+		back.z = clampf(back.z, -216.0, 272.0)
 		if is_valid.call(back):
 			back.y = _ground_y(back.x, back.z) + 0.2
 			return back
@@ -6296,7 +6296,7 @@ func _apply_all_owned_territory_flattening(dirty_rect: Rect2 = Rect2()) -> void:
 		if dirty_rect.has_area():
 			_tview.rebuild_chunks_in_rect(_tgen, dirty_rect)
 		else:
-			_tview.rebuild(_tgen, -200, 280, -220, 220)
+			_tview.rebuild(_tgen, -200, 420, -220, 280)
 
 	# Clear decorative wild trees/rocks/bushes inside all owned flattened plots
 	for i in range(_env_props.size() - 1, -1, -1):

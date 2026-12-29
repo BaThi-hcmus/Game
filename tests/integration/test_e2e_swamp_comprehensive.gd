@@ -107,25 +107,21 @@ func test_e2e_swamp_01_atmosphere_world_env_water_fog_vignette_audio() -> void:
 	assert_not_null(we, "AC47.1: WorldEnvironment must be discoverable by name")
 	var sw_water := _w._tview.get_node_or_null("SwampWaterMesh") as MeshInstance3D
 	assert_not_null(sw_water, "UC47.2: TerrainView builds dedicated SwampWaterMesh")
-	var sw_mat := sw_water.material_override as StandardMaterial3D
-	assert_not_null(sw_mat)
-	assert_eq(sw_mat.albedo_color, Color("#2f4438"), "UC47.2: Swamp water is murky #2f4438")
-	assert_eq(sw_mat.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED, "UC47.2: Swamp water is opaque")
-	assert_ne(sw_mat.shading_mode, BaseMaterial3D.SHADING_MODE_UNSHADED, "UC47.2: Swamp water reacts to dim lighting")
-	var uv_before := sw_mat.uv1_offset.x
+	var sw_mat := sw_water.material_override as ShaderMaterial
+	assert_not_null(sw_mat, "UC47.2: SwampWaterMesh uses ShaderMaterial (swamp_water.gdshader)")
+	assert_not_null(sw_mat.shader, "UC47.2: SwampWaterMesh shader loaded")
 
 	sr._scouting_shown = false
 	_w.general.global_position = SwampTerrain.WORLD_DOCK_POS + Vector3(0.0, 0.2, 5.0)
 	_step_swamp_and_world(5, 0.1)
 
-	assert_gt(sw_mat.uv1_offset.x, uv_before, "UC47.2: Swamp water UV scrolls at 0.02/s")
 	assert_eq(we.environment.background_color, Color("#3a4a44"), "AC47.1: Swamp background color applied")
 	assert_eq(we.environment.ambient_light_color, Color("#5d7468"), "AC47.1: Swamp ambient color applied")
 	assert_true(we.environment.fog_enabled, "AC47.1: Swamp fog enabled")
-	assert_almost_eq(we.environment.fog_density, 0.012, 0.0005, "AC47.1: Swamp fog density 0.012")
-	assert_eq(_w._sun_light.light_color, Color("#c9b87a"), "UC47.1: Dim sickly yellow sun applied")
+	assert_almost_eq(we.environment.fog_density, 0.0015, 0.0005, "AC47.1: Swamp fog density crisp 0.0015")
+	assert_eq(_w._sun_light.light_color, Color("#f2deb0"), "UC47.1: Swamp sun color applied")
 	assert_true(_w.sfx._swamp_suppressed, "UC47.5: Camp music/nature muted inside swamp")
-	assert_true(sr._vignette_rect.visible, "UC47: Creepy screen vignette visible in swamp")
+	assert_false(sr._vignette_rect.visible, "Swamp vignette disabled to keep screen crisp")
 	assert_true(sr._hud_banner.visible, "Swamp HUD banner visible")
 	assert_true(sr._scouting_panel.visible, "UC45.1: Scouting briefing modal opens on first swamp entry")
 	assert_lt(sr._hud_banner.offset_top, 100.0, "Swamp HUD banner positioned at top-center, not overlapping top-left quick bar")
@@ -155,6 +151,7 @@ func test_e2e_swamp_02_bamboo_concealment_attack_reveal_and_pack_alert() -> void
 	scout.global_position = Vector3(130.0, _w._ground_y(130.0, 68.0) + 0.2, 68.0)
 	var croc0: CrocodileAI = sr._crocs[0]["ai"]
 	croc0.position = Vector3(138.0, 0.0, 68.0)
+	croc0.home_pos = croc0.position
 
 	_step_swamp_and_world(4, 0.1)
 	assert_eq(croc0.state, CrocodileAI.State.IDLE, "AC41.3: Scout concealed in bamboo is NOT detected at 8m")
