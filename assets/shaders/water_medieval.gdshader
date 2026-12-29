@@ -1,18 +1,18 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
-uniform vec4 day_shore_mud_color : source_color = vec4(0.225, 0.195, 0.148, 1.0);
-uniform vec4 day_shallow_color : source_color = vec4(0.365, 0.380, 0.295, 1.0);
-uniform vec4 day_mid_color : source_color = vec4(0.205, 0.315, 0.325, 1.0);
-uniform vec4 day_deep_color : source_color = vec4(0.105, 0.195, 0.235, 1.0);
+uniform vec4 day_shore_mud_color : source_color = vec4(0.195, 0.175, 0.138, 1.0);
+uniform vec4 day_shallow_color : source_color = vec4(0.270, 0.294, 0.231, 1.0);
+uniform vec4 day_mid_color : source_color = vec4(0.160, 0.235, 0.228, 1.0);
+uniform vec4 day_deep_color : source_color = vec4(0.094, 0.157, 0.173, 1.0);
 
-uniform vec4 night_shore_mud_color : source_color = vec4(0.115, 0.155, 0.185, 1.0);
-uniform vec4 night_shallow_color : source_color = vec4(0.205, 0.285, 0.355, 1.0);
-uniform vec4 night_mid_color : source_color = vec4(0.110, 0.185, 0.265, 1.0);
-uniform vec4 night_deep_color : source_color = vec4(0.045, 0.095, 0.168, 1.0);
+uniform vec4 night_shore_mud_color : source_color = vec4(0.135, 0.180, 0.220, 1.0);
+uniform vec4 night_shallow_color : source_color = vec4(0.251, 0.333, 0.416, 1.0);
+uniform vec4 night_mid_color : source_color = vec4(0.149, 0.227, 0.318, 1.0);
+uniform vec4 night_deep_color : source_color = vec4(0.086, 0.149, 0.235, 1.0);
 
-uniform vec4 sky_sheen_day : source_color = vec4(0.48, 0.56, 0.60, 1.0);
-uniform vec4 sky_sheen_night : source_color = vec4(0.38, 0.49, 0.62, 1.0);
+uniform vec4 sky_sheen_day : source_color = vec4(0.45, 0.52, 0.55, 1.0);
+uniform vec4 sky_sheen_night : source_color = vec4(0.42, 0.53, 0.66, 1.0);
 
 uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D depth_map : filter_linear, repeat_disable;
@@ -54,14 +54,15 @@ void fragment() {
 	float ripple = ((w1 + w2) * 0.5 - 0.5) * open_water;
 
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float fresnel = pow(1.0 - ndotv, 3.2) * (0.28 + 0.72 * open_water);
+	float fresnel = pow(1.0 - ndotv, 2.8) * (0.34 + 0.66 * open_water);
 	vec3 sheen = mix(sky_sheen_day.rgb, sky_sheen_night.rgb, night_factor);
-	float sheen_mix = mix(0.28, 0.36, night_factor);
+	float sheen_mix = mix(0.28, 0.44, night_factor);
 
 	water_col = mix(water_col, sheen, fresnel * sheen_mix);
-	water_col += sheen * (ripple * mix(0.045, 0.065, night_factor));
+	water_col += sheen * (ripple * mix(0.05, 0.085, night_factor));
 
 	ALBEDO = clamp(water_col, vec3(0.02), vec3(0.90));
+	EMISSION = water_col * (night_factor * 0.45);
 	ROUGHNESS = clamp(mix(0.44, 0.18, open_water) - ripple * 0.04, 0.12, 0.62);
 	METALLIC = 0.04;
 }

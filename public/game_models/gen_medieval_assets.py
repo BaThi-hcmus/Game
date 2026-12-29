@@ -394,33 +394,59 @@ def build_wooden_gatehouse():
 
 
 # ==============================================================================
-# 3. Multi-tiered Medieval Pine Trees (3 variants + tree_pine + resource_tree)
+# 3. Realistic 3D Branch-Card Medieval Pine Trees (tree_pine_v1..v3, tree_pine, resource_tree)
 # ==============================================================================
 def build_pine_variant(fname, seed, total_h, base_r, tiers):
     rng = random.Random(seed)
     root = GlbNode(fname)
-    lean_x = rng.uniform(-0.16, 0.16)
-    lean_z = rng.uniform(-0.16, 0.16)
-    # Tapered bark trunk (5-sided for crisp low-poly mobile speed)
-    root.mb.add_frustum("bark", "#3b291d", (0.0, 0.0, 0.0), base_r * 0.19, base_r * 0.05, total_h * 0.86, sides=5, tilt_x=lean_x, tilt_z=lean_z, cap_top=False)
-    start_y = total_h * 0.20
-    span_y = total_h - start_y
+    lean_x = rng.uniform(-0.18, 0.18)
+    lean_z = rng.uniform(-0.18, 0.18)
+    # Tapered bark trunk (6-sided rough timber, slender so dense foliage covers it naturally)
+    root.mb.add_frustum("bark", "#3b291d", (0.0, 0.0, 0.0), base_r * 0.095, base_r * 0.025, total_h * 0.86, sides=6, tilt_x=lean_x, tilt_z=lean_z, cap_top=False)
+
+    start_y = total_h * 0.12
+    span_y = total_h * 0.84
     for ti in range(tiers):
         frac = ti / max(1, tiers - 1)
-        ty = start_y + frac * span_y * 0.86
-        tr_bot = base_r * (1.0 - frac * 0.68) * rng.uniform(0.90, 1.10)
-        tr_top = tr_bot * 0.20
-        th = (span_y / tiers) * 1.65
-        ox = lean_x * frac + rng.uniform(-0.12, 0.12)
-        oz = lean_z * frac + rng.uniform(-0.12, 0.12)
-        col = "#283422" if ti < tiers // 2 else ("#313f29" if ti < tiers - 2 else "#3a4930")
-        mname = "pine_d" if ti < tiers // 2 else "pine"
-        root.mb.add_frustum(mname, col, (ox, ty, oz), tr_bot, tr_top if ti < tiers - 1 else 0.0, th, sides=6, yaw=rng.uniform(0, 60), jitter=0.14, rng=rng, cap_top=False)
-        if ti < 2:
-            ang = rng.uniform(0, math.tau)
-            bx = ox + math.cos(ang) * tr_bot * 0.34
-            bz = oz + math.sin(ang) * tr_bot * 0.34
-            root.mb.add_frustum(mname, col, (bx, ty - 0.10, bz), tr_bot * 0.54, 0.03, th * 0.75, sides=5, yaw=rng.uniform(0, 72), jitter=0.12, rng=rng, cap_top=False)
+        ty = start_y + frac * span_y
+        tx_c = lean_x * frac
+        tz_c = lean_z * frac
+        b_len = base_r * (1.18 - frac * 0.72) * rng.uniform(0.92, 1.14)
+        b_wid = b_len * 1.16
+        n_boughs = 9 if ti < tiers - 3 else 6
+        ang_off = rng.uniform(0.0, math.tau)
+        for bi in range(n_boughs):
+            ang = ang_off + (bi / n_boughs) * math.tau + rng.uniform(-0.18, 0.18)
+            ca, sa = math.cos(ang), math.sin(ang)
+            px, pz = -sa * (b_wid * 0.5), ca * (b_wid * 0.5)
+            droop = -b_len * rng.uniform(0.28, 0.48)
+            # Inner attachment near trunk, outer tip drooping downward
+            iy = ty + rng.uniform(-0.12, 0.18)
+            oy = iy + droop
+            ox = tx_c + ca * b_len
+            oz = tz_c + sa * b_len
+            roll_y = rng.uniform(-0.32, 0.32) * b_wid
+            p0 = (tx_c - px * 0.35, iy - roll_y * 0.2, tz_c - pz * 0.35)
+            p1 = (tx_c + px * 0.35, iy + roll_y * 0.2, tz_c + pz * 0.35)
+            p2 = (ox + px, oy + roll_y, oz + pz)
+            p3 = (ox - px, oy - roll_y, oz - pz)
+            root.mb.add_quad_uv("pine_branch", "#35452b", p0, p1, p2, p3, (0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0))
+
+    # Crossed vertical leader tuft at top of pine crown
+    top_y = total_h * 0.80
+    top_h = total_h * 0.24
+    top_w = base_r * 0.42
+    for ang_deg in (0.0, 90.0):
+        a = math.radians(ang_deg + rng.uniform(-15.0, 15.0))
+        dx, dz = math.cos(a) * top_w, math.sin(a) * top_w
+        root.mb.add_quad_uv(
+            "pine_branch", "#3b4c2f",
+            (lean_x - dx, top_y, lean_z - dz),
+            (lean_x + dx, top_y, lean_z + dz),
+            (lean_x + dx * 0.7, top_y + top_h, lean_z + dz * 0.7),
+            (lean_x - dx * 0.7, top_y + top_h, lean_z - dz * 0.7),
+            (0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)
+        )
     export_glb(fname, root)
 
 
@@ -519,11 +545,11 @@ def build_shoreline_reeds():
 if __name__ == "__main__":
     build_palisade_post()
     build_wooden_gatehouse()
-    build_pine_variant("tree_pine_v1", 401, 8.6, 2.25, 6)
-    build_pine_variant("tree_pine_v2", 402, 7.2, 1.95, 5)
-    build_pine_variant("tree_pine_v3", 403, 9.6, 2.45, 7)
-    build_pine_variant("tree_pine", 404, 8.2, 2.10, 6)
-    build_pine_variant("resource_tree", 405, 5.2, 1.48, 5)
+    build_pine_variant("tree_pine_v1", 401, 8.6, 2.35, 11)
+    build_pine_variant("tree_pine_v2", 402, 7.2, 2.05, 10)
+    build_pine_variant("tree_pine_v3", 403, 9.6, 2.55, 12)
+    build_pine_variant("tree_pine", 404, 8.2, 2.20, 11)
+    build_pine_variant("resource_tree", 405, 5.2, 1.62, 9)
     build_cliff_module("cliff_layered_v1", 501, 10.5, 9.2, 5.2)
     build_cliff_module("cliff_layered_v2", 502, 11.5, 10.0, 5.6)
     build_cliff_module("cliff_layered_v3", 503, 9.5, 8.5, 4.8)

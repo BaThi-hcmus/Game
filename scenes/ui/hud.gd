@@ -273,7 +273,7 @@ func _ready() -> void:
 
 	# 3. Hint Toast Pill (next to the single menu icon so it never covers the dropdown)
 	_hint_panel = PanelContainer.new()
-	_hint_panel.position = Vector2(210, 146)
+	_hint_panel.position = Vector2(16, 168)
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_panel.add_theme_stylebox_override("panel", UITheme.make_hud_style(Color(0.08, 0.12, 0.18, 0.92), Color(0.78, 0.65, 0.32, 0.85)))
 	_hint_panel.visible = false
@@ -561,7 +561,7 @@ func refresh_commander_shop_ui(gc: GarrisonCommander) -> void:
 				var nc: Dictionary = nxt.get("cost", {})
 				var req_b := str(nxt.get("require_building", ""))
 				var req_txt := "Nhà chính C%d + %s" % [int(nxt.get("min_hall_level", 2)), GameCatalog.building_name(req_b)]
-				_gc_upgrade_btn.text = "⬆️ Thăng cấp %s (C%d) — %dV, %d Ván, %d ĐáK, %d Thỏi" % [
+				_gc_upgrade_btn.text = "Thăng cấp %s (C%d) — %dV, %d Ván, %d Đá khối, %d Thỏi" % [
 					str(nxt.get("name", "")), gc.level + 1, int(nc.get("gold", 600)), int(nc.get("plank", 60)), int(nc.get("stone_block", 50)), int(nc.get("iron_ingot", 30))
 				]
 				_gc_upgrade_btn.disabled = false
@@ -1011,7 +1011,7 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "HP %d/%d  •  Vàng %d (+%d)  •  Kho %d  •  %s\nGỗ %d   Đá %d   Sắt %d   |   Ván %d   ĐáK %d   Thỏi %d\nLệnh: %s [1:Tiến | 2:Thủ | 3:Rút]" % [
+	_info_label.text = "HP %d/%d  •  Vàng %d (+%d)  •  Kho %d  •  %s\nGỗ %d   Đá %d   Sắt %d   |   Ván %d   Đá khối %d   Thỏi %d\nLệnh: %s [1:Tiến | 2:Thủ | 3:Rút]" % [
 		general_hp, general_max_hp, banked_gold, pending_gold, storage_cap, army_summary,
 		wood_stored, stone_stored, iron_stored,
 		plank_stored, block_stored, ingot_stored,

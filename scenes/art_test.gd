@@ -12,10 +12,11 @@ class PlateauTerrainGen extends TerrainGen:
 
 	func height_at(x: float, z: float) -> float:
 		var warp := _rim_noise.get_noise_2d(x, z) * 6.5
-		# Castle plateau centered at (12, -10), radius ~40m, height +10.0m
+		var crag := _rim_noise.get_noise_2d(x * 2.4 + 17.0, z * 2.4 - 11.0) * 2.2
+		# Castle plateau centered at (12, -10), radius ~40m, height +10.0m with crisp craggy cliff rim
 		var p_center := Vector2(12.0, -10.0)
-		var dp := Vector2(x, z).distance_to(p_center) + warp * 0.65
-		var plateau_t := smoothstep(46.0, 35.0, dp)
+		var dp := Vector2(x, z).distance_to(p_center) + warp * 0.65 + crag * 0.45
+		var plateau_t := smoothstep(42.5, 37.5, dp)
 
 		# Single sloped ramp road climbing from (-48, 38) at Y=0 up to gate at (-14, 12) at Y=10
 		var ramp_a := Vector2(-48.0, 38.0)
@@ -33,18 +34,20 @@ class PlateauTerrainGen extends TerrainGen:
 			var ramp_h := lerpf(base_valley, 10.0, smoothstep(0.0, 1.0, proj))
 			h = lerpf(h, ramp_h, ramp_mask)
 
-		# Organic curved valley lake below cliff at (-38, -22)
+		# Organic curved valley lake below cliff at (-38, -22) with smooth continuous bank
 		var lake_c := Vector2(-38.0, -22.0)
 		var dl := Vector2(x, z).distance_to(lake_c) + _rim_noise.get_noise_2d(x * 1.7 + 40.0, z * 1.7) * 4.4
-		if dl < 22.0:
-			var depth_t := 1.0 - dl / 22.0
-			h = minf(h, -0.35 - 2.4 * depth_t)
+		if dl < 25.0:
+			var bank_t := smoothstep(25.0, 11.0, dl)
+			var lake_h := -2.85 * bank_t + 0.15 * (1.0 - bank_t)
+			h = minf(h, lerpf(h, lake_h, smoothstep(25.0, 20.5, dl)))
 
-		# Small upper tarn pond at (44, 34)
+		# Small upper tarn pond at (44, 34) with smooth continuous bank
 		var pond_c := Vector2(44.0, 34.0)
 		var dp2 := Vector2(x, z).distance_to(pond_c) + warp * 0.35
-		if dp2 < 11.5:
-			h = minf(h, -0.35 - 1.6 * (1.0 - dp2 / 11.5))
+		if dp2 < 13.5:
+			var pond_t := smoothstep(13.5, 4.5, dp2)
+			h = minf(h, lerpf(h, -2.1 * pond_t, smoothstep(13.5, 10.5, dp2)))
 
 		return h
 
@@ -129,29 +132,9 @@ func _populate_plateau_castle_and_cliffs(cfg: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261229
 
-	# 1. Stratified cliff modules auto-fitted along steep plateau slopes (leaving ramp open!)
-	var cliff_paths := [
-		"res://assets/models/cliff_layered_v1.glb",
-		"res://assets/models/cliff_layered_v2.glb",
-		"res://assets/models/cliff_layered_v3.glb",
-		"res://assets/models/cliff_layered_v4.glb",
-	]
+	# 1. Natural stratified terrain cliffs (no messy stacked cliff boxes; cliff face is rendered directly on steep plateau slopes)
 	var ramp_a := Vector2(-48.0, 38.0)
 	var ramp_b := Vector2(-13.0, 11.0)
-	for gz in range(-64, 46, 6):
-		for gx in range(-44, 68, 6):
-			var wx := float(gx) + rng.randf_range(-1.4, 1.4)
-			var wz := float(gz) + rng.randf_range(-1.4, 1.4)
-			if Vector2(wx, wz).distance_to(Geometry2D.get_closest_point_to_segment(Vector2(wx, wz), ramp_a, ramp_b)) < 9.5:
-				continue
-			var h := _tgen.cached_height_at(wx, wz)
-			var sl := _tgen.slope_deg_at(wx, wz)
-			if sl > 28.0 and h > 1.2 and h < 9.2:
-				var nrm := _tview._sample_smooth_normal(_tgen, wx, wz)
-				var yaw := rad_to_deg(atan2(nrm.x, nrm.z)) + rng.randf_range(-14.0, 14.0)
-				var cm := _spawn_model(cliff_paths[rng.randi() % cliff_paths.size()], Vector3(wx, 0.0, wz), yaw, 1.0, true)
-				if cm != null:
-					cm.scale = Vector3(rng.randf_range(0.85, 1.25), rng.randf_range(1.05, 1.22), rng.randf_range(0.85, 1.20))
 
 	# 2. Outer Wooden Gatehouse (with 2 watchtowers) at top of ramp & curving wooden palisade
 	var gate_pos := Vector3(-13.0, _tgen.cached_height_at(-13.0, 11.0), 11.0)
@@ -204,7 +187,7 @@ func _populate_plateau_castle_and_cliffs(cfg: Dictionary) -> void:
 		"res://assets/models/tree_pine_v2.glb",
 		"res://assets/models/tree_pine_v3.glb",
 	]
-	for _i in range(115):
+	for _i in range(210):
 		var wx := rng.randf_range(-10.0, 75.0)
 		var wz := rng.randf_range(-78.0, 18.0)
 		if wx > -16.0 and wx < 36.0 and wz > -30.0 and wz < 18.0:

@@ -65,8 +65,8 @@ func _init_shared_materials() -> void:
 		for px in range(24):
 			var u := (float(px) + 0.5) / 12.0 - 1.0
 			var v := (float(py) + 0.5) / 12.0 - 1.0
-			var sa := pow(maxf(0.0, 1.0 - sqrt(u * u + v * v)), 1.8) * 0.24
-			simg.set_pixel(px, py, Color(0.55, 0.50, 0.46, sa))
+			var sa := pow(maxf(0.0, 1.0 - sqrt(u * u + v * v)), 1.8) * 0.36
+			simg.set_pixel(px, py, Color(0.62, 0.56, 0.50, sa))
 	_smoke_mat.albedo_texture = ImageTexture.create_from_image(simg)
 
 	_arrow_fire_mat = StandardMaterial3D.new()
@@ -193,11 +193,11 @@ func register_fire_source(id: String, flame_pos: Vector3, ground_y: float, glow_
 	if with_particles and flame_scale >= 1.0:
 		smoke = CPUParticles3D.new()
 		smoke.position = Vector3(0.0, rel_y + 0.35, 0.0)
-		smoke.amount = 4
-		smoke.lifetime = 2.3
+		smoke.amount = 7
+		smoke.lifetime = 2.6
 		smoke.emitting = false
 		var sq := QuadMesh.new()
-		sq.size = Vector2(0.85 * flame_scale, 0.85 * flame_scale)
+		sq.size = Vector2(1.25 * flame_scale, 1.25 * flame_scale)
 		sq.material = _smoke_mat
 		smoke.mesh = sq
 		smoke.direction = Vector3(0.08, 1.0, 0.05)

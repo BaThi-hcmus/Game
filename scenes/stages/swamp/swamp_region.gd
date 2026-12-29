@@ -740,7 +740,7 @@ func _build_hud_banner(p_hud: Control) -> void:
 	var sc_vb := VBoxContainer.new()
 	sc_vb.add_theme_constant_override("separation", 10)
 	var sc_ttl := Label.new()
-	sc_ttl.text = "🌫️ ĐẦM LẦY CÁ SẤU — TRINH SÁT THỰC ĐỊA"
+	sc_ttl.text = "ĐẦM LẦY CÁ SẤU — TRINH SÁT THỰC ĐỊA"
 	sc_ttl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sc_ttl.add_theme_font_size_override("font_size", 18)
 	sc_ttl.add_theme_color_override("font_color", Color(0.86, 0.94, 0.62))
@@ -752,7 +752,7 @@ func _build_hud_banner(p_hud: Control) -> void:
 	var sc_btns := HBoxContainer.new()
 	sc_btns.add_theme_constant_override("separation", 10)
 	var btn_map := Button.new()
-	btn_map.text = "🗺️ Xem Bản đồ [M]"
+	btn_map.text = "Xem Bản đồ [M]"
 	btn_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.style_button(btn_map, Color(0.16, 0.28, 0.22), Color(0.56, 0.78, 0.54), 14, 38.0)
 	btn_map.pressed.connect(func():
@@ -1244,7 +1244,7 @@ func _refresh_end_modal() -> void:
 		_end_replay_btn.text = "🔄 Chơi lại" if state.can_replay() else ("⏳ Hồi ải (%ds)" % int(ceil(state.cooldown_remaining_s)))
 	elif state.result == SwampStageState.Result.DEFEAT:
 		var r := state.hit_direction_ratios()
-		_end_title_lbl.text = "💀 THẤT BẠI TRONG ĐẦM LẦY"
+		_end_title_lbl.text = "THẤT BẠI TRONG ĐẦM LẦY"
 		_end_title_lbl.add_theme_color_override("font_color", Color(0.95, 0.36, 0.32))
 		_end_body_lbl.text = "Thợ rèn hoặc Tướng đã gục.\nTỷ lệ đòn đánh: Đầu %.0f%%  •  Hông %.0f%%  •  Đuôi %.0f%%\n(Mẹo: Đầu cá sấu rất cứng, chỉ chịu 20%% sát thương!)" % [
 			r["head_pct"], r["flank_pct"], r["tail_pct"]
@@ -1263,7 +1263,7 @@ func _refresh_hud_banner(gen_in_swamp: bool) -> void:
 		_hud_lbl.text = " 🎉 ĐẦM LẦY: CHIẾN THẮNG! (%d/3 ⭐) +%d Thỏi sắt " % [state.compute_stars(), state.reward_iron_granted]
 	elif state.result == SwampStageState.Result.DEFEAT:
 		var r := state.hit_direction_ratios()
-		_hud_lbl.text = " 💀 THẤT BẠI! Đầu %.0f%% • Hông %.0f%% • Đuôi %.0f%% " % [r["head_pct"], r["flank_pct"], r["tail_pct"]]
+		_hud_lbl.text = " THẤT BẠI! Đầu %.0f%% • Hông %.0f%% • Đuôi %.0f%% " % [r["head_pct"], r["flank_pct"], r["tail_pct"]]
 	else:
 		var alert_txt := ""
 		if audio_state.mode == SwampAudioState.Mode.SILENCE:
@@ -1271,7 +1271,7 @@ func _refresh_hud_banner(gen_in_swamp: bool) -> void:
 		elif audio_state.mode == SwampAudioState.Mode.ALERT:
 			alert_txt = " | ⚠️ BỊ TRUY ĐUỔI!"
 		var dam_txt := "Đã cạn" if state.mud_drained else ("Đang rút %.0fs" % state.dam_drain_timer if state.dam_broken else "Đập %d HP" % state.dam_hp)
-		_hud_lbl.text = " 🐊 Đầm Lầy | Thợ rèn: %d HP | %s | Bùn: %s%s " % [
+		_hud_lbl.text = " Đầm Lầy | Thợ rèn: %d HP | %s | Bùn: %s%s " % [
 			state.blacksmith_hp,
 			dam_txt,
 			"Khô" if state.mud_drained else "Lầy",

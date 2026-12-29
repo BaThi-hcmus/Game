@@ -22,7 +22,7 @@ func setup(
 	world_cfg: Dictionary,
 	grid: BaseGrid,
 	buildings: Dictionary,
-	include_plan_a_cliffs: bool = true
+	include_plan_a_cliffs: bool = false
 ) -> void:
 	theme = p_theme if p_theme != null else ArtThemeResource.new()
 	mat_lib = p_mat_lib if p_mat_lib != null else MedievalMaterialLibrary.new(theme)
@@ -186,9 +186,9 @@ func setup(
 		["res://assets/models/hay_bale.glb", 0.88, 1.12],
 		["res://assets/models/deco_log.glb", 0.88, 1.06],
 	]
-	for _ci in range(16):
+	for _ci in range(12):
 		var ring_ang := rng.randf_range(0.0, TAU)
-		var ring_r := rng.randf_range(19.5, 31.0)
+		var ring_r := rng.randf_range(33.5, 38.5)
 		var cx := cos(ring_ang) * ring_r
 		var cz := sin(ring_ang) * ring_r
 		if absf(cx) < 6.5 and cz < 12.0:

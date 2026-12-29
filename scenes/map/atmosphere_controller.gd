@@ -31,9 +31,9 @@ func _configure_static_env() -> void:
 		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		sun_light.directional_shadow_split_1 = theme.directional_shadow_split_1
 		sun_light.directional_shadow_blend_splits = true
-		sun_light.shadow_blur = 2.2
-		sun_light.shadow_bias = 0.03
-		sun_light.shadow_normal_bias = 1.2
+		sun_light.shadow_blur = 3.2
+		sun_light.shadow_bias = 0.035
+		sun_light.shadow_normal_bias = 1.35
 	if world_env != null and world_env.environment != null:
 		var e := world_env.environment
 		e.tonemap_mode = Environment.TONE_MAPPER_FILMIC

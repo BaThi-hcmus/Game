@@ -31,6 +31,7 @@ var _tex_rock: Texture2D = null
 var _tex_noise: Texture2D = null
 var _tex_grass_card: Texture2D = null
 var _tex_reeds_card: Texture2D = null
+var _tex_pine_branch: Texture2D = null
 var _night_window_mat: Material = null
 var _cache: Dictionary = {}
 
@@ -51,6 +52,8 @@ func _init(p_theme: ArtThemeResource = null) -> void:
 		_tex_grass_card = load("res://assets/textures/medieval_grass_card.png") as Texture2D
 	if ResourceLoader.exists("res://assets/textures/medieval_reeds_card.png"):
 		_tex_reeds_card = load("res://assets/textures/medieval_reeds_card.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_pine_branch.png"):
+		_tex_pine_branch = load("res://assets/textures/medieval_pine_branch.png") as Texture2D
 
 
 func _make_triplanar(
@@ -120,7 +123,7 @@ func _make_alpha_card(key: String, tex: Texture2D, tint: Color) -> StandardMater
 	if tex != null:
 		m.albedo_texture = tex
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	m.alpha_scissor_threshold = 0.42
+	m.alpha_scissor_threshold = 0.36
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
 	m.roughness = 0.92
@@ -251,7 +254,7 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 	# Meadow grass tufts (alpha-tested crossed grass cards) & wild scrub bushes
 	if fname.begins_with("deco_grass") or mname == "grass_card":
 		if _tex_grass_card != null:
-			return _make_alpha_card("grass_card_mat", _tex_grass_card, Color(0.95, 0.97, 0.90))
+			return _make_alpha_card("grass_card_mat", _tex_grass_card, Color(1.06, 1.10, 0.94))
 		return _make_standard("grass_tuft_moss", theme.grass_moss_color.darkened(0.06), 0.93)
 
 	if fname.begins_with("deco_bush"):
@@ -259,18 +262,19 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 			return _make_standard("bush_dark", theme.grass_moss_color.darkened(0.24), 0.94)
 		return _make_standard("bush_main", theme.grass_moss_color.darkened(0.10), 0.93)
 
-	# Pine trees & forest foliage
-	if mname in ["pine", "leaf"] or fname.begins_with("tree_pine") or fname.begins_with("resource_tree"):
+	# Pine trees & forest foliage (alpha-tested 3D conifer branch cards + weathered bark)
+	if mname == "pine_branch" or fname.begins_with("tree_pine") or fname.begins_with("resource_tree"):
 		if mname in ["bark", "wood", "wood_d"]:
 			return timber_material(false)
+		if _tex_pine_branch != null:
+			return _make_alpha_card("pine_branch_mat", _tex_pine_branch, Color(0.95, 0.96, 0.92))
 		if mname == "pine_d":
 			return _make_standard("pine_dark", theme.pine_foliage_color.darkened(0.18), 0.94)
-		if mname in ["pine", "leaf", "leaf_l"]:
-			return _make_standard("pine_main", theme.pine_foliage_color.lightened(0.06), 0.93)
+		return _make_standard("pine_main", theme.pine_foliage_color.lightened(0.06), 0.93)
 
 	if fname.begins_with("reeds") or mname == "reeds_card":
 		if _tex_reeds_card != null:
-			return _make_alpha_card("reeds_card_mat", _tex_reeds_card, Color(0.94, 0.96, 0.88))
+			return _make_alpha_card("reeds_card_mat", _tex_reeds_card, Color(1.02, 1.05, 0.90))
 		if mname == "seed":
 			return _make_standard("reed_seed", Color("#594430"), 0.92)
 		return _make_standard("reed_stalk", Color("#5c6437"), 0.90)
@@ -321,9 +325,38 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 
 
 func reskin_node_tree(node: Node, model_path: String = "") -> void:
-	if node == null or is_character_model(model_path):
+	if node == null:
+		return
+	if is_character_model(model_path):
+		_reskin_character_recursive(node)
 		return
 	_reskin_recursive(node, model_path)
+
+
+func _reskin_character_recursive(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var cur_mat := mi.get_surface_override_material(si)
+				if cur_mat == null:
+					cur_mat = mi.mesh.surface_get_material(si)
+				if cur_mat is StandardMaterial3D:
+					var sm := cur_mat as StandardMaterial3D
+					var key := "char_mat_%s_%s" % [sm.resource_name, sm.albedo_color.to_html(false)]
+					if not _cache.has(key):
+						var dup := sm.duplicate() as StandardMaterial3D
+						dup.roughness = maxf(0.82, sm.roughness)
+						dup.metallic = sm.metallic * 0.65
+						if sm.vertex_color_use_as_albedo:
+							dup.albedo_color = Color(0.84, 0.82, 0.78, sm.albedo_color.a)
+						else:
+							var c := sm.albedo_color
+							dup.albedo_color = Color.from_hsv(c.h, c.s * 0.58, clampf(c.v * 0.84, 0.14, 0.78), c.a)
+						_cache[key] = dup
+					mi.set_surface_override_material(si, _cache[key] as Material)
+	for c in node.get_children():
+		_reskin_character_recursive(c)
 
 
 func _reskin_recursive(node: Node, model_path: String) -> void:

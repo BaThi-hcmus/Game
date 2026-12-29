@@ -2279,13 +2279,13 @@ func _attach_shelter_roof_cap(shelter_node: Node3D) -> void:
 	var hx := 3.65
 	# Barrel-vault 5-profile canopy hugging the curved shelter ribs (no ribs poking through!)
 	var prof := [
-		Vector2(-3.55, 2.50),
-		Vector2(-2.55, 3.80),
-		Vector2(-1.25, 4.35),
-		Vector2(0.0, 4.52),
-		Vector2(1.25, 4.35),
-		Vector2(2.55, 3.80),
-		Vector2(3.55, 2.50),
+		Vector2(-3.60, 2.68),
+		Vector2(-2.55, 4.02),
+		Vector2(-1.25, 4.58),
+		Vector2(0.0, 4.76),
+		Vector2(1.25, 4.58),
+		Vector2(2.55, 4.02),
+		Vector2(3.60, 2.68),
 	]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2296,8 +2296,8 @@ func _attach_shelter_roof_cap(shelter_node: Node3D) -> void:
 		var p1 := Vector3(hx, a.y, a.x)
 		var p2 := Vector3(hx, b.y, b.x)
 		var p3 := Vector3(-hx, b.y, b.x)
-		var nrm: Vector3 = ((p1 - p0).cross(p2 - p0)).normalized()
-		for v in [p0, p1, p2, p0, p2, p3]:
+		var nrm: Vector3 = ((p2 - p0).cross(p1 - p0)).normalized()
+		for v in [p0, p2, p1, p0, p3, p2]:
 			st.set_normal(nrm)
 			st.add_vertex(v)
 	var mesh := st.commit()
@@ -3534,7 +3534,7 @@ func _spawn_rich_world_props() -> void:
 	_prop_scatter = PropScatterManager.new()
 	_prop_scatter.name = "PropScatterManager"
 	add_child(_prop_scatter)
-	_prop_scatter.setup(art_theme, _mat_lib, _tgen, _wcfg, construction.grid, construction.buildings, true)
+	_prop_scatter.setup(art_theme, _mat_lib, _tgen, _wcfg, construction.grid, construction.buildings, false)
 
 	# Night Fires, Ground Glow Decals & Pooled OmniLight3D Manager
 	_night_fires = NightFireManager.new()
@@ -3590,7 +3590,7 @@ func _spawn_rich_world_props() -> void:
 		"res://assets/models/tree_pine_v2.glb",
 		"res://assets/models/tree_pine_v3.glb",
 	]
-	for i in range(12):
+	for i in range(42):
 		var p := Vector3(randf_range(-100, 100), 0, randf_range(-110, 35))
 		if CityZone.distance_to_edge(p) < 8.0 or tgen.surface_at(p.x, p.z) == TerrainGen.Surface.WATER: continue
 		p.y = tgen.cached_height_at(p.x, p.z)

@@ -84,6 +84,34 @@ def save_rgba(name, buf, blur_r=1.15):
     print(f"Saved {path}")
 
 
+def save_normal_from_height(name, h_field, strength=1.85):
+    # Compute toroidally seamless Sobel tangent-space normal map from [0..1] height field
+    buf = bytearray(SZ * SZ * 4)
+    idx = 0
+    for y in range(SZ):
+        ym = (y - 1) % SZ
+        yp = (y + 1) % SZ
+        for x in range(SZ):
+            xm = (x - 1) % SZ
+            xp = (x + 1) % SZ
+            tl = h_field[ym][xm]; tc = h_field[ym][x]; tr = h_field[ym][xp]
+            ml = h_field[y][xm];                      mr = h_field[y][xp]
+            bl = h_field[yp][xm]; bc = h_field[yp][x]; br = h_field[yp][xp]
+            gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl)
+            gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr)
+            nx = -gx * strength
+            ny = -gy * strength
+            nz = 1.0
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            nx /= ln; ny /= ln; nz /= ln
+            buf[idx] = clamp_u8((nx * 0.5 + 0.5) * 255.0)
+            buf[idx + 1] = clamp_u8((ny * 0.5 + 0.5) * 255.0)
+            buf[idx + 2] = clamp_u8((nz * 0.5 + 0.5) * 255.0)
+            buf[idx + 3] = 255
+            idx += 4
+    save_rgba(name, buf, blur_r=0.55)
+
+
 def gen_noise_pack():
     f_low = make_fbm_field(10, 3, 4, 0.5)
     f_mid = make_fbm_field(40, 6, 4, 0.5)
@@ -100,30 +128,30 @@ def gen_noise_pack():
     save_rgba("medieval_noise.png", buf, blur_r=0.8)
 
 
-def gen_velvet_grass(fname, base_rgb, light_rgb, shadow_rgb, seed):
-    # Soft painterly meadow patches + gentle directional grass brush waves (NO dark black dots!)
+def gen_velvet_grass(fname, base_rgb, light_rgb, shadow_rgb, seed, nrm_name=None):
+    # Crisp painterly meadow patches + directional grass brush strokes + baked normal map (NO dark black dots!)
     f_patch = make_fbm_field(seed, 4, 4, 0.52)
-    f_tuft = make_fbm_field(seed + 100, 14, 3, 0.45)
+    f_tuft = make_fbm_field(seed + 100, 14, 3, 0.48)
     f_wave = make_fbm_field(seed + 200, 8, 3, 0.5)
     rng = random.Random(seed + 300)
 
-    # Soft multi-pixel painterly grass brush strokes
     strokes = [[0.5] * SZ for _ in range(SZ)]
-    for _ in range(2600):
+    for _ in range(3200):
         bx = rng.randrange(SZ)
         by = rng.randrange(SZ)
-        ang = rng.uniform(-0.45, 0.45) - math.pi * 0.42
-        length = rng.randint(7, 15)
-        delta = rng.uniform(-0.14, 0.18)
+        ang = rng.uniform(-0.55, 0.55) - math.pi * 0.42
+        length = rng.randint(6, 14)
+        delta = rng.uniform(-0.16, 0.20)
         dx = math.cos(ang)
         dy = math.sin(ang)
         for s in range(length):
             t = math.sin((s / max(1, length - 1)) * math.pi)
             px = int(bx + dx * s) % SZ
             py = int(by + dy * s) % SZ
-            strokes[py][px] = max(0.22, min(0.88, strokes[py][px] + delta * t))
-            strokes[py][(px + 1) % SZ] = max(0.22, min(0.88, strokes[py][(px + 1) % SZ] + delta * t * 0.6))
+            strokes[py][px] = max(0.20, min(0.90, strokes[py][px] + delta * t))
+            strokes[py][(px + 1) % SZ] = max(0.20, min(0.90, strokes[py][(px + 1) % SZ] + delta * t * 0.6))
 
+    h_field = [[0.5] * SZ for _ in range(SZ)]
     buf = bytearray(SZ * SZ * 4)
     idx = 0
     for y in range(SZ):
@@ -132,8 +160,7 @@ def gen_velvet_grass(fname, base_rgb, light_rgb, shadow_rgb, seed):
             tf = f_tuft[y][x]
             st = strokes[y][x]
             wv = f_wave[y][x]
-            # Gentle harmonious blend strictly within [shadow_rgb .. light_rgb] (narrow comfortable dynamic range)
-            blend = max(0.0, min(1.0, p * 0.45 + tf * 0.25 + st * 0.30))
+            blend = max(0.0, min(1.0, p * 0.40 + tf * 0.26 + st * 0.34))
             if blend < 0.5:
                 k = blend * 2.0
                 r = lerp(shadow_rgb[0], base_rgb[0], k)
@@ -144,49 +171,55 @@ def gen_velvet_grass(fname, base_rgb, light_rgb, shadow_rgb, seed):
                 r = lerp(base_rgb[0], light_rgb[0], k)
                 g = lerp(base_rgb[1], light_rgb[1], k)
                 b = lerp(base_rgb[2], light_rgb[2], k)
-            # Subtle warm dry-blade variation
-            r = lerp(r, r * 1.06, wv * 0.35)
-            h = max(0.15, min(0.92, blend * 0.7 + wv * 0.3))
-            buf[idx] = clamp_u8(r)
-            buf[idx + 1] = clamp_u8(g)
-            buf[idx + 2] = clamp_u8(b)
+            r = lerp(r, r * 1.07, wv * 0.35)
+            h = max(0.12, min(0.95, blend * 0.68 + st * 0.20 + wv * 0.12))
+            h_field[y][x] = h
+            buf[idx] = clamp_u8(max(66.0, r))
+            buf[idx + 1] = clamp_u8(max(72.0, g))
+            buf[idx + 2] = clamp_u8(max(38.0, b))
             buf[idx + 3] = clamp_u8(h * 255.0)
             idx += 4
-    save_rgba(fname, buf, blur_r=1.35)
+    save_rgba(fname, buf, blur_r=0.60)
+    if nrm_name:
+        save_normal_from_height(nrm_name, h_field, strength=1.95)
 
 
 def gen_smooth_dirt():
-    # Softly packed medieval earth road with gentle cart-track undulations & subtle warm loam (NO harsh black gravel dots!)
+    # Packed medieval earth road with cart-track undulations, clods & subtle pebbles (zero black speckles!)
     f_loam = make_fbm_field(510, 4, 4, 0.52)
-    f_soft = make_fbm_field(560, 12, 3, 0.42)
-    f_stone = make_fbm_field(610, 20, 2, 0.38)
+    f_soft = make_fbm_field(560, 14, 3, 0.48)
+    f_stone = make_fbm_field(610, 28, 3, 0.52)
 
+    h_field = [[0.5] * SZ for _ in range(SZ)]
     buf = bytearray(SZ * SZ * 4)
     idx = 0
     for y in range(SZ):
-        rut = math.sin((y / SZ) * math.tau * 2.0 + f_loam[y][0] * 1.8) * 0.05
+        rut = math.sin((y / SZ) * math.tau * 2.0 + f_loam[y][0] * 1.8) * 0.06
         for x in range(SZ):
             lm = f_loam[y][x]
             sf = f_soft[y][x]
             st = f_stone[y][x]
-            # Keep shade gently within [0.84 .. 1.14] around neutral (128, 110, 90) so zero black speckles ever appear!
-            shade = 0.85 + 0.28 * (lm * 0.55 + sf * 0.30 + st * 0.15) + rut
-            warm = (lm - 0.5) * 8.0
+            pebble = max(0.0, (st - 0.66) / 0.34)
+            shade = 0.82 + 0.32 * (lm * 0.46 + sf * 0.32 + st * 0.22) + rut + pebble * 0.12
+            warm = (lm - 0.5) * 9.0
             r = 128.0 * shade + warm
             g = 110.0 * shade + warm * 0.5
             b = 90.0 * shade
-            h = max(0.2, min(0.9, 0.5 + (shade - 1.0) * 1.2))
-            buf[idx] = clamp_u8(r)
-            buf[idx + 1] = clamp_u8(g)
-            buf[idx + 2] = clamp_u8(b)
+            h = max(0.15, min(0.95, 0.45 + (shade - 1.0) * 1.45 + pebble * 0.22))
+            h_field[y][x] = h
+            buf[idx] = clamp_u8(max(72.0, r))
+            buf[idx + 1] = clamp_u8(max(62.0, g))
+            buf[idx + 2] = clamp_u8(max(48.0, b))
             buf[idx + 3] = clamp_u8(h * 255.0)
             idx += 4
-    save_rgba("medieval_dirt.png", buf, blur_r=1.45)
+    save_rgba("medieval_dirt.png", buf, blur_r=0.60)
+    save_normal_from_height("medieval_dirt_nrm.png", h_field, strength=2.2)
 
 
 def gen_rock():
     f_warp = make_fbm_field(710, 4, 4, 0.5)
-    f_det = make_fbm_field(750, 12, 3, 0.42)
+    f_det = make_fbm_field(750, 14, 3, 0.48)
+    h_field = [[0.5] * SZ for _ in range(SZ)]
     buf = bytearray(SZ * SZ * 4)
     idx = 0
     for y in range(SZ):
@@ -196,14 +229,16 @@ def gen_rock():
             dt = f_det[y][x]
             strata = 0.5 + 0.5 * math.sin((v * 5.0 + wp * 0.85) * math.tau)
             shelf = 0.5 + 0.5 * math.sin((v * 2.0 + wp * 0.45) * math.tau)
-            h = max(0.15, min(0.92, strata * 0.45 + shelf * 0.35 + dt * 0.20))
+            h = max(0.15, min(0.94, strata * 0.45 + shelf * 0.35 + dt * 0.20))
+            h_field[y][x] = h
             tone = 104.0 + 44.0 * h
             buf[idx] = clamp_u8(tone * 1.02)
             buf[idx + 1] = clamp_u8(tone * 0.99)
             buf[idx + 2] = clamp_u8(tone * 0.94)
             buf[idx + 3] = clamp_u8(h * 255.0)
             idx += 4
-    save_rgba("medieval_rock.png", buf, blur_r=1.25)
+    save_rgba("medieval_rock.png", buf, blur_r=0.70)
+    save_normal_from_height("medieval_rock_nrm.png", h_field, strength=1.9)
 
 
 def gen_stone_masonry():
@@ -356,13 +391,45 @@ def gen_reeds_card():
     print("Saved medieval_reeds_card.png")
 
 
+def gen_pine_branch_card():
+    sz = 256
+    im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    rng = random.Random(715)
+    draw.line([(128, 250), (128, 28)], fill=(66, 48, 32, 255), width=6)
+    for bi in range(22):
+        t = bi / 21.0
+        sy = int(lerp(242, 34, t))
+        span = lerp(108, 24, t ** 0.85) * rng.uniform(0.86, 1.12)
+        for side in (-1, 1):
+            ex = 128 + side * int(span)
+            ey = sy - int(span * rng.uniform(0.28, 0.52))
+            draw.line([(128, sy), (ex, ey)], fill=(60, 44, 30, 255), width=3)
+            n_needles = int(lerp(28, 12, t))
+            for ni in range(n_needles):
+                nt = (ni + 0.5) / n_needles
+                nx = lerp(128, ex, nt)
+                ny = lerp(sy, ey, nt)
+                nlen = lerp(22, 10, t) * rng.uniform(0.72, 1.22)
+                tone = (0.76 + 0.34 * nt) * rng.uniform(0.85, 1.14)
+                for ang_off in (-0.55, 0.0, 0.55):
+                    ang = math.atan2(ey - sy, ex - 128) + ang_off + rng.uniform(-0.18, 0.18)
+                    tx = nx + math.cos(ang) * nlen
+                    ty = ny + math.sin(ang) * nlen
+                    col = (clamp_u8(44 * tone), clamp_u8(62 * tone), clamp_u8(36 * tone), 255)
+                    draw.line([(nx, ny), (tx, ty)], fill=col, width=3)
+    im.save(os.path.join(OUT_DIR, "medieval_pine_branch.png"), "PNG")
+    print("Saved medieval_pine_branch.png")
+
+
 if __name__ == "__main__":
     gen_noise_pack()
-    gen_velvet_grass("medieval_grass.png", (96, 108, 58), (112, 122, 66), (80, 90, 48), 101)
-    gen_velvet_grass("medieval_dry_grass.png", (128, 112, 58), (144, 126, 66), (108, 94, 48), 202)
+    gen_velvet_grass("medieval_grass.png", (96, 108, 58), (114, 124, 68), (78, 88, 46), 101, "medieval_grass_nrm.png")
+    gen_velvet_grass("medieval_dry_grass.png", (128, 112, 58), (146, 128, 68), (106, 92, 46), 202)
     gen_smooth_dirt()
     gen_rock()
     gen_stone_masonry()
     gen_wood()
     gen_grass_card()
     gen_reeds_card()
+    gen_pine_branch_card()

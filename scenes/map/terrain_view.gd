@@ -30,9 +30,12 @@ var _bounds_z_max: int = 220
 var _step: int = 3
 var _tex_noise: Texture2D = null
 var _tex_grass: Texture2D = null
+var _tex_grass_nrm: Texture2D = null
 var _tex_dry_grass: Texture2D = null
 var _tex_dirt: Texture2D = null
+var _tex_dirt_nrm: Texture2D = null
 var _tex_rock: Texture2D = null
+var _tex_rock_nrm: Texture2D = null
 
 var total_triangles: int = 0
 var last_rebuilt_chunks: int = 0
@@ -183,22 +186,34 @@ func _sync_terrain_shader_params() -> void:
 		_tex_noise = load("res://assets/textures/medieval_noise.png") as Texture2D
 	if _tex_grass == null and ResourceLoader.exists("res://assets/textures/medieval_grass.png"):
 		_tex_grass = load("res://assets/textures/medieval_grass.png") as Texture2D
+	if _tex_grass_nrm == null and ResourceLoader.exists("res://assets/textures/medieval_grass_nrm.png"):
+		_tex_grass_nrm = load("res://assets/textures/medieval_grass_nrm.png") as Texture2D
 	if _tex_dry_grass == null and ResourceLoader.exists("res://assets/textures/medieval_dry_grass.png"):
 		_tex_dry_grass = load("res://assets/textures/medieval_dry_grass.png") as Texture2D
 	if _tex_dirt == null and ResourceLoader.exists("res://assets/textures/medieval_dirt.png"):
 		_tex_dirt = load("res://assets/textures/medieval_dirt.png") as Texture2D
+	if _tex_dirt_nrm == null and ResourceLoader.exists("res://assets/textures/medieval_dirt_nrm.png"):
+		_tex_dirt_nrm = load("res://assets/textures/medieval_dirt_nrm.png") as Texture2D
 	if _tex_rock == null and ResourceLoader.exists("res://assets/textures/medieval_rock.png"):
 		_tex_rock = load("res://assets/textures/medieval_rock.png") as Texture2D
+	if _tex_rock_nrm == null and ResourceLoader.exists("res://assets/textures/medieval_rock_nrm.png"):
+		_tex_rock_nrm = load("res://assets/textures/medieval_rock_nrm.png") as Texture2D
 	if _tex_noise != null:
 		_terrain_mat.set_shader_parameter("tex_noise", _tex_noise)
 	if _tex_grass != null:
 		_terrain_mat.set_shader_parameter("tex_grass", _tex_grass)
+	if _tex_grass_nrm != null:
+		_terrain_mat.set_shader_parameter("tex_grass_nrm", _tex_grass_nrm)
 	if _tex_dry_grass != null:
 		_terrain_mat.set_shader_parameter("tex_dry_grass", _tex_dry_grass)
 	if _tex_dirt != null:
 		_terrain_mat.set_shader_parameter("tex_dirt", _tex_dirt)
+	if _tex_dirt_nrm != null:
+		_terrain_mat.set_shader_parameter("tex_dirt_nrm", _tex_dirt_nrm)
 	if _tex_rock != null:
 		_terrain_mat.set_shader_parameter("tex_rock", _tex_rock)
+	if _tex_rock_nrm != null:
+		_terrain_mat.set_shader_parameter("tex_rock_nrm", _tex_rock_nrm)
 
 
 func update_splatmap(
@@ -446,9 +461,19 @@ func _build_chunk(tgen: TerrainGen, key: Vector2i, x0: int, x1: int, z0: int, z1
 			var h00 := v_heights[i00]
 			if absf(v_heights[i10] - h00) < 0.0005 and absf(v_heights[i01] - h00) < 0.0005 and absf(v_heights[i11] - h00) < 0.0005:
 				if v_normals[i00].y > 0.9996 and v_normals[i10].y > 0.9996 and v_normals[i01].y > 0.9996 and v_normals[i11].y > 0.9996:
-					var ci := rz * cols + rx
-					flat_flag[ci] = 1
-					flat_h[ci] = h00
+					# Require 1-cell flat buffer around merged cells so greedy quads never create T-junction slits against slopes
+					var ring_flat := true
+					for nz in range(maxi(0, rz - 1), mini(v_rows - 1, rz + 2) + 1):
+						for nx in range(maxi(0, rx - 1), mini(v_cols - 1, rx + 2) + 1):
+							if absf(v_heights[nz * v_cols + nx] - h00) >= 0.0005:
+								ring_flat = false
+								break
+						if not ring_flat:
+							break
+					if ring_flat:
+						var ci := rz * cols + rx
+						flat_flag[ci] = 1
+						flat_h[ci] = h00
 
 	var visited := PackedByteArray()
 	visited.resize(n_cells)
@@ -515,7 +540,7 @@ func _build_chunk(tgen: TerrainGen, key: Vector2i, x0: int, x1: int, z0: int, z1
 				var max_h := maxf(maxf(h00, h10), maxf(h01, h11))
 				var in_swamp := wx0 >= 122.0 and wx1 <= 242.0 and wz0 >= 18.0 and wz1 <= 136.0
 				# Subdivide ONLY cells that actually cross WATER_Y outside the swamp basin so lake & river rims curve smoothly (<56k tris)
-				if (not in_swamp) and min_h < WATER_Y + 0.30 and max_h > WATER_Y - 0.85:
+				if (not in_swamp) and min_h < WATER_Y + 0.65 and max_h > WATER_Y - 1.15:
 					var wxm := (wx0 + wx1) * 0.5
 					var wzm := (wz0 + wz1) * 0.5
 					var hm0 := tgen.height_at(wxm, wz0)
