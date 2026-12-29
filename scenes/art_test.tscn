@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scenes/art_test.gd" id="1_art"]
+[ext_resource type="PackedScene" path="res://scenes/general/general.tscn" id="2_gen"]
+
+[node name="ArtTest" type="Node3D"]
+script = ExtResource("1_art")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+shadow_enabled = true
+
+[node name="General" parent="." instance=ExtResource("2_gen")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 10.7, 10)
