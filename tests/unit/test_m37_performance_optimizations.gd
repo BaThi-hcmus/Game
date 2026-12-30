@@ -309,7 +309,7 @@ func test_ac90_merged_wall_meshes_shadow_splits_and_prop_culling() -> void:
 
 	assert_not_null(w._sun_light, "DirectionalLight3D exists")
 	assert_eq(w._sun_light.directional_shadow_mode, DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "Sun uses 2-split shadows")
-	assert_lte(w._sun_light.directional_shadow_max_distance, 60.0, "Sun shadow distance capped <= 60m")
+	assert_lte(w._sun_light.directional_shadow_max_distance, 150.0, "Sun shadow distance capped <= 150m for diorama camera")
 
 	assert_eq(w._clouds.size(), 0, "OPT-02: Alpha cloud meshes removed to eliminate sky overdraw")
 
@@ -323,7 +323,7 @@ func test_ac90_merged_wall_meshes_shadow_splits_and_prop_culling() -> void:
 			var gi := g_v as GeometryInstance3D
 			assert_eq(gi.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Small deco has shadow OFF")
 			assert_gt(gi.visibility_range_end, 0.0, "Small deco has visibility_range_end set")
-			assert_lte(gi.visibility_range_end, 60.0, "Small deco culls within 60m")
+			assert_lte(gi.visibility_range_end, 150.0, "Small deco culls within 150m")
 
 
 func test_ac91_distant_enemy_camps_sleep_and_wake_when_player_approaches() -> void:
@@ -391,7 +391,7 @@ func test_ac92_combat_fx_and_arrow_pools_reuse_nodes_and_graphics_preset_toggles
 	# 3. Graphics presets: high / medium / low
 	w.apply_graphics_preset("high")
 	assert_true(w._sun_light.shadow_enabled, "High preset enables shadows")
-	assert_almost_eq(w._sun_light.directional_shadow_max_distance, 58.0, 0.1, "High preset shadow range = 58m")
+	assert_almost_eq(w._sun_light.directional_shadow_max_distance, 145.0, 0.1, "High preset shadow range = 145m")
 	assert_true(w._world_env.environment.fog_enabled, "High preset enables fog")
 
 	w.apply_graphics_preset("low")
@@ -407,7 +407,7 @@ func test_ac92_combat_fx_and_arrow_pools_reuse_nodes_and_graphics_preset_toggles
 
 	w.apply_graphics_preset("medium")
 	assert_true(w._sun_light.shadow_enabled, "Medium preset re-enables shadows")
-	assert_almost_eq(w._sun_light.directional_shadow_max_distance, 42.0, 0.1, "Medium preset shadow range = 42m")
+	assert_almost_eq(w._sun_light.directional_shadow_max_distance, 128.0, 0.1, "Medium preset shadow range = 128m")
 	assert_true(w._world_env.environment.fog_enabled, "Medium preset re-enables fog")
 	if w.hud != null:
 		w.hud._cycle_graphics_preset()

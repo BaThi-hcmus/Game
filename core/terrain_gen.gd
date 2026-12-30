@@ -4,9 +4,9 @@ extends RefCounted
 enum Surface { GRASS, ROCK, DIRT, SAND, WATER }
 
 const CACHE_X_MIN := -204
-const CACHE_X_MAX := 204
-const CACHE_Z_MIN := -224
-const CACHE_Z_MAX := 160
+const CACHE_X_MAX := 684
+const CACHE_Z_MIN := -444
+const CACHE_Z_MAX := 284
 const CACHE_W := CACHE_X_MAX - CACHE_X_MIN + 1
 const CACHE_H := CACHE_Z_MAX - CACHE_Z_MIN + 1
 
@@ -101,6 +101,23 @@ func quantized_height_at(x: float, z: float) -> float:
 	return _quant_cache[iz * CACHE_W + ix]
 
 
+func walkable_height_at(x: float, z: float) -> float:
+	var h := quantized_height_at(x, z)
+	# Main stone bridge at (0, -30)
+	if absf(x) <= 2.4 and z >= -36.5 and z <= -23.5:
+		return maxf(h, 0.05)
+	# Swamp dock bridge at (170, -41.1)
+	if absf(x - 170.0) <= 3.2 and z >= -48.5 and z <= -34.0:
+		return maxf(h, 0.05)
+	# Tributary stream footbridge at (189, -20)
+	if x >= 182.0 and x <= 196.0 and absf(z - (-20.0)) <= 2.5:
+		return maxf(h, 0.05)
+	# Units wading in water or mossy shallows (below -0.52m) must stay clearly submerged below WATER_Y (-0.62)
+	if height_at(x, z) < -0.52:
+		return minf(h, -1.25)
+	return h
+
+
 func cached_surface_at(x: float, z: float) -> int:
 	if x < float(CACHE_X_MIN) or x > float(CACHE_X_MAX) or z < float(CACHE_Z_MIN) or z > float(CACHE_Z_MAX):
 		return surface_at(x, z)
@@ -135,10 +152,18 @@ func _distance_to_city(x: float, z: float) -> float:
 	return best
 
 
+func _swamp_stream_x(z: float) -> float:
+	return 180.0 + 10.0 * sin((z + 39.0) * 0.06)
+
+
 func raw_is_water_at(x: float, z: float) -> bool:
 	var rz := -30.0 + 12.0 * sin(x * 0.03)
 	if absf(z - rz) < 5.2 and CityZone.distance_to_edge(Vector3(x, 0.0, z)) > 4.0:
 		return true
+	# Tributary stream from swamp center (180, 75) to main river (z ~ -39)
+	if z >= -42.0 and z <= 42.0:
+		if absf(x - _swamp_stream_x(z)) < 3.4:
+			return true
 	for lake in _cfg.get("lakes", []):
 		var lc: Array = lake["center"]
 		var r: float = lake["radius"]
@@ -183,6 +208,58 @@ func height_at(x: float, z: float) -> float:
 	# Keep dry land >= 0.0 so noise valleys never flood under the water plane
 	h = maxf(0.0, h)
 
+	# Village clearing north of swamp bridge at (180, -84): gentle uphill slope toward -Z
+	var vd := Vector2((x - 180.0) / 26.0, (z + 84.0) / 24.0).length()
+	if vd < 1.35:
+		var vt := smoothstep(1.35, 0.78, vd)
+		var target_vh := lerpf(0.15, 1.35, clampf((-62.0 - z) / 38.0, 0.0, 1.0))
+		h = lerpf(h, target_vh, vt)
+
+	# Expanded Organic Swamp Basin at (240, 100) with Center Mound & lush surrounding islands
+	var swamp_d := Vector2((x - 240.0) / 1.15, z - 100.0).length()
+	var swamp_wobble := _noise.get_noise_2d(x * 1.1, z * 1.1) * 18.0
+	var swamp_eff_d := swamp_d + swamp_wobble
+	if swamp_eff_d < 118.0:
+		var basin_t := smoothstep(118.0, 82.0, swamp_eff_d)
+		var channel_n := _noise.get_noise_2d(x * 1.6 + 50.0, z * 1.6)
+		var water_floor := lerpf(-0.98, -1.55, smoothstep(-0.22, 0.48, channel_n))
+		h = lerpf(h, water_floor, basin_t)
+
+		# Central Blacksmith Island + 7 organic lush islands / shoals inside the swamp
+		var isl_wob := _noise.get_noise_2d(x * 2.4 + 17.0, z * 2.4 - 13.0) * 4.2
+		var islands := [
+			[240.0, 100.0, 13.0, 1.15],
+			[192.0, 62.0, 17.5, 1.55],
+			[292.0, 52.0, 20.0, 1.70],
+			[332.0, 118.0, 22.0, 1.75],
+			[288.0, 162.0, 18.5, 1.50],
+			[198.0, 152.0, 17.0, 1.40],
+			[238.0, 48.0, 10.5, 0.42],
+			[244.0, 158.0, 11.5, 0.48],
+		]
+		for isl in islands:
+			var ix: float = isl[0]
+			var iz: float = isl[1]
+			var ir: float = isl[2]
+			var ih: float = isl[3]
+			var id := Vector2(x - ix, z - iz).length() + isl_wob
+			var isl_t := smoothstep(ir + 3.5, ir * 0.36, id)
+			if isl_t > 0.0:
+				h = maxf(h, lerpf(water_floor, ih, isl_t))
+
+	# Gentle Rocky Outcrop hills east of swamp (x 352..395, z 40..170)
+	var rock_d := Vector2((x - 372.0) / 22.0, (z - 105.0) / 62.0).length()
+	if rock_d < 1.25:
+		h = maxf(h, 2.4 * smoothstep(1.25, 0.35, rock_d))
+
+	# Tributary stream from swamp (z = 42) north to main river (z = -42)
+	if z >= -42.0 and z <= 42.0:
+		var sx := _swamp_stream_x(z)
+		var ds := absf(x - sx)
+		if ds < 4.5:
+			var st := smoothstep(4.5, 1.4, ds)
+			h = lerpf(h, -1.35, st)
+
 	# Winding river (keep river channel intact outside core 40x40 city)
 	var rz := -30.0 + 12.0 * sin(x * 0.03)
 	var dr := absf(z - rz)
@@ -209,6 +286,9 @@ func height_at(x: float, z: float) -> float:
 	if edge_d < b:
 		h = maxf(h, 10.0 * (1.0 - maxf(0.0, edge_d) / b))
 
+	# Enemy Citadel plateau (19m), 24m curved ramp, and inner keep dais (+2.5m)
+	h = CitadelTerrain.apply_height(x, z, h)
+
 	return h
 
 
@@ -228,6 +308,16 @@ func _surface_at_with_h(x: float, z: float, h: float) -> int:
 		return Surface.WATER
 	if slope_deg_at(x, z) > 35.0:
 		return Surface.ROCK
+	var swamp_d := Vector2((x - 240.0) / 1.15, z - 100.0).length()
+	var swamp_eff_d := swamp_d + _noise.get_noise_2d(x * 1.1, z * 1.1) * 18.0
+	if swamp_eff_d < 115.0:
+		if h < -0.55:
+			return Surface.WATER
+		if h < 0.15:
+			return Surface.DIRT
+		return Surface.GRASS
+	if x >= 352.0 and x <= 395.0 and z >= 40.0 and z <= 170.0:
+		return Surface.DIRT
 	for lake in _cfg.get("lakes", []):
 		var lc: Array = lake["center"]
 		var r: float = lake["radius"]

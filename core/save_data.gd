@@ -16,6 +16,8 @@ static func new_game() -> Dictionary:
 		},
 		"chests_opened": [],
 		"boss_defeated": false,
+		"village_met": false,
+		"fang_weapon_owned": false,
 		"stock": {"wood": 0, "stone": 0, "iron_ore": 0, "plank": 0, "stone_block": 0, "iron_ingot": 0},
 		"buildings": [{"id": 1, "type": "town_hall", "cell": [9, 9], "rot": 0, "level": 1, "ruined": false, "build_left": 0.0, "queue": 0, "progress": 0.0}],
 		"raid": {"counter": 0, "next_wave": 1, "seed": 12345},

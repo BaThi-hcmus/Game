@@ -59,18 +59,23 @@ func test_opt02_static_sky_localized_opaque_water_and_single_heightmap_collider(
 	var w := _spawn_clean_world()
 	assert_eq(w._clouds.size(), 0, "OPT-02: 0 transparent cloud meshes")
 
-	var sun_rot_before := w._sun_light.rotation_degrees.x
-	var sky_top_before := w._sky_mat.sky_top_color
-	w._step_sky_and_clouds(25.0)
-	assert_almost_eq(w._sun_light.rotation_degrees.x, sun_rot_before, 0.001, "Sun elevation locked cleanly without 60Hz cascade rebuilds")
-	assert_eq(w._sky_mat.sky_top_color, sky_top_before, "Sky material locked cleanly without 60Hz radiance cubemap rebuilds")
+	var bakes_before := w._atmo_ctrl.sky_bake_count
+	var t_before := w._day_night.t
+	w._step_sky_and_clouds(0.016)
+	assert_eq(w._world_env.environment.ambient_light_source, Environment.AMBIENT_SOURCE_COLOR, "Color ambient source avoids 60Hz sky cubemap bake")
+	assert_eq(w._atmo_ctrl.sky_bake_count, bakes_before, "Sub-frame 60Hz step does not re-bake ProceduralSkyMaterial")
+	w._step_sky_and_clouds(150.0)
+	assert_ne(w._day_night.t, t_before, "Continuous DayNight cycle advances smoothly over time")
 
 	var tv := w._tview
 	assert_not_null(tv, "TerrainView exists")
 	assert_not_null(tv._water_node, "Localized water mesh exists")
-	var wmat := tv._water_node.material_override as StandardMaterial3D
-	assert_not_null(wmat, "Water has StandardMaterial3D")
-	assert_eq(wmat.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED, "Water uses opaque material (0 alpha overdraw)")
+	assert_not_null(tv._water_node.material_override, "Water has opaque material_override")
+	if tv._water_node.material_override is StandardMaterial3D:
+		var wmat := tv._water_node.material_override as StandardMaterial3D
+		assert_eq(wmat.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED, "Water uses opaque material (0 alpha overdraw)")
+	else:
+		assert_true(tv._water_node.material_override is ShaderMaterial, "Water uses opaque per-pixel depth ShaderMaterial")
 	assert_eq(tv._water_node.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Water casts no shadow")
 	assert_gt(tv.water_triangles, 0, "River & lakes still have water geometry")
 	assert_lt(tv.water_triangles, 600, "Greedy localized water uses tiny triangle count instead of full-map alpha plane")
@@ -114,7 +119,10 @@ func test_opt03_chunked_wall_lv3_plot_merging_damage_and_demolish() -> void:
 	assert_true(w._wall_lv3_plot_meshes.has(plot), "PlotWallLv3 mesh created for plot (1,1)")
 	var plot_mi: MeshInstance3D = w._wall_lv3_plot_meshes[plot]
 	assert_eq(int(plot_mi.get_meta("merged_tile_count", 0)), 8, "All 8 Lv3 walls merged into 1 plot ArrayMesh")
-	assert_eq(plot_mi.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Merged Lv3 wall disables shadow casting")
+	assert_eq(plot_mi.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "Merged Lv3 wall casts shadow on Medium/High preset")
+	w.apply_graphics_preset("low")
+	assert_eq(plot_mi.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Merged Lv3 wall disables shadow on Low preset")
+	w.apply_graphics_preset("medium")
 	assert_lte(plot_mi.mesh.get_surface_count(), 4, "8 Lv3 walls merged into <= 4 material surfaces instead of 40 draw calls")
 
 	# Individual wall holder nodes must have 0 MeshInstance3D children

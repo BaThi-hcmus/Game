@@ -1,0 +1,18 @@
+{
+  "village_center": [180.0, 0.0, -84.0],
+  "elder_local_pos": [-4.4, 0.0, 17.8],
+  "farmer_fish_pos": [165.4, 0.0, -34.6],
+  "farmer_interact_dist": 4.0,
+  "farmer_guide_speed": 4.0,
+  "farmer_max_gap": 12.0,
+  "farmer_wait_timeout_s": 10.0,
+  "elder_interact_dist": 4.0,
+  "typewriter_chars_per_sec": 40.0,
+  "fang_head_mult": 0.7,
+  "pages": [
+    "Đã có rất nhiều người vào đó mà không ai trở về. Bọn ta đắp đập ngăn sông, nước dâng ngập hang ổ, nên lũ cá sấu nổi giận.",
+    "Phá đập thì quân đi đỡ lún, nhưng làng sẽ mất nước tưới. Da đầu chúng lại rất dày, vũ khí thường khó mà xuyên qua.",
+    "May là ta có thứ đối phó được. Nếu các cậu cứu được ông thợ rèn, ta sẽ trọng thưởng."
+  ],
+  "thank_you_line": "Các cậu làm được rồi. Cả làng cảm ơn."
+}

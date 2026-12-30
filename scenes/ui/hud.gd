@@ -21,6 +21,7 @@ signal edit_store_pressed
 signal edit_repair_pressed
 signal edit_quick_repair_pressed
 signal edit_delete_pressed
+signal edit_resize_gate_pressed
 signal craft_pressed(recipe: String, count: int)
 signal upgrade_unit_pressed(unit_type: int)
 signal upgrade_weapon_pressed(unit_type: int)
@@ -74,6 +75,9 @@ var _edit_bar: PanelContainer
 var _edit_title: Label
 var _edit_desc: Label
 var _select_all_btn: Button
+var _resize_gate_btn: Button
+var _repair_btn: Button
+var _quick_repair_btn: Button
 var _bag_backdrop: ColorRect
 var _bag_panel: PanelContainer
 var _bag_list_vbox: VBoxContainer
@@ -104,17 +108,70 @@ func _ready() -> void:
 	stats_panel.add_child(_info_label)
 	add_child(stats_panel)
 
-	# 2. Compact Top-Left Feature Menu Icon + Vertical Dropdown
+	# 2. Clean 1-Row Quick Action Bar + Compact Settings Dropdown
+	var quick_hb := HBoxContainer.new()
+	quick_hb.position = Vector2(16, 126)
+	quick_hb.add_theme_constant_override("separation", 6)
+
+	var shop_btn := Button.new()
+	shop_btn.text = "Xây [B]"
+	UITheme.style_button(shop_btn, Color(0.22, 0.34, 0.22), Color(0.55, 0.80, 0.45), 14, 34.0)
+	shop_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_shop()
+	)
+	quick_hb.add_child(shop_btn)
+
+	_edit_btn = Button.new()
+	_edit_btn.text = "Sửa"
+	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 14, 34.0)
+	_edit_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_edit_mode_pressed.emit()
+	)
+	quick_hb.add_child(_edit_btn)
+
+	var cmd_btn := Button.new()
+	cmd_btn.text = "Quân [T]"
+	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 14, 34.0)
+	cmd_btn.pressed.connect(func():
+		close_feature_menu()
+		close_shop()
+		close_bag()
+		toggle_command_pressed.emit()
+	)
+	quick_hb.add_child(cmd_btn)
+
+	var map_btn := Button.new()
+	map_btn.text = "Bản đồ [M]"
+	UITheme.style_button(map_btn, Color(0.18, 0.34, 0.42), Color(0.45, 0.85, 0.95), 14, 34.0)
+	map_btn.pressed.connect(func():
+		close_feature_menu()
+		close_shop()
+		close_bag()
+		open_strategic_map_pressed.emit()
+	)
+	quick_hb.add_child(map_btn)
+
+	_alarm_btn = Button.new()
+	_alarm_btn.text = "Trú ẩn [V]"
+	UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 14, 34.0)
+	_alarm_btn.pressed.connect(func():
+		close_feature_menu()
+		toggle_shelter_alarm_pressed.emit()
+	)
+	quick_hb.add_child(_alarm_btn)
+
 	_menu_btn = Button.new()
-	_menu_btn.position = Vector2(16, 146)
-	_menu_btn.text = "☰ Tính năng ▾"
-	_menu_btn.tooltip_text = "Mở danh sách tính năng: Cửa hàng, Chỉnh sửa, Mở rộng đất, Túi đồ, Chỉ huy..."
-	UITheme.style_button(_menu_btn, Color(0.16, 0.24, 0.36, 0.96), Color(0.62, 0.78, 0.98, 0.95), 15, 38.0)
+	_menu_btn.text = "Khác ▾"
+	_menu_btn.tooltip_text = "Túi đồ [I], Mở rộng đất [L], Tự sửa, Cài đặt âm thanh & đồ họa"
+	UITheme.style_button(_menu_btn, Color(0.16, 0.24, 0.36, 0.96), Color(0.62, 0.78, 0.98, 0.95), 14, 34.0)
 	_menu_btn.pressed.connect(toggle_feature_menu)
-	add_child(_menu_btn)
+	quick_hb.add_child(_menu_btn)
+	add_child(quick_hb)
 
 	_menu_dropdown = PanelContainer.new()
-	_menu_dropdown.position = Vector2(16, 190)
+	_menu_dropdown.position = Vector2(16, 166)
 	_menu_dropdown.custom_minimum_size = Vector2(248, 0)
 	_menu_dropdown.visible = false
 	_menu_dropdown.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.08, 0.11, 0.17, 0.98), Color(0.55, 0.72, 0.95, 0.95), 10, 8))
@@ -122,34 +179,11 @@ func _ready() -> void:
 	var menu_vb := VBoxContainer.new()
 	menu_vb.add_theme_constant_override("separation", 6)
 
-	var shop_btn := Button.new()
-	shop_btn.text = "🛒 Cửa hàng [B]"
-	shop_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	shop_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(shop_btn, Color(0.22, 0.34, 0.22), Color(0.55, 0.80, 0.45), 15, 36.0)
-	shop_btn.pressed.connect(func():
-		close_feature_menu()
-		toggle_shop()
-	)
-	menu_vb.add_child(shop_btn)
-
-	_edit_btn = Button.new()
-	_edit_btn.text = "🛠️ Chỉnh sửa"
-	_edit_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_edit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(_edit_btn, Color(0.28, 0.26, 0.18), Color(0.80, 0.70, 0.38), 15, 36.0)
-	_edit_btn.pressed.connect(func():
-		close_feature_menu()
-		toggle_edit_mode_pressed.emit()
-	)
-	menu_vb.add_child(_edit_btn)
-
 	_territory_btn = Button.new()
 	_territory_btn.text = "🗺️ Mở rộng đất [L]"
 	_territory_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_territory_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_territory_btn.tooltip_text = "Chọn mua thêm vùng lãnh thổ 20×20m bất kỳ và tự động san phẳng mặt đất để xây dựng"
-	UITheme.style_button(_territory_btn, Color(0.18, 0.32, 0.24), Color(0.45, 0.85, 0.58), 15, 36.0)
+	UITheme.style_button(_territory_btn, Color(0.18, 0.32, 0.24), Color(0.45, 0.85, 0.58), 14, 34.0)
 	_territory_btn.pressed.connect(func():
 		close_feature_menu()
 		close_shop()
@@ -162,71 +196,29 @@ func _ready() -> void:
 	_bag_btn.text = "🎒 Túi đồ (0) [I]"
 	_bag_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_bag_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_bag_btn.tooltip_text = "Mở Túi đồ cá nhân chứa các công trình đã cất để đặt lại miễn phí"
-	UITheme.style_button(_bag_btn, Color(0.28, 0.20, 0.38), Color(0.74, 0.56, 0.96), 15, 36.0)
+	UITheme.style_button(_bag_btn, Color(0.28, 0.20, 0.38), Color(0.74, 0.56, 0.96), 14, 34.0)
 	_bag_btn.pressed.connect(func():
 		close_feature_menu()
 		toggle_inventory_pressed.emit()
 	)
 	menu_vb.add_child(_bag_btn)
 
-	var cmd_btn := Button.new()
-	cmd_btn.text = "🎖️ Chỉ huy & Đội quân [T]"
-	cmd_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	cmd_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cmd_btn.tooltip_text = "Tạo Đội quân (≤10 lính), phân công Viễn chinh và bầu Phó chỉ huy"
-	UITheme.style_button(cmd_btn, Color(0.20, 0.28, 0.44), Color(0.50, 0.72, 0.95), 15, 36.0)
-	cmd_btn.pressed.connect(func():
-		close_feature_menu()
-		close_shop()
-		close_bag()
-		toggle_command_pressed.emit()
-	)
-	menu_vb.add_child(cmd_btn)
-
-	var map_btn := Button.new()
-	map_btn.text = "🗺️ Bản đồ Chiến lược [M]"
-	map_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	map_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	map_btn.tooltip_text = "Mở Bản đồ lớn để click chốt hoặc kéo vạch dàn quân đánh chặn"
-	UITheme.style_button(map_btn, Color(0.18, 0.34, 0.42), Color(0.45, 0.85, 0.95), 15, 36.0)
-	map_btn.pressed.connect(func():
-		close_feature_menu()
-		close_shop()
-		close_bag()
-		open_strategic_map_pressed.emit()
-	)
-	menu_vb.add_child(map_btn)
-
 	_auto_repair_btn = Button.new()
-	_auto_repair_btn.text = "🔧 Tự sửa: BẬT [G]"
+	_auto_repair_btn.text = "🔧 Tự sửa: BẬT"
 	_auto_repair_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_auto_repair_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_auto_repair_btn.tooltip_text = "Bật/tắt chế độ Thợ xây tự động đi sửa các công trình hư hại/đổ nát"
-	UITheme.style_button(_auto_repair_btn, Color(0.18, 0.30, 0.34), Color(0.45, 0.78, 0.82), 15, 36.0)
+	UITheme.style_button(_auto_repair_btn, Color(0.18, 0.30, 0.34), Color(0.45, 0.78, 0.82), 14, 34.0)
 	_auto_repair_btn.pressed.connect(func():
 		close_feature_menu()
 		toggle_auto_repair_pressed.emit()
 	)
 	menu_vb.add_child(_auto_repair_btn)
 
-	_alarm_btn = Button.new()
-	_alarm_btn.text = "🔔 Trú ẩn: TẮT [V]"
-	_alarm_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_alarm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_alarm_btn.tooltip_text = "Rung chuông gọi toàn bộ Tiều phu, Thợ mỏ, Thợ xưởng chạy vào Hầm Trú Ẩn"
-	UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 36.0)
-	_alarm_btn.pressed.connect(func():
-		close_feature_menu()
-		toggle_shelter_alarm_pressed.emit()
-	)
-	menu_vb.add_child(_alarm_btn)
-
 	var rules_btn := Button.new()
 	rules_btn.text = "📖 Luật chơi [H]"
 	rules_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	rules_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(rules_btn, Color(0.30, 0.22, 0.36), Color(0.75, 0.58, 0.88), 15, 36.0)
+	UITheme.style_button(rules_btn, Color(0.30, 0.22, 0.36), Color(0.75, 0.58, 0.88), 14, 34.0)
 	rules_btn.pressed.connect(func():
 		close_feature_menu()
 		close_shop()
@@ -281,7 +273,7 @@ func _ready() -> void:
 
 	# 3. Hint Toast Pill (next to the single menu icon so it never covers the dropdown)
 	_hint_panel = PanelContainer.new()
-	_hint_panel.position = Vector2(210, 146)
+	_hint_panel.position = Vector2(16, 168)
 	_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_panel.add_theme_stylebox_override("panel", UITheme.make_hud_style(Color(0.08, 0.12, 0.18, 0.92), Color(0.78, 0.65, 0.32, 0.85)))
 	_hint_panel.visible = false
@@ -350,10 +342,11 @@ func _ready() -> void:
 	var bm := Button.new(); bm.text = "✋ Di chuyển [M]"; UITheme.style_button(bm); bm.pressed.connect(func(): edit_move_pressed.emit())
 	var bu := Button.new(); bu.text = "⬆️ Nâng cấp [U]"; UITheme.style_button(bu, Color(0.20, 0.35, 0.24), Color(0.48, 0.82, 0.52)); bu.pressed.connect(func(): edit_upgrade_pressed.emit())
 	var bst := Button.new(); bst.text = "🎒 Cất vào túi [K]"; UITheme.style_button(bst, Color(0.30, 0.20, 0.42), Color(0.78, 0.58, 0.98)); bst.pressed.connect(func(): edit_store_pressed.emit())
-	var brep := Button.new(); brep.text = "🔧 Ưu tiên sửa"; UITheme.style_button(brep); brep.pressed.connect(func(): edit_repair_pressed.emit())
-	var bqrep := Button.new(); bqrep.text = "⚡ Sửa gấp (x2)"; UITheme.style_button(bqrep, Color(0.36, 0.28, 0.14), Color(0.90, 0.72, 0.32)); bqrep.pressed.connect(func(): edit_quick_repair_pressed.emit())
+	_repair_btn = Button.new(); _repair_btn.text = "🔧 Ưu tiên sửa"; UITheme.style_button(_repair_btn); _repair_btn.pressed.connect(func(): edit_repair_pressed.emit())
+	_quick_repair_btn = Button.new(); _quick_repair_btn.text = "⚡ Sửa gấp"; UITheme.style_button(_quick_repair_btn, Color(0.36, 0.28, 0.14), Color(0.90, 0.72, 0.32)); _quick_repair_btn.pressed.connect(func(): edit_quick_repair_pressed.emit())
 	var bd := Button.new(); bd.text = "🗑️ Xóa [X]"; UITheme.style_button(bd, Color(0.42, 0.16, 0.16), Color(0.88, 0.42, 0.42)); bd.pressed.connect(func(): edit_delete_pressed.emit())
-	eh.add_child(_select_all_btn); eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bst); eh.add_child(brep); eh.add_child(bqrep); eh.add_child(bd)
+	_resize_gate_btn = Button.new(); _resize_gate_btn.text = "↔️ Kéo cổng [G]"; UITheme.style_button(_resize_gate_btn, Color(0.18, 0.34, 0.42), Color(0.48, 0.84, 0.96)); _resize_gate_btn.pressed.connect(func(): edit_resize_gate_pressed.emit()); _resize_gate_btn.visible = false
+	eh.add_child(_select_all_btn); eh.add_child(_resize_gate_btn); eh.add_child(br); eh.add_child(bm); eh.add_child(bu); eh.add_child(bst); eh.add_child(_repair_btn); eh.add_child(_quick_repair_btn); eh.add_child(bd)
 	ev.add_child(eh)
 	_edit_bar.add_child(ev)
 	add_child(_edit_bar)
@@ -568,7 +561,7 @@ func refresh_commander_shop_ui(gc: GarrisonCommander) -> void:
 				var nc: Dictionary = nxt.get("cost", {})
 				var req_b := str(nxt.get("require_building", ""))
 				var req_txt := "Nhà chính C%d + %s" % [int(nxt.get("min_hall_level", 2)), GameCatalog.building_name(req_b)]
-				_gc_upgrade_btn.text = "⬆️ Thăng cấp %s (C%d) — %dV, %d Ván, %d ĐáK, %d Thỏi" % [
+				_gc_upgrade_btn.text = "Thăng cấp %s (C%d) — %dV, %d Ván, %d Đá khối, %d Thỏi" % [
 					str(nxt.get("name", "")), gc.level + 1, int(nc.get("gold", 600)), int(nc.get("plank", 60)), int(nc.get("stone_block", 50)), int(nc.get("iron_ingot", 30))
 				]
 				_gc_upgrade_btn.disabled = false
@@ -861,7 +854,7 @@ func refresh_inventory_ui(inv: BuildingInventory) -> void:
 	if _bag_btn != null:
 		_bag_btn.text = "🎒 Túi đồ (%d) [I]" % tot
 	if _menu_btn != null:
-		_menu_btn.text = ("☰ Tính năng (🎒%d) ▾" % tot) if tot > 0 else "☰ Tính năng ▾"
+		_menu_btn.text = ("⚙️ Khác (🎒%d) ▾" % tot) if tot > 0 else "⚙️ Khác ▾"
 	if _bag_list_vbox == null:
 		return
 	_clear_bag_previews()
@@ -967,16 +960,16 @@ func set_shelter_alarm_ui(active: bool, manual: bool = false) -> void:
 	if _alarm_btn == null:
 		return
 	if active:
-		_alarm_btn.text = "🔔 Trú ẩn: %s [V]" % ("BẬT (Tay)" if manual else "BÁO ĐỘNG!")
+		_alarm_btn.text = "Trú ẩn: %s [V]" % ("BẬT (Tay)" if manual else "BÁO ĐỘNG!")
 		UITheme.style_button(_alarm_btn, Color(0.55, 0.16, 0.14), Color(1.0, 0.55, 0.42), 15, 38.0)
 	else:
-		_alarm_btn.text = "🔔 Trú ẩn: TẮT [V]"
+		_alarm_btn.text = "Trú ẩn: TẮT [V]"
 		UITheme.style_button(_alarm_btn, Color(0.32, 0.24, 0.14), Color(0.90, 0.72, 0.36), 15, 38.0)
 
 
-func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "", same_type_count: int = 0, multi_selected: bool = false) -> void:
+func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: String = "", same_type_count: int = 0, multi_selected: bool = false, is_gate: bool = false, is_damaged: bool = false) -> void:
 	if _edit_btn != null:
-		_edit_btn.text = "🛠️ Đang sửa [Esc]" if active else "🛠️ Chỉnh sửa"
+		_edit_btn.text = "Đang sửa" if active else "Sửa"
 	if _edit_bar != null:
 		_edit_bar.visible = active and selected_title != ""
 		if _edit_bar.visible:
@@ -984,6 +977,12 @@ func set_edit_mode_ui(active: bool, selected_title: String = "", selected_desc: 
 				_edit_title.text = selected_title
 			if _edit_desc != null:
 				_edit_desc.text = selected_desc
+			if _resize_gate_btn != null:
+				_resize_gate_btn.visible = is_gate and not multi_selected
+			if _repair_btn != null:
+				_repair_btn.visible = is_damaged
+			if _quick_repair_btn != null:
+				_quick_repair_btn.visible = is_damaged and not multi_selected
 			if _select_all_btn != null:
 				_select_all_btn.visible = same_type_count > 1
 				if multi_selected:
@@ -1012,9 +1011,9 @@ func set_hint(text: String) -> void:
 func _refresh() -> void:
 	if _info_label == null:
 		return
-	_info_label.text = "❤️ %d/%d   🪙 %d (+%d)   📦Kho %d\n🪵 %d   🪨 %d   ⛏️ %d  |  🪵Ván %d   🧱ĐáK %d   ⛓️Thỏi %d\n%s\n🚩 %s [1-Tiến | 2-Thủ | 3-Rút]" % [
-		general_hp, general_max_hp, banked_gold, pending_gold, storage_cap,
+	_info_label.text = "HP %d/%d  •  Vàng %d (+%d)  •  Kho %d  •  %s\nGỗ %d   Đá %d   Sắt %d   |   Ván %d   Đá khối %d   Thỏi %d\nLệnh: %s [1:Tiến | 2:Thủ | 3:Rút]" % [
+		general_hp, general_max_hp, banked_gold, pending_gold, storage_cap, army_summary,
 		wood_stored, stone_stored, iron_stored,
 		plank_stored, block_stored, ingot_stored,
-		army_summary, command_text
+		command_text
 	]

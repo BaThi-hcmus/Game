@@ -309,8 +309,6 @@ func _has_unanswered_front(valid_alerts: Array[Dictionary], command_center: Comm
 			responding_by_alert[aid] = int(responding_by_alert.get(aid, 0)) + 1
 		elif not bool(t.get("manual_override", false)):
 			idle_available += 1
-	if idle_available <= 0:
-		return false
 	var sorted_alerts := valid_alerts.duplicate()
 	sorted_alerts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var ah := bool(a.get("hitting_hall", false))
@@ -327,7 +325,9 @@ func _has_unanswered_front(valid_alerts: Array[Dictionary], command_center: Comm
 		if bool(sorted_alerts[i].get("hitting_hall", false)):
 			any_hall = true
 	var max_allowed := garrison_total if any_hall else maxi(1, int(floor(float(garrison_total) * max_commit_ratio() + 0.0001)))
-	if total_responding >= max_allowed:
+	var can_send_new := idle_available > 0 and total_responding < max_allowed
+	var can_rebalance := check_n > 1 and total_responding > 1
+	if not can_send_new and not can_rebalance:
 		return false
 	for i in range(check_n):
 		var aid_chk := int(sorted_alerts[i].get("id", -1))
@@ -441,6 +441,49 @@ func _execute_dispatch(
 				command_center.dispatch_to_alert(int(fa["id"]), fa["pos"], picked)
 				want_total -= picked.size()
 				troops_dispatched.emit(int(fa["id"]), picked, "Đồn Trưởng Cấp %d điều %d quân Đồn trú" % [level, picked.size()])
+
+	# Rebalance across multiple active fronts if one front got all responders earlier and another front has 0
+	if active_fronts.size() > 1:
+		var resp_by_front: Dictionary = {}
+		for fa in active_fronts:
+			resp_by_front[int(fa["id"])] = []
+		for u in garrison_units:
+			var t := command_center.ensure_unit_task(u.id)
+			if int(t.get("state", 0)) == CommandCenter.AssignState.RESPOND:
+				var aid := int(t.get("alert_id", -1))
+				if resp_by_front.has(aid):
+					resp_by_front[aid].append(u)
+		for fa in active_fronts:
+			var target_aid := int(fa["id"])
+			if (resp_by_front[target_aid] as Array).is_empty():
+				var donor_aid := -1
+				var donor_max := 1
+				for other_aid in resp_by_front.keys():
+					var cnt := (resp_by_front[other_aid] as Array).size()
+					if cnt > donor_max:
+						donor_max = cnt
+						donor_aid = int(other_aid)
+				if donor_aid > 0:
+					var donor_list: Array = resp_by_front[donor_aid]
+					var transfer_cnt := maxi(1, donor_list.size() / active_fronts.size())
+					var target_pos: Vector3 = fa["pos"]
+					donor_list.sort_custom(func(a: UnitState, b: UnitState) -> bool:
+						var pa: Vector3 = unit_positions.get(a.id, Vector3.ZERO)
+						var pb: Vector3 = unit_positions.get(b.id, Vector3.ZERO)
+						return pa.distance_to(target_pos) < pb.distance_to(target_pos)
+					)
+					var moved_ids: Array[int] = []
+					for i in range(mini(transfer_cnt, donor_list.size() - 1)):
+						var mu: UnitState = donor_list[i]
+						moved_ids.append(mu.id)
+					if not moved_ids.is_empty():
+						command_center.dispatch_to_alert(target_aid, target_pos, moved_ids)
+						for mid in moved_ids:
+							for j in range(donor_list.size() - 1, -1, -1):
+								if (donor_list[j] as UnitState).id == mid:
+									donor_list.remove_at(j)
+									break
+						troops_dispatched.emit(target_aid, moved_ids, "Đồn Trưởng Cấp %d điều chuyển %d quân sang hướng bị bỏ ngỏ" % [level, moved_ids.size()])
 
 	var hall_crit := town_hall_hp_frac < 0.40 and not _last_sos_hall_low
 	if need_sos and (sos_cooldown_timer <= 0.0 or hall_crit):

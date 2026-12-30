@@ -612,6 +612,7 @@ func set_squad_role(squad_id: int, new_role: int, general_dist_to_camp: float = 
 		sq.order_type = Squad.OrderType.IN_CAMP
 		sq.post_id = -1
 		sq.slot_map.clear()
+		sq.player_pinned = true
 		for uid in sq.member_ids:
 			expedition_ids.erase(uid)
 			var t := ensure_unit_task(uid)

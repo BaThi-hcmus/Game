@@ -1,0 +1,2 @@
+1. thời gian thông báo cho đợt tấn công thường và lớn
+- hiện tại hệ thống sẽ thông báo cho user trước mỗi raid, tuy nhiên, hiện tại nó thông báo luôn cả hướng mà quái tấn công, điều này vô tình làm giảm vai trò của guard post
