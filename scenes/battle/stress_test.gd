@@ -28,6 +28,10 @@ var _old_player_dicts: Array[Dictionary] = []
 var _tgen: TerrainGen
 var _grid: BaseGrid
 var _world_instance: Node = null
+var _army_renderer: ArmyRenderer = null
+var _mm_player_count: int = 0
+var _mm_enemy_count: int = 0
+var _mm_time: float = 0.0
 
 var _ui_timer: float = 0.0
 var _scenario_name: String = "empty_arena"
@@ -139,7 +143,8 @@ func _setup_hud() -> void:
 	_add_btn(hbox, "0 (Trống)", func(): _clear_all())
 	_add_btn(hbox, "100 Cũ (50v50)", func(): _spawn_old_battle(50, 50))
 	_add_btn(hbox, "300 Cũ (150v150)", func(): _spawn_old_battle(150, 150))
-	_add_btn(hbox, "600 Cũ (300v300)", func(): _spawn_old_battle(300, 300))
+	_add_btn(hbox, "600 MultiMesh (300v300)", func(): _spawn_multimesh_battle(300, 300))
+	_add_btn(hbox, "1000 MultiMesh (500v500)", func(): _spawn_multimesh_battle(500, 500))
 
 
 func _add_btn(parent: Control, title: String, cb: Callable) -> void:
@@ -154,6 +159,11 @@ func _clear_all() -> void:
 	_old_enemies.clear()
 	_old_enemy_dicts.clear()
 	_old_player_dicts.clear()
+	_mm_player_count = 0
+	_mm_enemy_count = 0
+	if _army_renderer != null:
+		_army_renderer.begin_frame()
+		_army_renderer.commit_frame()
 	for c in _units_root.get_children():
 		c.queue_free()
 	if _world_instance != null and is_instance_valid(_world_instance):
@@ -258,7 +268,47 @@ func _physics_process(delta: float) -> void:
 			e.step(delta, _old_player_dicts, Vector3(0.0, 0.0, -18.0), 25.0)
 
 
+func _spawn_multimesh_battle(player_count: int, enemy_count: int) -> void:
+	_clear_all()
+	_scenario_name = "multimesh_%d" % (player_count + enemy_count)
+	_status_label.text = "Scenario: %s" % _scenario_name
+	if _army_renderer == null:
+		_army_renderer = ArmyRenderer.new()
+		add_child(_army_renderer)
+	_mm_player_count = player_count
+	_mm_enemy_count = enemy_count
+	_mm_time = 0.0
+	_push_multimesh_demo_frame(0.0)
+
+
+func _push_multimesh_demo_frame(t: float) -> void:
+	if _army_renderer == null or (_mm_player_count == 0 and _mm_enemy_count == 0):
+		return
+	_army_renderer.begin_frame()
+	for i in range(_mm_player_count):
+		var col_i := i % 25
+		var row := i / 25
+		var px := -22.0 + float(col_i) * 1.8
+		var pz := 8.0 + float(row) * 2.0
+		var st := float(i % 4)
+		var ph := fmod(t * 1.6 + float(i) * 0.23, 1.0) if st >= 1.5 else float(i) * 0.4
+		var flash := 0.8 if (st == 2.0 and ph < 0.2) else 0.0
+		_army_renderer.push_unit(i % 3, px, 0.0, pz, PI, st, ph, flash, float(i % 17) / 17.0)
+	for j in range(_mm_enemy_count):
+		var col_j := j % 25
+		var row_j := j / 25
+		var ex := -22.0 + float(col_j) * 1.8
+		var ez := -8.0 - float(row_j) * 2.0
+		var st_e := float((j + 1) % 4)
+		var ph_e := fmod(t * 1.6 + float(j) * 0.29, 1.0) if st_e >= 1.5 else float(j) * 0.4
+		_army_renderer.push_unit(3 + (j % 3), ex, 0.0, ez, 0.0, st_e, ph_e, 0.0, float(j % 19) / 19.0)
+	_army_renderer.commit_frame()
+
+
 func _process(delta: float) -> void:
+	if _mm_player_count > 0 or _mm_enemy_count > 0:
+		_mm_time += delta
+		_push_multimesh_demo_frame(_mm_time)
 	_ui_timer += delta
 	if _ui_timer >= 0.4:
 		_ui_timer = 0.0
@@ -284,6 +334,10 @@ func _run_benchmark_suite(mode: String) -> void:
 		await _measure_scenario("empty_arena", func(): _clear_all(), 1.2, 60)
 		await _measure_scenario("old_100", func(): _spawn_old_battle(50, 50), 1.5, 60)
 		await _measure_scenario("old_300", func(): _spawn_old_battle(150, 150), 1.5, 60)
+	elif mode == "multimesh" or mode == "multimesh_600":
+		await _measure_scenario("multimesh_600", func(): _spawn_multimesh_battle(300, 300), 1.5, 90)
+		await _measure_scenario("multimesh_1000", func(): _spawn_multimesh_battle(500, 500), 1.5, 90)
+		await _capture_multimesh_poses()
 	elif mode == "world_empty":
 		await _measure_world_empty()
 	get_tree().quit(0)
@@ -334,3 +388,27 @@ func _measure_world_empty() -> void:
 	while Time.get_ticks_msec() - t0 < 25 * 1000:
 		await get_tree().process_frame
 	await _measure_scenario("world_empty", func(): pass, 1.0, 60)
+
+
+func _capture_multimesh_poses() -> void:
+	_clear_all()
+	if _army_renderer == null:
+		_army_renderer = ArmyRenderer.new()
+		add_child(_army_renderer)
+	_army_renderer.begin_frame()
+	for k in range(6):
+		for st in range(4):
+			var px := -4.5 + float(st) * 3.0
+			var pz := -4.0 + float(k) * 2.2
+			var ph := 0.55 if st >= 2 else 0.7
+			var fl := 0.65 if st == 2 else 0.0
+			_army_renderer.push_unit(k, px, 0.0, pz, 0.0, float(st), ph, fl, 0.5)
+	_army_renderer.commit_frame()
+	_cam.position = Vector3(0.0, 8.5, 13.5)
+	_cam.look_at(Vector3(0.0, 0.8, 1.5), Vector3.UP)
+	for _f in range(6):
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("/tmp/shot")
+	get_viewport().get_texture().get_image().save_png("/tmp/shot/mm_poses.png")
+	print("SAVED_POSES_SHOT|/tmp/shot/mm_poses.png")

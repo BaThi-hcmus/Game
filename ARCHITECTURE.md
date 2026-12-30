@@ -80,3 +80,5 @@ ArtThemeResource (core/art_theme_resource.gd -> config/medieval_art_theme.tres)
 | `empty_arena` (0 lính) | **59.9** | 20.39 | 0.33 | 15 | 653 | 20 | Sa bàn phẳng Bước 0 |
 | `old_100` (50 vs 50 hệ cũ) | **39.3** | 38.42 | 18.32 | 1,957 | 101,116 | 1,284 | Node `Soldier` + `Enemy` cũ |
 | `old_300` (150 vs 150 hệ cũ) | **12.1** | 184.56 | 24.21 | 5,718 | 294,591 | 3,820 | Nghẽn draw call & physics |
+| `multimesh_600` (300 vs 300 Bước 1) | **60.6** | 18.46 | 0.23 | 24 | 220,079 | 29 | 6 MultiMesh + 1 bóng (+9 DC) |
+| `multimesh_1000` (500 vs 500 Bước 1) | **56.1** | 25.81 | 0.35 | 24 | 366,136 | 29 | 1.000 lính trên UHD 620 |
