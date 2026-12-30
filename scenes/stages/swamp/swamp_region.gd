@@ -484,36 +484,9 @@ func _find_world_environment() -> WorldEnvironment:
 	return null
 
 
-func _set_swamp_atmosphere(active: bool) -> void:
-	if _atmo_applied == active:
-		return
-	var root := get_parent()
-	if root == null:
-		return
-	var we := _find_world_environment()
-	if active:
-		if we != null and we.environment != null:
-			var e := we.environment
-			_saved_env_props = {
-				"fog_en": e.fog_enabled,
-				"fog_col": e.fog_light_color,
-				"fog_den": e.fog_density,
-			}
-			e.fog_enabled = true
-			e.fog_light_color = Color("#56695f")
-			e.fog_density = 0.0045
-		if _sfx != null:
-			_sfx.set_swamp_ambient_suppressed(true)
-		_atmo_applied = true
-	else:
-		if we != null and we.environment != null and not _saved_env_props.is_empty():
-			var e := we.environment
-			e.fog_enabled = bool(_saved_env_props["fog_en"])
-			e.fog_light_color = _saved_env_props["fog_col"]
-			e.fog_density = float(_saved_env_props["fog_den"])
-		if _sfx != null:
-			_sfx.set_swamp_ambient_suppressed(false)
-		_atmo_applied = false
+func _set_swamp_atmosphere(_active: bool) -> void:
+	# Toàn map đồng nhất khí quyển & nhạc nền — không ghi đè fog hay tắt BGM khi vào đầm lầy
+	_atmo_applied = false
 
 
 func _play_swamp_audio_safe(file_name: String) -> void:
@@ -1110,10 +1083,8 @@ func _process(delta: float) -> void:
 		_unit_attack_ages[uid_k] = float(_unit_attack_ages[uid_k]) + delta
 
 	var gen_in_swamp := SwampTerrain.is_world_in_swamp(_general.global_position)
-	_set_swamp_atmosphere(gen_in_swamp)
-	if gen_in_swamp and not _was_in_swamp and not _scouting_shown and state.result == SwampStageState.Result.ONGOING:
-		_scouting_shown = true
-		open_scouting_briefing()
+	if gen_in_swamp and state.result == SwampStageState.Result.ONGOING and state.phase == SwampStageState.Phase.SCOUTING:
+		state.phase = SwampStageState.Phase.BATTLE
 	_was_in_swamp = gen_in_swamp
 
 	if _fang_notice_timer > 0.0:
@@ -1387,10 +1358,11 @@ func _refresh_end_modal() -> void:
 		_end_replay_btn.text = "🔄 Chơi lại ngay"
 
 
-func _refresh_hud_banner(gen_in_swamp: bool) -> void:
+func _refresh_hud_banner(_gen_in_swamp: bool) -> void:
 	if _hud_banner == null or _hud_lbl == null:
 		return
-	_hud_banner.visible = gen_in_swamp or state.result != SwampStageState.Result.ONGOING
+	# Chỉ hiện dòng kết quả khi thắng/thua; lúc đi lại bình thường giữ HUD đồng nhất toàn map
+	_hud_banner.visible = state.result != SwampStageState.Result.ONGOING
 	if not _hud_banner.visible:
 		return
 	if state.result == SwampStageState.Result.VICTORY:

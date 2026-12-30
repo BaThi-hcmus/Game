@@ -109,62 +109,72 @@ def make_dirt():
 # ---------------------------------------------------------------- rock
 def make_rock():
     rng = random.Random(21)
-    base = (125, 120, 112)
-    img = mottle(rng, base, 0.16, 700, 12, 46, 9)
-    height = Image.new("L", (S, S), 128)
+    base = (128, 122, 114)
+    img = mottle(rng, base, 0.22, 750, 14, 52, 8)
+    height = Image.new("L", (S, S), 135)
     d = ImageDraw.Draw(img)
     dh = ImageDraw.Draw(height)
-    # cac tang ngang
+    # Cac tang da khoi lon (nhu vach da trong refs/cong_go.png)
     y = 0.0
     while y < S:
-        th = rng.uniform(26, 64)
-        tone = rng.uniform(0.80, 1.18)
-        warm = rng.uniform(-8, 8)
+        th = rng.uniform(34, 78)
+        tone = rng.uniform(0.70, 1.24)
+        warm = rng.uniform(-10, 10)
         col = (int(base[0] * tone + warm), int(base[1] * tone), int(base[2] * tone - warm))
         band = Image.new("L", (S, S), 0)
         bd = ImageDraw.Draw(band)
-        pts = [(x, y + math.sin(x / S * 2 * math.pi * rng.choice([1, 2, 3]) + y) * 6) for x in range(0, S + 1, 16)]
-        bd.polygon(pts + [(S, y + th), (0, y + th)], fill=110)
-        band = tiled_blur(band, 5)
+        pts = [(x, y + math.sin(x / S * 2 * math.pi * rng.choice([1, 2, 3]) + y * 0.3) * 8) for x in range(0, S + 1, 16)]
+        bd.polygon(pts + [(S, y + th), (0, y + th)], fill=150)
+        band = tiled_blur(band, 4)
         img = Image.composite(Image.new("RGB", (S, S), col), img, band)
-        # khe tang toi
         d = ImageDraw.Draw(img)
-        d.line([(px, py) for px, py in pts], fill=(60, 56, 52), width=3)
-        dh.line([(px, py) for px, py in pts], fill=40, width=3)
+        # Khe tang toi sau + vien sang o mep duoi tang
+        d.line([(px, py) for px, py in pts], fill=(32, 29, 26), width=5)
+        d.line([(px, py + 4) for px, py in pts], fill=(164, 156, 144), width=2)
+        dh.line([(px, py) for px, py in pts], fill=20, width=5)
         y += th
     d = ImageDraw.Draw(img)
     dh = ImageDraw.Draw(height)
-    # nut doc
-    for _ in range(46):
+    # Khe nut doc phan khoi da tang
+    for _ in range(72):
         x, y = rng.uniform(0, S), rng.uniform(0, S)
-        ang = math.pi / 2 + rng.uniform(-0.5, 0.5)
+        ang = math.pi / 2 + rng.uniform(-0.55, 0.55)
         pts = []
-        for _s in range(rng.randint(5, 11)):
+        for _s in range(rng.randint(5, 12)):
             pts.append((x, y))
-            ang += rng.uniform(-0.5, 0.5)
-            x += math.cos(ang) * rng.uniform(5, 14)
-            y += math.sin(ang) * rng.uniform(5, 14)
+            ang += rng.uniform(-0.45, 0.45)
+            x += math.cos(ang) * rng.uniform(6, 15)
+            y += math.sin(ang) * rng.uniform(6, 15)
         for dx in (-S, 0, S):
             for dy in (-S, 0, S):
                 sp = [(px + dx, py + dy) for px, py in pts]
-                d.line(sp, fill=(44, 41, 38), width=2)
-                dh.line(sp, fill=25, width=2)
-    # mang vun toi, dia y vang/xanh
-    for _ in range(140):
-        x, y, r = rng.uniform(0, S), rng.uniform(0, S), rng.uniform(3, 14)
-        col = rng.choice([(150, 156, 96), (128, 142, 84), (178, 160, 98), (92, 100, 72)])
+                d.line(sp, fill=(28, 25, 22), width=3)
+                dh.line(sp, fill=14, width=3)
+    # Hoc toi va mat da loi sang
+    for _ in range(90):
+        x, y = rng.uniform(0, S), rng.uniform(0, S)
+        rx, ry = rng.uniform(10, 32), rng.uniform(6, 18)
+        is_dark = rng.random() < 0.48
+        col = (44, 40, 36) if is_dark else (162, 154, 142)
+        hv = 50 if is_dark else 210
+        for dx in (-S, 0, S):
+            for dy in (-S, 0, S):
+                d.ellipse((x + dx - rx, y + dy - ry, x + dx + rx, y + dy + ry), fill=col)
+                dh.ellipse((x + dx - rx, y + dy - ry, x + dx + rx, y + dy + ry), fill=hv)
+    # Dia y & reu bam khe da
+    for _ in range(130):
+        x, y, r = rng.uniform(0, S), rng.uniform(0, S), rng.uniform(3, 13)
+        col = rng.choice([(82, 98, 52), (62, 78, 40), (118, 126, 70), (50, 62, 34)])
         for dx in (-S, 0, S):
             for dy in (-S, 0, S):
                 d.ellipse((x + dx - r, y + dy - r * 0.7, x + dx + r, y + dy + r * 0.7), fill=col)
-    # hat min
-    for _ in range(4000):
+    for _ in range(3600):
         x, y = rng.randrange(S), rng.randrange(S)
-        v = rng.randint(-26, 26)
+        v = rng.randint(-28, 28)
         px = img.getpixel((x, y))
         img.putpixel((x, y), tuple(max(0, min(255, c + v)) for c in px))
     img = img.filter(ImageFilter.SMOOTH)
-    # do cao tu do sang
-    height = ImageChops.add(height, img.convert("L").point(lambda v: int(v * 0.5)), 0.7, 0)
+    height = ImageChops.add(height, img.convert("L").point(lambda v: int(v * 0.55)), 0.7, 0)
     img = normalize_mean(img, (0.49, 0.47, 0.44))
     save_rgba("medieval_rock.png", img, height)
 

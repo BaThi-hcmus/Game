@@ -25,8 +25,8 @@ var _swamp_water_node: MeshInstance3D = null
 var _swamp_water_mat: Material = null
 var water_triangles: int = 0
 var _bounds_x_min: int = -200
-var _bounds_x_max: int = 420
-var _bounds_z_min: int = -220
+var _bounds_x_max: int = 520
+var _bounds_z_min: int = -320
 var _bounds_z_max: int = 280
 var _step: int = 3
 var _tex_noise: Texture2D = null
@@ -66,7 +66,7 @@ func set_night_factor(nf: float) -> void:
 		(_water_mat as StandardMaterial3D).albedo_color = art_theme.water_day_deep_color.lerp(art_theme.water_night_deep_color, _night_factor)
 
 
-func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 420, z_min: int = -220, z_max: int = 280, step: int = 3) -> void:
+func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 520, z_min: int = -320, z_max: int = 280, step: int = 3) -> void:
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
@@ -80,7 +80,7 @@ func rebuild(tgen: TerrainGen, x_min: int = -200, x_max: int = 420, z_min: int =
 	build(tgen, x_min, x_max, z_min, z_max, step)
 
 
-func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 420, z_min: int = -220, z_max: int = 280, step: int = 3) -> void:
+func build(tgen: TerrainGen, x_min: int = -200, x_max: int = 520, z_min: int = -320, z_max: int = 280, step: int = 3) -> void:
 	_bounds_x_min = x_min
 	_bounds_x_max = x_max
 	_bounds_z_min = z_min
@@ -309,12 +309,14 @@ func update_splatmap(
 		if best_d <= 48.0:
 			_paint_splat_segment(best_anchor, bc, road_half * 0.85, 0.84)
 
-	# 4b. Enemy Citadel plateau earth, grand avenue, and 24m wide curved ramp
+	# 4b. Enemy Citadel plateau earth, grand avenue, and 24m wide curved ramp (at 360, -210)
 	_paint_splat_circle(CitadelTerrain.CENTER, 62.0, 0.54)
-	_paint_splat_segment(Vector2(295.0, -76.0), Vector2(295.0, -118.0), 7.0, 0.95)
+	_paint_splat_segment(Vector2(360.0, -171.0), Vector2(360.0, -213.0), 7.0, 0.95)
 	for ri in range(CitadelTerrain.RAMP_POINTS.size() - 1):
 		_paint_splat_segment(CitadelTerrain.RAMP_POINTS[ri], CitadelTerrain.RAMP_POINTS[ri + 1], CitadelTerrain.RAMP_HALF_W * 0.92, 0.96)
-	_paint_splat_segment(Vector2(382.0, -45.0), Vector2(215.0, -52.0), 4.0, 0.88)
+	_paint_splat_segment(Vector2(458.0, -123.0), Vector2(360.0, -96.0), 4.2, 0.90)
+	_paint_splat_segment(Vector2(360.0, -96.0), Vector2(255.0, -78.0), 3.8, 0.88)
+	_paint_splat_segment(Vector2(255.0, -78.0), Vector2(174.0, -57.0), 3.5, 0.88)
 
 	# 5. Lake muddy shorelines (Blue channel)
 	for lake in world_cfg.get("lakes", []):

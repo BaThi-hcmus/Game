@@ -127,16 +127,29 @@ void fragment() {
 	vec3 surface_col = mix(grass_col, earth_col, total_dirt);
 	h_surf = mix(h_surf, mix(dirt_s.a, grav_s.a, gravel_mask), total_dirt);
 
-	// 4: Textured Stratified Slope Rock
+	// 4: Triplanar Stratified Cliff Rock (high-contrast boulders, deep crevices & moss streaks like refs/cong_go.png)
 	float slope = 1.0 - clamp(v_world_normal.y, 0.0, 1.0);
-	float rock_mask = smoothstep(slope_rock_threshold, slope_rock_threshold + 0.15, slope + (n_mid - 0.5) * 0.08);
+	float rock_mask = smoothstep(slope_rock_threshold, slope_rock_threshold + 0.14, slope + (n_mid - 0.5) * 0.08);
 	if (rock_mask > 0.005) {
-		vec2 rock_uv = vec2(wp.x + wp.y * 0.35, v_world_pos.y * 1.65) / 4.4;
-		vec4 rock_s = texture(tex_rock, rock_uv);
-		vec3 rock_mod = clamp(rock_s.rgb / vec3(0.49, 0.47, 0.44), vec3(0.80), vec3(1.20));
-		vec3 rock_col = mix(cliff_dark_color.rgb, cliff_rock_color.rgb, rock_s.a) * rock_mod;
+		vec3 nw = abs(v_world_normal);
+		nw = pow(nw, vec3(3.0));
+		nw /= max(0.001, nw.x + nw.y + nw.z);
+		// Macro boulder blocks (11.5m) + fine crack detail (4.0m)
+		vec2 uv_x = vec2(v_world_pos.z, v_world_pos.y * 1.15);
+		vec2 uv_z = vec2(v_world_pos.x, v_world_pos.y * 1.15);
+		vec2 uv_y = wp;
+		vec4 r_mac = texture(tex_rock, uv_x / 11.5) * nw.x + texture(tex_rock, uv_y / 11.5) * nw.y + texture(tex_rock, uv_z / 11.5) * nw.z;
+		vec4 r_det = texture(tex_rock, (uv_x + vec2(4.1, 1.7)) / 4.2) * nw.x + texture(tex_rock, (uv_y + vec2(4.1, 1.7)) / 4.2) * nw.y + texture(tex_rock, (uv_z + vec2(4.1, 1.7)) / 4.2) * nw.z;
+		float rock_h = clamp(r_mac.a * 0.62 + r_det.a * 0.38, 0.0, 1.0);
+		float crevice = smoothstep(0.18, 0.62, rock_h);
+		vec3 rock_mod = clamp((r_mac.rgb * 0.55 + r_det.rgb * 0.45) / vec3(0.49, 0.47, 0.44), vec3(0.45), vec3(1.38));
+		vec3 rock_col = mix(cliff_dark_color.rgb * 0.48, cliff_rock_color.rgb * 0.96, crevice) * rock_mod;
+		// Dark moss streaks hanging from upper cliff rim and clinging to crevices
+		float moss_streak = smoothstep(0.50, 0.78, n_mid * 0.6 + n_macro * 0.4) * (1.0 - crevice * 0.55);
+		float rim_moss = smoothstep(0.45, 0.15, slope) * 0.65;
+		rock_col = mix(rock_col, grass_moss_color.rgb * 0.52, clamp(moss_streak * 0.52 + rim_moss * 0.45, 0.0, 0.72));
 		surface_col = mix(surface_col, rock_col, rock_mask);
-		h_surf = mix(h_surf, rock_s.a, rock_mask);
+		h_surf = mix(h_surf, rock_h, rock_mask);
 	}
 
 	// Soft micro-AO from height channel (no dFdx/dFdy screen-space normal spikes -> zero black dots at close zoom!)

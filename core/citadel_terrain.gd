@@ -2,15 +2,15 @@ class_name CitadelTerrain
 extends RefCounted
 
 ## Tinh do cao cao nguyen Thanh Dich (19m), vach da doc dung, duong doc rong 24m va nen noi thanh (+2.5m).
-## Tach khoi terrain_gen.gd de giu core gon gang.
+## Tam dat tai (360, -210) — cach bo song phia Nam hon 55m dong bang rong rai.
 
-const CENTER := Vector2(295.0, -115.0)
+const CENTER := Vector2(360.0, -210.0)
 const RX := 68.0
 const RZ := 60.0
 const PLATEAU_H := 19.0
 const CLIFF_SKIRT := 11.5
 
-const KEEP_CENTER := Vector2(295.0, -131.0)
+const KEEP_CENTER := Vector2(360.0, -226.0)
 const KEEP_HW := 17.0
 const KEEP_HD := 13.0
 const KEEP_EXTRA_H := 2.5
@@ -18,13 +18,13 @@ const KEEP_EXTRA_H := 2.5
 const RAMP_HALF_W := 12.0 # 24m wide for 500-unit armies
 const RAMP_SKIRT := 7.5
 const RAMP_POINTS := [
-	Vector2(295.0, -57.0),
-	Vector2(297.0, -50.0),
-	Vector2(305.0, -45.0),
-	Vector2(320.0, -42.5),
-	Vector2(340.0, -41.5),
-	Vector2(360.0, -42.5),
-	Vector2(382.0, -45.0),
+	Vector2(360.0, -152.0),
+	Vector2(363.0, -140.0),
+	Vector2(373.0, -131.0),
+	Vector2(390.0, -125.0),
+	Vector2(412.0, -122.0),
+	Vector2(434.0, -121.5),
+	Vector2(458.0, -123.0),
 ]
 
 static var _cum_len: PackedFloat32Array = PackedFloat32Array()
@@ -65,7 +65,7 @@ static func ramp_closest(p: Vector2) -> Vector2:
 
 static func apply_height(x: float, z: float, base_h: float) -> float:
 	# Quick AABB reject so 95% of map pays almost zero cost
-	if x < 210.0 or x > 405.0 or z < -190.0 or z > -28.0:
+	if x < 265.0 or x > 490.0 or z < -295.0 or z > -95.0:
 		return base_h
 
 	var h := base_h
@@ -78,7 +78,6 @@ static func apply_height(x: float, z: float, base_h: float) -> float:
 		h = PLATEAU_H
 	elif en < 1.0 + skirt_norm:
 		var t := smoothstep(1.0 + skirt_norm, 1.0, en)
-		# Subtle horizontal strata ledges on the cliff face
 		var strata := sin(t * TAU * 4.0) * 0.025 * (1.0 - absf(t * 2.0 - 1.0))
 		h = lerpf(base_h, PLATEAU_H, clampf(t + strata, 0.0, 1.0))
 
@@ -92,9 +91,9 @@ static func apply_height(x: float, z: float, base_h: float) -> float:
 		else:
 			var kt := smoothstep(2.0, 0.0, edge_d)
 			h = lerpf(h, PLATEAU_H + KEEP_EXTRA_H, kt)
-	# Grand staircase ramp on south side of inner keep (z from -118 to -111, |x - 295| <= 5.5)
-	if absf(x - KEEP_CENTER.x) <= 6.2 and z >= -118.5 and z <= -110.5:
-		var st := smoothstep(-110.5, -118.0, z)
+	# Grand staircase ramp on south side of inner keep (z from -213.5 to -205.5, |x - 360| <= 6.2)
+	if absf(x - KEEP_CENTER.x) <= 6.2 and z >= -213.5 and z <= -205.5:
+		var st := smoothstep(-205.5, -213.0, z)
 		var sw := smoothstep(6.2, 4.8, absf(x - KEEP_CENTER.x))
 		h = maxf(h, PLATEAU_H + KEEP_EXTRA_H * st * sw)
 
@@ -103,7 +102,6 @@ static func apply_height(x: float, z: float, base_h: float) -> float:
 	var r_dist := rc.x
 	var r_t := rc.y
 	if r_dist <= RAMP_HALF_W + RAMP_SKIRT:
-		# Smooth S-curve profile from 19m down to plain (~0.4m)
 		var ramp_y := lerpf(PLATEAU_H, base_h, smoothstep(0.02, 0.96, r_t))
 		if r_dist <= RAMP_HALF_W:
 			h = maxf(h, ramp_y)

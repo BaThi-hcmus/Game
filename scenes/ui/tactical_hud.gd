@@ -29,17 +29,30 @@ class MiniMapCanvas extends Control:
 	var world_half_extent: float = 165.0
 
 	func _to_map(p: Vector3) -> Vector2:
-		var cx := size.x * 0.5
-		var cy := size.y * 0.5
-		var scale_f := (minf(size.x, size.y) * 0.46) / maxf(1.0, world_half_extent)
+		var x0 := float(TerrainGen.CACHE_X_MIN)
+		var x1 := float(TerrainGen.CACHE_X_MAX)
+		var z0 := float(TerrainGen.CACHE_Z_MIN)
+		var z1 := float(TerrainGen.CACHE_Z_MAX)
+		var u := (p.x - x0) / maxf(1.0, x1 - x0)
+		var v := (p.z - z0) / maxf(1.0, z1 - z0)
 		return Vector2(
-			clampf(cx + p.x * scale_f, 4.0, size.x - 4.0),
-			clampf(cy + p.z * scale_f, 4.0, size.y - 4.0)
+			clampf(4.0 + u * (size.x - 8.0), 4.0, size.x - 4.0),
+			clampf(4.0 + v * (size.y - 8.0), 4.0, size.y - 4.0)
 		)
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.08, 0.12, 0.95), true)
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.75, 0.62, 0.32, 0.95), false, 2.0)
+
+		# Swamp region & Enemy Citadel landmarks on unified minimap
+		var sw_p := _to_map(Vector3(240.0, 0.0, 100.0))
+		draw_circle(sw_p, 18.0, Color(0.28, 0.45, 0.30, 0.32))
+		draw_arc(sw_p, 18.0, 0.0, TAU, 20, Color(0.45, 0.68, 0.44, 0.55), 1.2)
+
+		var cit_p := _to_map(Vector3(CitadelTerrain.CENTER.x, 0.0, CitadelTerrain.CENTER.y))
+		draw_circle(cit_p, 14.0, Color(0.65, 0.14, 0.16, 0.30))
+		draw_arc(cit_p, 14.0, 0.0, TAU, 20, Color(0.95, 0.28, 0.25, 0.85), 1.4)
+		draw_rect(Rect2(cit_p - Vector2(3.5, 3.5), Vector2(7, 7)), Color(0.92, 0.22, 0.22), true)
 
 		# Stronghold 40x40m CityZone
 		var tl := _to_map(Vector3(-20, 0, -20))
@@ -833,7 +846,7 @@ func refresh_tactical_state(
 	stockpile: Stockpile = null,
 	shelter_sys: CivilianShelterSystem = null
 ) -> void:
-	var raid_line := "🛡️ Thành trì bình yên (Đợt kế: #%d)" % raid.next_wave
+	var raid_line := "⏳ Thành trì bình yên (Đợt kế: #%d)" % raid.next_wave
 	if raid.state == RaidDirector.State.WARNING:
 		var dnames: Array[String] = []
 		for d in raid.planned_directions:
@@ -844,7 +857,7 @@ func refresh_tactical_state(
 		var aprefix := "🚨 ĐẠI TẬP KÍCH" if raid.current_is_major else "🔥 ĐANG TẬP KÍCH"
 		raid_line = "%s ĐỢT #%d: Còn %d quái!" % [aprefix, raid.next_wave, raider_count]
 	elif raid.state == RaidDirector.State.COOLDOWN:
-		raid_line = "Đã đẩy lùi quái (Đợt #%d sau %.0fs)" % [raid.next_wave, raid.cooldown_left]
+		raid_line = "⏳ Thành trì bình yên (Đợt #%d sau %.0fs)" % [raid.next_wave, raid.cooldown_left]
 
 	var rep_est := repair_sys.estimate_summary(buildings, builder_count, stockpile)
 	var dmg_cnt := int(rep_est["damaged_count"])

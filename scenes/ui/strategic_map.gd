@@ -135,6 +135,11 @@ class MapCanvas extends Control:
 			best_d = bridge_s.distance_to(sp)
 			best_lbl = "🌉 Cầu vào Đầm Lầy"
 
+		var citadel_s := world_to_screen(Vector3(CitadelTerrain.CENTER.x, 0.0, CitadelTerrain.CENTER.y))
+		if citadel_s.distance_to(sp) < best_d:
+			best_d = citadel_s.distance_to(sp)
+			best_lbl = "🏰 Hắc Thành Địch (Cao nguyên 19m — Phá Nhà Chính để chiếm chiến lợi phẩm)"
+
 		# 5. Monster Camps & Boss Lair
 		for idx_c in range(owner_map._draw_camps.size()):
 			var c_info: Dictionary = owner_map._draw_camps[idx_c]
@@ -158,6 +163,8 @@ class MapCanvas extends Control:
 			return "🌫️ Vùng Đầm Lầy Cá Sấu"
 		if CityZone.contains(wp):
 			return "🛡️ Nội thành"
+		if Vector2((wp.x - CitadelTerrain.CENTER.x) / CitadelTerrain.RX, (wp.z - CitadelTerrain.CENTER.y) / CitadelTerrain.RZ).length() <= 1.05:
+			return "🏰 Hắc Thành Địch (Cao nguyên 19m — Phá Nhà Chính để chiếm chiến lợi phẩm)"
 		return ""
 
 	func _gui_input(event: InputEvent) -> void:
@@ -279,7 +286,12 @@ class MapCanvas extends Control:
 			draw_rect(Rect2(sp - Vector2(5, 5), Vector2(10, 10)), Color(0.20, 0.88, 1.0), true)
 			draw_rect(Rect2(sp - Vector2(5, 5), Vector2(10, 10)), Color(0.05, 0.18, 0.28), false, 1.5)
 
-		# 4. Wild Monster Camps
+		# 4. Wild Monster Camps & Enemy Citadel
+		var cit_sp := world_to_screen(Vector3(CitadelTerrain.CENTER.x, 0.0, CitadelTerrain.CENTER.y))
+		draw_circle(cit_sp, 46.0 * sc, Color(0.55, 0.10, 0.12, 0.22))
+		draw_arc(cit_sp, 46.0 * sc, 0.0, TAU, 28, Color(0.95, 0.26, 0.24, 0.88), 2.0)
+		draw_rect(Rect2(cit_sp - Vector2(6, 6), Vector2(12, 12)), Color(0.88, 0.18, 0.18), true)
+		draw_rect(Rect2(cit_sp - Vector2(6, 6), Vector2(12, 12)), Color(1.0, 0.82, 0.35), false, 1.5)
 		for c_info in owner_map._draw_camps:
 			var cp: Vector3 = c_info["pos"]
 			var sp := world_to_screen(cp)

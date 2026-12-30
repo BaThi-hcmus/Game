@@ -117,11 +117,10 @@ func test_e2e_swamp_01_atmosphere_world_env_water_fog_vignette_audio() -> void:
 
 	assert_true(we.environment.fog_enabled, "AC47.1: Swamp fog enabled")
 	assert_almost_eq(we.environment.fog_density, 0.0018, 0.0005, "AC47.1: Unified world fog density maintained")
-	assert_true(_w.sfx._swamp_suppressed, "UC47.5: Camp music/nature muted inside swamp")
+	assert_false(_w.sfx._swamp_suppressed, "Unified world: BGM continues seamlessly inside swamp")
 	assert_false(sr._vignette_rect.visible, "Swamp vignette disabled to keep screen crisp")
-	assert_true(sr._hud_banner.visible, "Swamp HUD banner visible")
-	assert_true(sr._scouting_panel.visible, "UC45.1: Scouting briefing modal opens on first swamp entry")
-	assert_lt(sr._hud_banner.offset_top, 100.0, "Swamp HUD banner positioned at top-center, not overlapping top-left quick bar")
+	assert_false(sr._hud_banner.visible, "Unified world: no stage banner shown during ongoing play")
+	assert_false(sr._scouting_panel.visible, "Unified world: no scouting popup forced on swamp entry")
 
 	for ch in sr.get_children():
 		if str(ch.name).begins_with("SwampFogSheet_"):

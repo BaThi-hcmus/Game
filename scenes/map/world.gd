@@ -335,7 +335,7 @@ func _init_terrain() -> void:
 	_tview = TerrainView.new()
 	_tview.apply_art_theme(art_theme)
 	add_child(_tview)
-	_tview.build(_tgen, -200, 420, -220, 280)
+	_tview.build(_tgen, -200, 520, -320, 280)
 	_rebuild_owned_territory_borders()
 
 
@@ -4003,6 +4003,12 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				_refresh_lieutenant_badges()
 			if st.has("raid_director") and st["raid_director"] is Dictionary:
 				raid_director.load_save_dict(st["raid_director"])
+				# Khi mới vào game, luôn cho người chơi giai đoạn bình yên (nhạc PEACE) thay vì bật cảnh báo ngay
+				if raid_director.state == RaidDirector.State.WARNING:
+					raid_director.state = RaidDirector.State.COOLDOWN
+					raid_director.cooldown_left = maxf(raid_director.cooldown_left, 240.0)
+				elif raid_director.state == RaidDirector.State.COOLDOWN:
+					raid_director.cooldown_left = maxf(raid_director.cooldown_left, 120.0)
 			if st.has("garrison_commander") and st["garrison_commander"] is Dictionary:
 				garrison_commander.load_save_dict(st["garrison_commander"])
 			if _swamp_region != null and st.has("swamp") and st["swamp"] is Dictionary:
@@ -4453,7 +4459,7 @@ func _on_set_squad_role_requested(squad_id: int, new_role: int) -> void:
 	if bool(res.get("ok", false)):
 		sfx.play("advance" if new_role == Squad.Role.EXPEDITION else "retreat")
 		_refresh_tactical_hud_now()
-		_auto_save()
+		_auto_save(true)
 	if hud != null and str(res.get("reason", "")) != "":
 		hud.set_hint(str(res.get("reason", "")))
 
@@ -6344,7 +6350,7 @@ func _apply_all_owned_territory_flattening(dirty_rect: Rect2 = Rect2()) -> void:
 		if dirty_rect.has_area():
 			_tview.rebuild_chunks_in_rect(_tgen, dirty_rect)
 		else:
-			_tview.rebuild(_tgen, -200, 420, -220, 280)
+			_tview.rebuild(_tgen, -200, 520, -320, 280)
 
 	# Clear decorative wild trees/rocks/bushes inside all owned flattened plots
 	for i in range(_env_props.size() - 1, -1, -1):
@@ -6464,11 +6470,6 @@ func _count_clashing_combatants() -> int:
 
 
 func _update_battlefield_audio_mix(delta: float, boss_fight: bool) -> void:
-	var in_swamp := _swamp_region != null and general != null and SwampTerrain.is_world_in_swamp(general.global_position)
-	if in_swamp:
-		sfx.set_swamp_ambient_suppressed(true)
-		sfx.update_battlefield_mix(delta, 0, SoundFX.BgmState.PEACE)
-		return
 	sfx.set_swamp_ambient_suppressed(false)
 	var combatants := _count_clashing_combatants()
 	var raid_spotted := (not alert_system.alerts.is_empty()) or combatants > 0 or _nearest_enemy_dist_to_city(_gather_enemy_dicts()) <= 45.0
