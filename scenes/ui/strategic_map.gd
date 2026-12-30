@@ -114,6 +114,17 @@ class MapCanvas extends Control:
 				elif kind == "croc":
 					best_lbl = "🐊 Cá sấu đầm lầy"
 
+		var village_center := Vector3(180.0, 0.0, -84.0)
+		var village_s := world_to_screen(village_center)
+		if village_s.distance_to(sp) < best_d:
+			best_d = village_s.distance_to(sp)
+			best_lbl = "🏘️ Ngôi làng ven đầm"
+
+		var elder_s := world_to_screen(village_center + Vector3(-4.4, 0.0, 17.8))
+		if elder_s.distance_to(sp) < best_d:
+			best_d = elder_s.distance_to(sp)
+			best_lbl = "👴 Lão làng (Cổng làng)"
+
 		var dock_s := world_to_screen(SwampTerrain.WORLD_DOCK_POS)
 		if dock_s.distance_to(sp) < best_d:
 			best_d = dock_s.distance_to(sp)
@@ -138,12 +149,11 @@ class MapCanvas extends Control:
 
 		# 6. Zone fallback at cursor world position
 		var wp := screen_to_world(sp)
-		if wp.x >= 105.0 and wp.x <= 148.0 and wp.z >= 25.0 and wp.z <= 125.0:
-			return "🎋 Rừng tre (Đất khô, che tầm nhìn cá sấu)"
-		if wp.x >= 215.0 and wp.x <= 258.0 and wp.z >= 30.0 and wp.z <= 115.0:
+		var wz := SwampTerrain.get_world_zone(wp, owner_map._swamp_dam_broken)
+		if wz == SwampTerrain.Zone.ROCKS:
 			return "🪨 Bãi đá (Đất khô, trống trải)"
 		if SwampTerrain.is_world_in_swamp(wp):
-			if SwampTerrain.get_world_zone(wp, owner_map._swamp_dam_broken) == SwampTerrain.Zone.MUD:
+			if wz == SwampTerrain.Zone.MUD or wz == SwampTerrain.Zone.BAMBOO:
 				return "🟤 Đầm bùn (Làm chậm quân ta, tăng tốc cá sấu)"
 			return "🌫️ Vùng Đầm Lầy Cá Sấu"
 		if CityZone.contains(wp):
@@ -218,6 +228,8 @@ class MapCanvas extends Control:
 
 		draw_circle(world_to_screen(SwampTerrain.WORLD_BRIDGE_POS), 5.5, Color(0.75, 0.55, 0.25))
 		draw_circle(world_to_screen(SwampTerrain.WORLD_DOCK_POS), 6.0, Color(0.32, 0.68, 0.52))
+		draw_circle(world_to_screen(Vector3(180.0, 0.0, -84.0)), 6.5, Color(0.82, 0.68, 0.42))
+		draw_circle(world_to_screen(Vector3(175.6, 0.0, -66.2)), 4.5, Color(0.95, 0.85, 0.55))
 		var dam_sp := world_to_screen(SwampTerrain.world_dam_pos())
 		draw_rect(Rect2(dam_sp - Vector2(5, 3), Vector2(10, 6)), Color(0.40, 0.40, 0.40) if owner_map._swamp_dam_broken else Color(0.72, 0.42, 0.18), true)
 		if not owner_map._swamp_carcass_used:

@@ -36,7 +36,11 @@ func _configure_static_env() -> void:
 		sun_light.shadow_normal_bias = 1.35
 	if world_env != null and world_env.environment != null:
 		var e := world_env.environment
-		e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		e.tonemap_mode = theme.tonemap_mode_id as Environment.ToneMapper
+		e.adjustment_enabled = theme.adjust_enabled
+		e.adjustment_saturation = theme.adjust_saturation
+		e.adjustment_contrast = theme.adjust_contrast
+		e.adjustment_brightness = theme.adjust_brightness
 		e.tonemap_exposure = theme.tonemap_exposure
 		e.tonemap_white = theme.tonemap_white
 		e.background_mode = Environment.BG_SKY
@@ -147,8 +151,8 @@ func apply_cycle(time_t: float, force_sky_bake: bool = false, fog_allowed: bool 
 
 	if world_env != null and world_env.environment != null:
 		var e := world_env.environment
-		if e.tonemap_mode != Environment.TONE_MAPPER_FILMIC:
-			e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		if e.tonemap_mode != theme.tonemap_mode_id:
+			e.tonemap_mode = theme.tonemap_mode_id as Environment.ToneMapper
 		if e.ambient_light_source != Environment.AMBIENT_SOURCE_COLOR:
 			e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		if e.reflected_light_source != Environment.REFLECTION_SOURCE_DISABLED:

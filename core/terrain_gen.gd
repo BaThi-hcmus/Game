@@ -109,6 +109,9 @@ func walkable_height_at(x: float, z: float) -> float:
 	# Swamp dock bridge at (170, -41.1)
 	if absf(x - 170.0) <= 3.2 and z >= -48.5 and z <= -34.0:
 		return maxf(h, 0.05)
+	# Tributary stream footbridge at (189, -20)
+	if x >= 182.0 and x <= 196.0 and absf(z - (-20.0)) <= 2.5:
+		return maxf(h, 0.05)
 	# Units wading in water or mossy shallows (below -0.52m) must stay clearly submerged below WATER_Y (-0.62)
 	if height_at(x, z) < -0.52:
 		return minf(h, -1.25)

@@ -390,8 +390,10 @@ func _create_soldier(u: UnitState) -> void:
 	elif u.type == CombatRules.UnitType.CAVALRY:
 		model_path = "res://assets/models/soldier_cavalry.glb"
 	_attach_glb(s, model_path)
-	s.attacked.connect(_on_soldier_attacked)
+	s.attacked.connect(_on_soldier_attacked.bind(s))
 	add_child(s)
+	if _swamp_region != null and _swamp_region.story_state.fang_weapon_owned:
+		_swamp_region.equip_fang_weapon_on_unit(s)
 	var init_idx := _soldier_nodes.size()
 	var init_slot := command_center.garrison_slot_pos(init_idx, u.type, CAMP_CENTER)
 	init_slot.y = _ground_y(init_slot.x, init_slot.z) + 0.2
@@ -527,6 +529,8 @@ func _physics_process(delta: float) -> void:
 		_try_open_nearby_chest()
 	elif Input.is_action_just_released("attack") and get_viewport().gui_get_hovered_control() == null and not general.was_camera_drag and _placing_type == "" and not _edit_mode and not _territory_mode:
 		CombatFX.play_anim(general, "attack", true)
+		CombatFX.spawn_melee_slash(self, general)
+		var allow_dam_gen := army_controller.current_command == CombatRules.Command.ADVANCE
 		var hit_id_atk := general.try_attack(general.facing, _gather_enemy_dicts())
 		sfx.play_3d("sword" if hit_id_atk >= 0 else "sword_swing", general.global_position, 60)
 		if hit_id_atk >= 0:
@@ -540,7 +544,7 @@ func _physics_process(delta: float) -> void:
 				if hit_e.unit_state.is_down():
 					hit_e.visible = false
 					sfx.play_3d("monster_die", hit_e.global_position, 140)
-			elif _swamp_region != null and _swamp_region.has_target(hit_id_atk):
+			elif _swamp_region != null and _swamp_region.has_target(hit_id_atk, allow_dam_gen):
 				_swamp_region.apply_hit(hit_id_atk, General.BASE_DAMAGE, general.global_position, 0)
 	elif Input.is_action_just_pressed("attack") and get_viewport().gui_get_hovered_control() == null and (_territory_mode or _placing_type != "" or _edit_mode):
 		if _territory_mode:
@@ -723,7 +727,7 @@ func _physics_process(delta: float) -> void:
 			var t := s.unit_state.type
 			var idx: int = idx_by_type.get(t, 0)
 			idx_by_type[t] = idx + 1
-			var slot := ArmyController.formation_slot(t, idx, general.global_position, general.move_heading)
+			var slot := _sanitize_expedition_slot(ArmyController.formation_slot(t, idx, general.global_position, general.move_heading), general.global_position)
 			s.step(delta, army_controller.current_command, general.global_position, slot, enemy_dicts, general.unit_state.is_down())
 		elif sq_s != null and sq_s.role == Squad.Role.GARRISON and sq_s.order_type == Squad.OrderType.GUARD_POST and pid > 0 and command_center.posts.has(pid):
 			var pcenter: Vector3 = command_center.posts[pid]["pos"]
@@ -766,7 +770,7 @@ func _physics_process(delta: float) -> void:
 	var gen_moving := Vector2(general.velocity.x, general.velocity.z).length_squared() > 0.1
 	CombatFX.play_anim(general, "walk-loop" if gen_moving else "idle-loop")
 	for s in _soldier_nodes:
-		if s.visible:
+		if s.visible and not s.unit_state.is_down():
 			var smov := Vector2(s.velocity.x, s.velocity.z).length_squared() > 0.1
 			CombatFX.play_anim(s, "walk-loop" if smov else "idle-loop")
 	for camp in _camps:
@@ -823,8 +827,30 @@ func _gather_enemy_dicts() -> Array:
 	if _resizing_gate_bid > 0:
 		_update_resize_gate_preview()
 	if _swamp_region != null:
-		arr.append_array(_swamp_region.gather_enemy_dicts())
+		arr.append_array(_swamp_region.gather_enemy_dicts(army_controller.current_command == CombatRules.Command.ADVANCE))
 	return arr
+
+
+func _sanitize_expedition_slot(slot: Vector3, gpos: Vector3) -> Vector3:
+	var out := slot
+	# Keep formation slots on the same side of the East-West main river as General (prevent slots landing in water/bridge)
+	var rz_g := -30.0 + 12.0 * sin(gpos.x * 0.03)
+	var rz_s := -30.0 + 12.0 * sin(out.x * 0.03)
+	if absf(gpos.z - rz_g) >= 5.2:
+		if gpos.z > rz_g and out.z < rz_s + 5.8:
+			out.z = rz_s + 5.8
+		elif gpos.z < rz_g and out.z > rz_s - 5.8:
+			out.z = rz_s - 5.8
+	# Keep formation slots on the same side of the North-South tributary stream (z in [-41.5, 12.0]) as General
+	if gpos.z >= -41.5 and gpos.z < 12.0:
+		var sx_g := Soldier._stream_center_x(gpos.z)
+		var sx_s := Soldier._stream_center_x(out.z)
+		if absf(gpos.x - sx_g) >= 4.6 and out.z < 12.0:
+			if gpos.x < sx_g and out.x > sx_s - 5.0:
+				out.x = sx_s - 5.0
+			elif gpos.x > sx_g and out.x < sx_s + 5.0:
+				out.x = sx_s + 5.0
+	return out
 
 
 func _gather_player_dicts() -> Array:
@@ -856,29 +882,34 @@ func _gather_player_dicts() -> Array:
 	return arr
 
 
-func _on_soldier_attacked(target_id: int, amount: int) -> void:
+func _on_soldier_attacked(target_id: int, amount: int, attacker_soldier: Soldier = null) -> void:
 	var e := _find_enemy_by_id(target_id)
 	if e == null:
-		if _swamp_region != null and _swamp_region.has_target(target_id):
-			var spos := general.global_position if general != null else Vector3.ZERO
-			var sid := 0
+		var allow_dam_s := army_controller.current_command == CombatRules.Command.ADVANCE
+		if _swamp_region != null and _swamp_region.has_target(target_id, allow_dam_s):
+			var spos := attacker_soldier.global_position if is_instance_valid(attacker_soldier) else (general.global_position if general != null else Vector3.ZERO)
+			var sid := attacker_soldier.unit_state.id if is_instance_valid(attacker_soldier) else 0
 			var tpos := spos
-			for ed in _swamp_region.gather_enemy_dicts():
+			for ed in _swamp_region.gather_enemy_dicts(allow_dam_s):
 				if int(ed.get("id", -1)) == target_id:
 					tpos = ed.get("position", spos)
 					break
-			for s in _soldier_nodes:
-				if s.current_target_id == target_id:
-					spos = s.global_position
-					sid = s.unit_state.id
-					CombatFX.play_anim(s, "attack", true)
-					if s.unit_state.type == CombatRules.UnitType.ARCHER:
-						_spawn_arrow(s.global_position, tpos)
-						sfx.play_3d("bow", s.global_position, 70)
-					else:
-						_play_swing_fx(s)
-						sfx.play_3d("sword", s.global_position, 65)
-					break
+			var s_ref := attacker_soldier
+			if s_ref == null:
+				for s in _soldier_nodes:
+					if s.current_target_id == target_id:
+						s_ref = s
+						spos = s.global_position
+						sid = s.unit_state.id
+						break
+			if is_instance_valid(s_ref):
+				CombatFX.play_anim(s_ref, "attack", true)
+				if s_ref.unit_state.type == CombatRules.UnitType.ARCHER:
+					_spawn_arrow(s_ref.global_position, tpos)
+					sfx.play_3d("bow", s_ref.global_position, 70)
+				else:
+					_play_swing_fx(s_ref)
+					sfx.play_3d("sword", s_ref.global_position, 65)
 			_swamp_region.apply_hit(target_id, amount, spos, sid)
 		return
 	var attacker_pos := general.global_position if general != null else e.global_position
@@ -961,7 +992,7 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 			CombatFX.spawn_hit_sparks(self, s.global_position, Color(1.0, 0.3, 0.2))
 			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 			if s.unit_state.is_down():
-				s.visible = false
+				s.play_death_and_hide()
 			if hud != null:
 				hud.on_army_changed(army)
 			return
@@ -1020,7 +1051,7 @@ func _revive_all_soldiers(force_reposition_all_in_camp: bool = false) -> void:
 			s.global_position = spawn_p
 			s.velocity = Vector3.ZERO
 		gar_i += 1
-		s.visible = true
+		s.reset_death_visual()
 		CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 	if hud != null:
 		hud.on_army_changed(army)
@@ -3975,6 +4006,16 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				garrison_commander.load_save_dict(st["garrison_commander"])
 			if _swamp_region != null and st.has("swamp") and st["swamp"] is Dictionary:
 				_swamp_region.state.load_save_dict(st["swamp"])
+			if _swamp_region != null:
+				if st.has("swamp_story") and st["swamp_story"] is Dictionary:
+					_swamp_region.story_state.load_save_dict(st["swamp_story"])
+				else:
+					_swamp_region.story_state.load_save_dict({
+						"village_met": bool(st.get("village_met", false)),
+						"fang_weapon_owned": bool(st.get("fang_weapon_owned", false)),
+					})
+				if _swamp_region.story_state.fang_weapon_owned:
+					_swamp_region.equip_all_fang_weapons()
 			_sync_commander_visuals()
 			if hud != null:
 				hud.refresh_commander_shop_ui(garrison_commander)
@@ -4057,6 +4098,9 @@ func flush_auto_save_now() -> bool:
 	st["inventory"] = building_inventory.to_save_array()
 	if _swamp_region != null:
 		st["swamp"] = _swamp_region.state.to_save_dict()
+		st["swamp_story"] = _swamp_region.story_state.to_save_dict()
+		st["village_met"] = _swamp_region.story_state.village_met
+		st["fang_weapon_owned"] = _swamp_region.story_state.fang_weapon_owned
 	var write_err := SaveData.write(st, _save_path)
 	if write_err == OK:
 		_save_dirty = false
@@ -5627,9 +5671,13 @@ func _play_hit_fx(node: Node3D, from_pos: Vector3 = Vector3.ZERO) -> void:
 func _play_swing_fx(node: Node3D) -> void:
 	if node == null or not node.is_inside_tree():
 		return
-	var tw := create_tween()
-	tw.tween_property(node, "rotation:x", -0.35, 0.07)
-	tw.tween_property(node, "rotation:x", 0.0, 0.09)
+	CombatFX.spawn_melee_slash(self, node)
+	var arm_r := node.find_child("arm_r", true, false) as Node3D
+	if arm_r != null:
+		var tw := create_tween()
+		tw.tween_property(arm_r, "rotation_degrees:x", -115.0, 0.08)
+		tw.tween_property(arm_r, "rotation_degrees:x", 25.0, 0.09)
+		tw.tween_property(arm_r, "rotation_degrees:x", 0.0, 0.12)
 
 
 func _place_glb(path: String, pos: Vector3) -> Node3D:

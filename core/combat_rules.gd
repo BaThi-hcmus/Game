@@ -199,7 +199,8 @@ static func pick_target(
 static func directional_armor_multiplier(
 	attacker_pos: Vector3, # Tọa độ bên tấn công
 	target_pos: Vector3,   # Tọa độ mục tiêu bị tấn công
-	target_facing: Vector3 # Hướng mặt của mục tiêu đang nhìn
+	target_facing: Vector3, # Hướng mặt của mục tiêu đang nhìn
+	has_fang_weapon: bool = false # Có Nanh Phá Giáp (UC48) hay không
 ) -> float:
 	# Bước 1: Xác định hướng mặt mục tiêu trên mặt phẳng XZ
 	var flat_facing := Vector2(target_facing.x, target_facing.z)
@@ -211,7 +212,7 @@ static func directional_armor_multiplier(
 	# Bước 2: Xác định hướng từ mục tiêu hướng về phía kẻ tấn công
 	var to_attacker := Vector2(attacker_pos.x - target_pos.x, attacker_pos.z - target_pos.z)
 	if to_attacker.length_squared() < 0.00001:
-		return 0.2
+		return 0.7 if has_fang_weapon else 0.2
 	to_attacker = to_attacker.normalized()
 
 	# Bước 3: Tính góc lệch giữa mặt mục tiêu và hướng kẻ tấn công (dùng tích vô hướng và acos)
@@ -220,7 +221,7 @@ static func directional_armor_multiplier(
 	
 	# Bước 4: So sánh góc lệch để phân loại hướng tấn công và trả về hệ số tương ứng
 	if angle_deg <= 60.0 + 0.0001:
-		return 0.2  # Chính diện trước mặt (khiên đỡ): giảm 80% sát thương
+		return 0.7 if has_fang_weapon else 0.2  # Chính diện trước mặt: 0.7 với Nanh Phá Giáp, 0.2 mặc định
 	if angle_deg <= 135.0 + 0.0001:
 		return 1.0  # Bên sườn: nhận 100% sát thương chuẩn
 	return 1.25     # Sau lưng: đánh chí mạng tăng +25% sát thương

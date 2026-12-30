@@ -71,8 +71,5 @@ func test_ac45_2_map_hover_labels_for_world_and_swamp_landmarks() -> void:
 	var lbl_dock := map._canvas.update_hover_at(map._canvas.world_to_screen(SwampTerrain.WORLD_DOCK_POS))
 	assert_true("Bến thuyền" in lbl_dock, "Hovering Dock shows label")
 
-	var lbl_bamboo := map._canvas.update_hover_at(map._canvas.world_to_screen(Vector3(125.0, 0.0, 75.0)))
-	assert_true("Rừng tre" in lbl_bamboo, "Hovering Bamboo zone shows label")
-
-	var lbl_rocks := map._canvas.update_hover_at(map._canvas.world_to_screen(Vector3(235.0, 0.0, 75.0)))
+	var lbl_rocks := map._canvas.update_hover_at(map._canvas.world_to_screen(Vector3(330.0, 0.0, 75.0)))
 	assert_true("Bãi đá" in lbl_rocks, "Hovering Rocks zone shows label")

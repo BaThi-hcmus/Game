@@ -35,8 +35,14 @@ const DAM_TARGET_ID := 9100
 const CARCASS_TARGET_ID := 9101
 const BLACKSMITH_ID := -900
 const VISION_RANGE_M := 12.0
+const BOSS_CLEAVE_RADIUS := 4.2
+const BOSS_KNOCKBACK_DIST := 9.5
+const CROC_REINFORCE_THRESHOLD := 15
+const CROC_REINFORCE_BATCH := 8
+const CROC_REINFORCE_COOLDOWN_S := 4.5
 
 var state: SwampStageState = SwampStageState.new()
+var story_state: SwampStoryState = SwampStoryState.new()
 var _tgen: TerrainGen = null
 var _general: General = null
 var _soldiers_ref: Array = []
@@ -47,6 +53,8 @@ var _hud_ref: HUD = null
 var _cmd_ref: CommandCenter = null
 
 var _crocs: Array[Dictionary] = []
+var _next_croc_id: int = CROC_ID_BASE
+var _reinforce_cd: float = 0.0
 var _blacksmith_node: Node3D = null
 var _dam_node: Node3D = null
 var _dam_broken_node: Node3D = null
@@ -84,6 +92,7 @@ var _sfx_player: AudioStreamPlayer = null
 
 var _village_root: Node3D = null
 var _elder_node: Node3D = null
+var _weapon_crate_node: Node3D = null
 var _farmer_node: Node3D = null
 var _farmer_rod: Node3D = null
 var _farmer_state: int = FarmerGuideState.FISHING
@@ -92,6 +101,10 @@ var _farmer_wait_timer: float = 0.0
 var _farmer_bubble_timer: float = 0.0
 var _farmer_bubble_lbl: Label3D = null
 var _farmer_prompt_btn: Button = null
+var _elder_prompt_btn: Button = null
+var _dialogue_panel: DialoguePanel = null
+var _fang_notice_timer: float = 0.0
+var _fang_notice_lbl: PanelContainer = null
 var _prev_e_down: bool = false
 var _village_chickens: Array[Dictionary] = []
 
@@ -606,6 +619,17 @@ func _build_region_props() -> void:
 	_place_world_glb("res://assets/models/crate.glb", dp + Vector3(3.4, 0.0, -0.2), -0.3, 1.05)
 	_place_world_glb("res://assets/models/signpost.glb", dp + Vector3(3.2, 0.0, 1.8), PI, 1.15)
 
+	# 1b. Cầu gỗ nhỏ bắc qua con suối nhánh tại (189, -20) nối Bến thuyền vào Đầm Lầy
+	var sb_pack := load("res://assets/models/bridge_wood.glb") as PackedScene
+	if sb_pack != null:
+		var sb_node := sb_pack.instantiate() as Node3D
+		if sb_node != null:
+			sb_node.name = "SwampStreamFootbridge"
+			_mat_lib.reskin_node_tree(sb_node, "res://assets/models/bridge_wood.glb")
+			sb_node.position = Vector3(189.0, -0.22, -20.0)
+			sb_node.scale = Vector3(2.2, 1.35, 1.8)
+			add_child(sb_node)
+
 	# 2. Đập gỗ mục dùng dam_wood.glb (và dam_wood_broken.glb khi vỡ) chắn ngang dòng sông nhỏ
 	var dam_wp := SwampTerrain.world_dam_pos()
 	_dam_node = _place_world_glb(DAM_MODEL, dam_wp, 0.0, 1.8, "SwampRottenDam", 0.35)
@@ -715,6 +739,8 @@ func _spawn_crocodiles() -> void:
 	var gb := SwampTerrain.WORLD_CENTER + Vector3(24.0, 0.0, 12.0)
 	var gc := SwampTerrain.WORLD_CENTER + Vector3(45.0, 0.0, 38.0)
 	var gd := SwampTerrain.WORLD_CENTER + Vector3(42.0, 0.0, -40.0)
+	var ge := SwampTerrain.WORLD_CENTER + Vector3(-32.0, 0.0, -56.0)
+	var gf := SwampTerrain.WORLD_CENTER + Vector3(12.0, 0.0, -52.0)
 	for offset in [Vector3(-4.0, 0, -4.0), Vector3(4.0, 0, -4.0), Vector3(-4.0, 0, 4.0), Vector3(4.0, 0, 4.0)]:
 		_spawn_one_croc(cid, 0, ga + (offset as Vector3), false)
 		cid += 1
@@ -724,7 +750,11 @@ func _spawn_crocodiles() -> void:
 		cid += 1
 		_spawn_one_croc(cid, 4, gd + (offset as Vector3), false)
 		cid += 1
-	# Cá sấu nằm phơi nắng trên bờ & trên các đảo
+		_spawn_one_croc(cid, 6, ge + (offset as Vector3), false)
+		cid += 1
+		_spawn_one_croc(cid, 7, gf + (offset as Vector3), false)
+		cid += 1
+	# Cá sấu nằm phơi nắng trên bờ & phục kích quanh các đảo + lối rút
 	var shore_crocs := [
 		Vector3(198.0, 0.0, 72.0),
 		Vector3(282.0, 0.0, 62.0),
@@ -732,22 +762,32 @@ func _spawn_crocodiles() -> void:
 		Vector3(280.0, 0.0, 152.0),
 		Vector3(206.0, 0.0, 144.0),
 		Vector3(236.0, 0.0, 52.0),
+		Vector3(222.0, 0.0, 76.0),
+		Vector3(256.0, 0.0, 122.0),
+		Vector3(210.0, 0.0, 38.0),
+		Vector3(196.0, 0.0, 24.0),
 	]
 	for sp in shore_crocs:
 		_spawn_one_croc(cid, 5, sp, false)
 		cid += 1
 	# Boss Cá sấu chúa luôn đặt cuối cùng để giữ hợp đồng _crocs.back()
 	_spawn_one_croc(cid, 2, SwampTerrain.WORLD_BOSS_POS, true)
+	_next_croc_id = cid + 1
 
 
-func _spawn_one_croc(cid: int, gid: int, world_pos: Vector3, is_boss: bool) -> void:
+func _spawn_one_croc(cid: int, gid: int, world_pos: Vector3, is_boss: bool, is_reinforcement: bool = false) -> Dictionary:
 	var ai := CrocodileAI.new(cid, gid, world_pos, is_boss, true)
 	var path := CROC_KING_MODEL if is_boss else CROC_MODEL
 	var node := _place_world_glb(path, world_pos, 0.0, 1.35 if is_boss else 1.05, "SwampCroc_%d" % cid)
 	if node != null:
 		CombatFX.play_anim(node, "sleep" if is_boss else "idle", true)
 		CombatFX.update_overhead_hp(node, ai.hp, ai.max_hp)
-	_crocs.append({"ai": ai, "node": node, "atk_cd": 0.0, "die_played": false, "in_vision": false})
+	var entry := {"ai": ai, "node": node, "atk_cd": 0.0, "die_played": false, "in_vision": false, "is_reinforcement": is_reinforcement}
+	if is_reinforcement and not _crocs.is_empty():
+		_crocs.insert(maxi(0, _crocs.size() - 1), entry)
+	else:
+		_crocs.append(entry)
+	return entry
 
 
 func _make_vignette_texture() -> ImageTexture:
@@ -821,7 +861,7 @@ func _build_hud_banner(p_hud: Control) -> void:
 	sc_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sc_body.add_theme_font_size_override("font_size", 14)
 	sc_body.add_theme_color_override("font_color", Color(0.88, 0.92, 0.86))
-	sc_body.text = "Thợ rèn của làng đang kẹt trên gò đất giữa đầm. Hãy đưa ông ấy về Bến thuyền an toàn.\n\nManh mối trinh sát thu được:\n• “Da đầu chúng chém mẻ cả rìu.”\n• “Chúng bu quanh đống xác thú phía tây.”\n• “Con đập kia mục lắm rồi.”"
+	sc_body.text = "Thợ rèn của làng đang kẹt trên gò đất giữa đầm. Hãy đưa ông ấy về Bến thuyền an toàn.\n\nManh mối trinh sát thu được:\n• “Da đầu chúng chém mẻ cả rìu.”\n• “Con đập kia mục lắm rồi.”"
 	var sc_btns := HBoxContainer.new()
 	sc_btns.add_theme_constant_override("separation", 10)
 	var btn_map := Button.new()
@@ -909,9 +949,17 @@ func reset_stage_for_replay(force_allow: bool = false) -> bool:
 	for bub in _mud_bubbles:
 		if is_instance_valid(bub):
 			bub.emitting = true
+	_reinforce_cd = 0.0
+	for idx in range(_crocs.size() - 1, -1, -1):
+		if bool(_crocs[idx].get("is_reinforcement", false)):
+			var rnode := _crocs[idx].get("node") as Node3D
+			if rnode != null and is_instance_valid(rnode):
+				rnode.queue_free()
+			_crocs.remove_at(idx)
 	for c in _crocs:
 		var ai: CrocodileAI = c["ai"]
 		ai.hp = ai.max_hp
+		ai.enraged = false
 		ai.position = ai.home_pos
 		ai.last_seen_pos = ai.home_pos
 		ai.ever_seen = false
@@ -942,9 +990,9 @@ func open_scouting_briefing() -> void:
 		state.phase = SwampStageState.Phase.SCOUTING
 
 
-func has_target(tid: int) -> bool:
-	if tid == DAM_TARGET_ID and not state.dam_broken:
-		return true
+func has_target(tid: int, allow_dam: bool = true) -> bool:
+	if tid == DAM_TARGET_ID:
+		return allow_dam and not state.dam_broken
 	for c in _crocs:
 		var ai: CrocodileAI = c["ai"]
 		if ai.id == tid and ai.state != CrocodileAI.State.DEAD:
@@ -952,7 +1000,7 @@ func has_target(tid: int) -> bool:
 	return false
 
 
-func gather_enemy_dicts() -> Array:
+func gather_enemy_dicts(allow_dam: bool = true) -> Array:
 	var arr: Array = []
 	for c in _crocs:
 		var ai: CrocodileAI = c["ai"]
@@ -969,7 +1017,7 @@ func gather_enemy_dicts() -> Array:
 			"is_raider": false,
 			"power": 40 if ai.is_boss else 12,
 		})
-	if not state.dam_broken:
+	if allow_dam and not state.dam_broken:
 		var dwp := SwampTerrain.world_dam_pos()
 		dwp.y = _ground_y(dwp.x, dwp.z)
 		arr.append({
@@ -999,6 +1047,8 @@ func apply_hit(target_id: int, base_dmg: int, attacker_world_pos: Vector3, attac
 					_dam_broken_node.visible = true
 				for c in _crocs:
 					var ai: CrocodileAI = c["ai"]
+					if ai.state != CrocodileAI.State.DEAD:
+						ai.enraged = true
 					if ai.is_boss:
 						ai.wake_boss()
 						ai.state = CrocodileAI.State.CHASE
@@ -1009,7 +1059,7 @@ func apply_hit(target_id: int, base_dmg: int, attacker_world_pos: Vector3, attac
 		var ai: CrocodileAI = c["ai"]
 		if ai.id != target_id or ai.state == CrocodileAI.State.DEAD:
 			continue
-		var dir_mult := CombatRules.directional_armor_multiplier(attacker_world_pos, ai.position, ai.facing)
+		var dir_mult := CombatRules.directional_armor_multiplier(attacker_world_pos, ai.position, ai.facing, story_state.fang_weapon_owned)
 		state.record_hit_direction(dir_mult)
 		var final_dmg := maxi(1, int(floor(float(base_dmg) * dir_mult + 0.5)))
 		ai.on_damaged(final_dmg, attacker_id)
@@ -1066,8 +1116,19 @@ func _process(delta: float) -> void:
 		open_scouting_briefing()
 	_was_in_swamp = gen_in_swamp
 
+	if _fang_notice_timer > 0.0:
+		_fang_notice_timer -= delta
+		if _fang_notice_timer <= 0.0 and _fang_notice_lbl != null:
+			_fang_notice_lbl.visible = false
+
 	_update_farmer(delta)
 	_update_chickens(delta)
+
+	if is_dialogue_open() and _general != null:
+		_general.velocity = Vector3.ZERO
+		for s in _soldiers_ref:
+			if is_instance_valid(s):
+				s.velocity = Vector3.ZERO
 
 	if _vignette_rect != null:
 		_vignette_rect.visible = false
@@ -1121,7 +1182,7 @@ func _process(delta: float) -> void:
 	var gpos := _general.global_position
 	state.general_hp = _general.unit_state.hp
 	candidates.append({"id": 0, "hp": state.general_hp, "position": gpos, "last_attack_age_s": float(_unit_attack_ages.get(0, 99.0))})
-	if state.blacksmith_hp > 0:
+	if state.blacksmith_hp > 0 and state.escort_squad_id >= 0:
 		candidates.append({"id": BLACKSMITH_ID, "hp": state.blacksmith_hp, "position": state.blacksmith_pos, "last_attack_age_s": 99.0})
 	var carcass_wp := SwampTerrain.WORLD_CARCASS_POS
 	var nearest_carcass_dist := Vector2(gpos.x - carcass_wp.x, gpos.z - carcass_wp.z).length()
@@ -1157,20 +1218,21 @@ func _process(delta: float) -> void:
 			var to_leader := leader_wp - state.blacksmith_pos
 			to_leader.y = 0.0
 			if to_leader.length() > 2.2:
-				var b_spd := 3.0 * SwampTerrain.world_speed_multiplier(CombatRules.UnitType.NONE, state.blacksmith_pos, state.mud_drained)
+				var b_spd := 4.8 * SwampTerrain.world_speed_multiplier(CombatRules.UnitType.NONE, state.blacksmith_pos, state.mud_drained)
 				state.blacksmith_pos += to_leader.normalized() * b_spd * delta
 				var bwp := Vector3(state.blacksmith_pos.x, _ground_y(state.blacksmith_pos.x, state.blacksmith_pos.z), state.blacksmith_pos.z)
 				_blacksmith_node.global_position = bwp
 				var lwp := Vector3(leader_wp.x, bwp.y, leader_wp.z)
 				if bwp.distance_to(lwp) > 0.1:
 					_blacksmith_node.look_at(lwp, Vector3.UP)
-				CombatFX.play_anim(_blacksmith_node, "work")
+				CombatFX.play_anim(_blacksmith_node, "walk")
 			else:
 				CombatFX.play_anim(_blacksmith_node, "idle")
 		else:
 			CombatFX.play_anim(_blacksmith_node, "idle")
 
-	# Step crocodiles with pack alert sync & real animations
+	# Step crocodiles with pack alert sync, reinforcement waves & real animations
+	check_and_spawn_reinforcements(delta, gen_in_swamp and gpos.z >= 12.0)
 	for c in _crocs:
 		var ai: CrocodileAI = c["ai"]
 		if ai.state == CrocodileAI.State.DEAD:
@@ -1188,7 +1250,7 @@ func _process(delta: float) -> void:
 		var moving := false
 		var move_target := ai.position
 		var c_spd := ai.current_speed(state.mud_drained)
-		if ai.state == CrocodileAI.State.CHASE and ai.target_id >= 0:
+		if ai.state == CrocodileAI.State.CHASE and ai.target_id != -1:
 			for cand in candidates:
 				if int(cand["id"]) == ai.target_id:
 					move_target = cand["position"]
@@ -1200,14 +1262,17 @@ func _process(delta: float) -> void:
 				moving = true
 				ai.turn_towards(diff, delta)
 				var next_p := ai.position + ai.facing * c_spd * delta
-				if SwampTerrain.get_world_zone(next_p, state.mud_drained) != SwampTerrain.Zone.DOCK:
+				if SwampTerrain.get_world_zone(next_p, state.mud_drained) != SwampTerrain.Zone.DOCK and SwampTerrain.is_world_in_swamp(next_p) and next_p.z >= 8.0:
 					ai.position = next_p
 			elif float(c["atk_cd"]) <= 0.0:
 				ai.turn_towards(diff, delta)
 				c["atk_cd"] = ai.cooldown_s
 				if cnode != null:
 					CombatFX.play_anim(cnode, "attack", true)
-				_deal_croc_damage(ai.target_id, ai.damage)
+				if ai.is_boss:
+					_execute_boss_slam_attack(ai)
+				else:
+					_deal_croc_damage(ai.target_id, ai.damage)
 		elif ai.state == CrocodileAI.State.RETURNING:
 			var to_home := ai.home_pos - ai.position
 			to_home.y = 0.0
@@ -1251,7 +1316,7 @@ func _process(delta: float) -> void:
 			if unit_in_12m:
 				ai.ever_seen = true
 				ai.last_seen_pos = ai.position
-			cnode.visible = (not gen_in_swamp) or unit_in_12m
+			cnode.visible = true
 			if ai.state == CrocodileAI.State.SLEEPING:
 				CombatFX.play_anim(cnode, "sleep")
 			else:
@@ -1301,12 +1366,13 @@ func _refresh_end_modal() -> void:
 	if state.result == SwampStageState.Result.VICTORY:
 		_end_title_lbl.text = "🎉 CHIẾN THẮNG ĐẦM LẦY!"
 		_end_title_lbl.add_theme_color_override("font_color", Color(0.98, 0.88, 0.36))
-		_end_body_lbl.text = "Đạt: %d / 3 ⭐  •  Mất lính: %d  •  Cá chúa: %s\nThưởng: +%d Thỏi sắt vào kho\nHồi ải: %ds" % [
+		_end_body_lbl.text = "Đạt: %d / 3 ⭐  •  Mất lính: %d  •  Cá chúa: %s\nThưởng: +%d Thỏi sắt vào kho\nHồi ải: %ds%s" % [
 			state.compute_stars(),
 			state.soldiers_lost,
 			"Đã hạ" if state.boss_killed else "Chưa hạ",
 			state.reward_iron_granted,
 			int(ceil(state.cooldown_remaining_s)),
+			"\n“Các cậu làm được rồi. Cả làng cảm ơn.”" if story_state.fang_weapon_owned else "",
 		]
 		_end_replay_btn.disabled = not state.can_replay()
 		_end_replay_btn.text = "🔄 Chơi lại" if state.can_replay() else ("⏳ Hồi ải (%ds)" % int(ceil(state.cooldown_remaining_s)))
@@ -1338,13 +1404,93 @@ func _refresh_hud_banner(gen_in_swamp: bool) -> void:
 			alert_txt = " | Im lặng chết chóc..."
 		elif audio_state.mode == SwampAudioState.Mode.ALERT:
 			alert_txt = " | ⚠️ BỊ TRUY ĐUỔI!"
-		var dam_txt := "Đã cạn" if state.mud_drained else ("Đang rút %.0fs" % state.dam_drain_timer if state.dam_broken else "Đập %d HP" % state.dam_hp)
-		_hud_lbl.text = " Đầm Lầy | Thợ rèn: %d HP | %s | Bùn: %s%s " % [
+		var dam_txt := "Đã cạn (CÁ SẤU NỔI ĐIÊN!)" if state.mud_drained else ("Đang rút %.0fs — CÁ SẤU NỔI ĐIÊN!" % state.dam_drain_timer if state.dam_broken else "Đập %d HP" % state.dam_hp)
+		_hud_lbl.text = " Đầm Lầy | Thợ rèn: %d HP | Cá sấu: %d | %s | Bùn: %s%s " % [
 			state.blacksmith_hp,
+			living_regular_croc_count(),
 			dam_txt,
 			"Khô" if state.mud_drained else "Lầy",
 			alert_txt,
 		]
+
+
+func living_regular_croc_count() -> int:
+	var cnt := 0
+	for c in _crocs:
+		var ai: CrocodileAI = c["ai"]
+		if not ai.is_boss and ai.state != CrocodileAI.State.DEAD:
+			cnt += 1
+	return cnt
+
+
+func check_and_spawn_reinforcements(delta: float, active_in_swamp: bool) -> int:
+	if _reinforce_cd > 0.0:
+		_reinforce_cd = maxf(0.0, _reinforce_cd - delta)
+	if not active_in_swamp or state.result != SwampStageState.Result.ONGOING or _reinforce_cd > 0.0:
+		return 0
+	if living_regular_croc_count() >= CROC_REINFORCE_THRESHOLD:
+		return 0
+	_reinforce_cd = CROC_REINFORCE_COOLDOWN_S
+	var spawn_spots := [
+		Vector3(186.0, 0.0, 48.0),
+		Vector3(212.0, 0.0, 168.0),
+		Vector3(276.0, 0.0, 174.0),
+		Vector3(316.0, 0.0, 92.0),
+		Vector3(294.0, 0.0, 36.0),
+		Vector3(244.0, 0.0, 28.0),
+		Vector3(178.0, 0.0, 118.0),
+		Vector3(308.0, 0.0, 148.0),
+	]
+	var gpos := _general.global_position if _general != null else SwampTerrain.WORLD_CENTER
+	var spawned := 0
+	for i in range(CROC_REINFORCE_BATCH):
+		var sp: Vector3 = spawn_spots[i % spawn_spots.size()]
+		if Vector2(sp.x - gpos.x, sp.z - gpos.z).length() < 18.0:
+			sp = spawn_spots[(i + 4) % spawn_spots.size()]
+		var jitter := Vector3(float((i % 3) - 1) * 2.8, 0.0, float((i / 3) - 1) * 2.8)
+		var wp := sp + jitter
+		var entry := _spawn_one_croc(_next_croc_id, 90 + (i % 2), wp, false, true)
+		_next_croc_id += 1
+		var ai: CrocodileAI = entry["ai"]
+		ai.enraged = state.dam_broken
+		ai.state = CrocodileAI.State.CHASE
+		ai.target_id = 0
+		ai.target_lock_timer = CrocodileAI.TARGET_LOCK_S
+		if is_inside_tree():
+			_spawn_water_splash(Vector3(wp.x, _ground_y(wp.x, wp.z), wp.z))
+		spawned += 1
+	return spawned
+
+
+func _execute_boss_slam_attack(boss_ai: CrocodileAI) -> void:
+	_deal_croc_damage(boss_ai.target_id, boss_ai.damage)
+	var bpos := boss_ai.position
+	if is_inside_tree():
+		_spawn_water_splash(Vector3(bpos.x, _ground_y(bpos.x, bpos.z), bpos.z))
+	var splash_dmg := maxi(1, int(round(float(boss_ai.damage) * 0.45)))
+	if _general != null and not _general.unit_state.is_down():
+		var gp := _general.global_position
+		var dg := Vector2(gp.x - bpos.x, gp.z - bpos.z).length()
+		if dg <= BOSS_CLEAVE_RADIUS or boss_ai.target_id == 0:
+			if boss_ai.target_id != 0:
+				_deal_croc_damage(0, splash_dmg)
+			var kdir_g := Vector3(gp.x - bpos.x, 0.0, gp.z - bpos.z)
+			if kdir_g.length_squared() < 0.001:
+				kdir_g = boss_ai.facing
+			_general.apply_knockback(kdir_g, 7.5, 0.36)
+	for s in _soldiers_ref:
+		if not is_instance_valid(s) or not s.visible or s.unit_state.is_down():
+			continue
+		var sp: Vector3 = s.global_position
+		var ds := Vector2(sp.x - bpos.x, sp.z - bpos.z).length()
+		if ds <= BOSS_CLEAVE_RADIUS or int(s.unit_state.id) == boss_ai.target_id:
+			if int(s.unit_state.id) != boss_ai.target_id:
+				_deal_croc_damage(int(s.unit_state.id), splash_dmg)
+			if not s.unit_state.is_down():
+				var kdir := Vector3(sp.x - bpos.x, 0.0, sp.z - bpos.z)
+				if kdir.length_squared() < 0.001:
+					kdir = boss_ai.facing
+				(s as Soldier).apply_knockback(kdir, BOSS_KNOCKBACK_DIST, 0.38)
 
 
 func _deal_croc_damage(target_id: int, dmg: int) -> void:
@@ -1363,6 +1509,8 @@ func _deal_croc_damage(target_id: int, dmg: int) -> void:
 			s.unit_state.take_damage(dmg)
 			CombatFX.spawn_damage_number(self, s.global_position, dmg, Color(1.0, 0.25, 0.25))
 			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
+			if s.unit_state.is_down():
+				s.play_death_and_hide()
 			return
 
 
@@ -1423,6 +1571,8 @@ func _build_village() -> void:
 		if model_name == "village_elder":
 			_elder_node = inst
 			CombatFX.play_anim(inst, "sit_idle", true)
+		elif model_name == "weapon_crate":
+			_weapon_crate_node = inst
 		elif model_name == "chicken":
 			CombatFX.play_anim(inst, "peck", true)
 			_village_chickens.append({
@@ -2031,6 +2181,10 @@ func _walkable_y(x: float, z: float) -> float:
 	return 0.0
 
 
+func is_dialogue_open() -> bool:
+	return _dialogue_panel != null and _dialogue_panel.visible
+
+
 func _build_farmer_prompt(p_hud: Control) -> void:
 	if p_hud == null:
 		return
@@ -2046,16 +2200,228 @@ func _build_farmer_prompt(p_hud: Control) -> void:
 	_farmer_prompt_btn.pressed.connect(_on_farmer_prompt_pressed)
 	p_hud.add_child(_farmer_prompt_btn)
 
+	_elder_prompt_btn = Button.new()
+	_elder_prompt_btn.name = "SwampElderPrompt"
+	_elder_prompt_btn.text = "👴 Hỏi Lão làng [E]"
+	_elder_prompt_btn.visible = false
+	_elder_prompt_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_elder_prompt_btn.offset_left = -125.0
+	_elder_prompt_btn.offset_right = 125.0
+	_elder_prompt_btn.offset_top = -145.0
+	_elder_prompt_btn.offset_bottom = -105.0
+	_elder_prompt_btn.pressed.connect(_on_elder_prompt_pressed)
+	p_hud.add_child(_elder_prompt_btn)
+
+	_dialogue_panel = DialoguePanel.new()
+	_dialogue_panel.quest_accepted.connect(_on_quest_accepted)
+	_dialogue_panel.quest_declined.connect(_on_quest_declined)
+	p_hud.add_child(_dialogue_panel)
+
+	_fang_notice_lbl = PanelContainer.new()
+	_fang_notice_lbl.name = "FangWeaponNotice"
+	_fang_notice_lbl.visible = false
+	_fang_notice_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_fang_notice_lbl.offset_left = -290.0
+	_fang_notice_lbl.offset_right = 290.0
+	_fang_notice_lbl.offset_top = 86.0
+	_fang_notice_lbl.offset_bottom = 142.0
+	_fang_notice_lbl.add_theme_stylebox_override("panel", UITheme.make_modal_style(Color(0.08, 0.14, 0.09, 0.96), Color(0.92, 0.78, 0.34, 0.96), 14, 10))
+	var nl := Label.new()
+	nl.text = "🗡️ Bạn đã sở hữu Nanh Phá Giáp: đòn đánh vào đầu cá sấu gây 70% sát thương thay vì 20%."
+	nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	nl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nl.add_theme_font_size_override("font_size", 14)
+	nl.add_theme_color_override("font_color", Color(0.98, 0.92, 0.62))
+	_fang_notice_lbl.add_child(nl)
+	p_hud.add_child(_fang_notice_lbl)
+
 
 func _on_farmer_prompt_pressed() -> void:
+	if _farmer_state != FarmerGuideState.FISHING or is_dialogue_open():
+		return
+	if _dialogue_panel != null:
+		_dialogue_panel.open_custom(
+			"farmer",
+			"🎣 Người Nông Dân",
+			VILLAGE_MODELS + "farmer.glb",
+			["Bạn muốn giải cứu ông thợ rèn trong đầm cá sấu sao? Tôi biết một người có kinh nghiệm. Hãy đi theo tôi."],
+			"🚶 Đi theo người nông dân",
+			"Để sau"
+		)
+
+
+func _start_farmer_guiding() -> void:
 	if _farmer_state != FarmerGuideState.FISHING:
+		return
+	if not story_state.start_guiding():
 		return
 	_pose_farmer_fishing(false)
 	_farmer_state = FarmerGuideState.GUIDING
 	_farmer_wp_idx = 0
 	_farmer_wait_timer = 0.0
-	_show_farmer_bubble("Bạn muốn giải cứu ông thợ rèn sao? Tôi biết một người có kinh nghiệm. Hãy đi theo tôi.", 4.0)
 	CombatFX.play_anim(_farmer_node, "walk", true)
+
+
+func _on_elder_prompt_pressed() -> void:
+	if story_state.state != SwampStoryState.State.DECLINED:
+		return
+	story_state.arrive_at_elder()
+	if _dialogue_panel != null:
+		_dialogue_panel.open(true)
+
+
+func _on_quest_accepted() -> void:
+	if _dialogue_panel != null and _dialogue_panel.current_mode() == "farmer":
+		_start_farmer_guiding()
+		return
+	story_state.accept_quest()
+	if _weapon_crate_node != null:
+		CombatFX.play_anim(_weapon_crate_node, "open", true)
+	equip_all_fang_weapons()
+	_spawn_fang_summon_fx()
+	if _fang_notice_lbl != null:
+		_fang_notice_lbl.visible = true
+		_fang_notice_timer = 6.0
+
+
+func _spawn_fang_summon_fx() -> void:
+	if _general == null:
+		return
+	var targets: Array[Node3D] = [_general]
+	for s in _soldiers_ref:
+		if is_instance_valid(s) and s.visible and not s.unit_state.is_down():
+			targets.append(s)
+	for t in targets:
+		var fx := Node3D.new()
+		fx.position = t.global_position + Vector3(0.0, 0.15, 0.0)
+		add_child(fx)
+		var ring := MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = 0.85
+		rm.bottom_radius = 0.85
+		rm.height = 0.06
+		ring.mesh = rm
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(0.70, 0.92, 1.0, 0.78)
+		rmat.emission_enabled = true
+		rmat.emission = Color(0.55, 0.88, 1.0)
+		rmat.emission_energy_multiplier = 2.4
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring.material_override = rmat
+		fx.add_child(ring)
+
+		var p := CPUParticles3D.new()
+		p.amount = 18
+		p.lifetime = 1.1
+		p.one_shot = true
+		p.explosiveness = 0.9
+		p.direction = Vector3(0, 1, 0)
+		p.spread = 28.0
+		p.initial_velocity_min = 2.2
+		p.initial_velocity_max = 4.2
+		p.gravity = Vector3.ZERO
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.11, 0.22, 0.11)
+		p.mesh = pm
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.78, 0.95, 1.0)
+		pmat.emission_enabled = true
+		pmat.emission = Color(0.60, 0.90, 1.0)
+		pmat.emission_energy_multiplier = 2.5
+		p.material_override = pmat
+		p.emitting = true
+		fx.add_child(p)
+
+		var tw := create_tween()
+		tw.tween_property(ring, "scale", Vector3(2.2, 1.0, 2.2), 0.75)
+		tw.parallel().tween_property(rmat, "albedo_color:a", 0.0, 0.75)
+		tw.tween_interval(0.5)
+		tw.tween_callback(fx.queue_free)
+
+
+func _on_quest_declined() -> void:
+	if _dialogue_panel != null and _dialogue_panel.current_mode() == "farmer":
+		return
+	story_state.decline_quest()
+
+
+func equip_all_fang_weapons() -> void:
+	if _general != null:
+		equip_fang_weapon_on_unit(_general)
+	for s in _soldiers_ref:
+		if is_instance_valid(s):
+			equip_fang_weapon_on_unit(s)
+
+
+func equip_fang_weapon_on_unit(unit: Node3D) -> void:
+	if unit == null or unit.find_child("FangWeaponMesh", true, false) != null:
+		return
+	var arm_r := unit.find_child("arm_r", true, false) as Node3D
+	if arm_r == null:
+		return
+	var w_name := "fang_spear.glb"
+	if unit is Soldier and (unit as Soldier).unit_state != null:
+		var ut := (unit as Soldier).unit_state.type
+		if ut == CombatRules.UnitType.CAVALRY:
+			w_name = "fang_lance.glb"
+		elif ut == CombatRules.UnitType.ARCHER:
+			w_name = "fang_arrow.glb"
+	var path := VILLAGE_MODELS + w_name
+	if not ResourceLoader.exists(path):
+		return
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return
+	var w_inst := packed.instantiate() as Node3D
+	if w_inst == null:
+		return
+	w_inst.name = "FangWeaponMesh"
+	w_inst.position = Vector3(0.0, -0.45, -0.18)
+	_apply_fang_glow(w_inst)
+	var aura := CPUParticles3D.new()
+	aura.name = "FangAuraSmoke"
+	aura.position = Vector3(0.0, 0.0, -0.65)
+	aura.amount = 10
+	aura.lifetime = 0.9
+	aura.direction = Vector3(0, 1, 0)
+	aura.spread = 35.0
+	aura.initial_velocity_min = 0.35
+	aura.initial_velocity_max = 0.75
+	aura.gravity = Vector3.ZERO
+	var sm := SphereMesh.new()
+	sm.radius = 0.075
+	sm.height = 0.15
+	sm.radial_segments = 5
+	sm.rings = 3
+	aura.mesh = sm
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.75, 0.94, 1.0, 0.55)
+	smat.emission_enabled = true
+	smat.emission = Color(0.55, 0.88, 1.0)
+	smat.emission_energy_multiplier = 1.8
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	aura.material_override = smat
+	aura.emitting = true
+	w_inst.add_child(aura)
+	arm_r.add_child(w_inst)
+
+
+func _apply_fang_glow(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var cur := mi.get_surface_override_material(si)
+				if cur == null:
+					cur = mi.mesh.surface_get_material(si)
+				if cur is StandardMaterial3D:
+					var dup := (cur as StandardMaterial3D).duplicate() as StandardMaterial3D
+					dup.emission_enabled = true
+					dup.emission = Color(0.55, 0.86, 1.0)
+					dup.emission_energy_multiplier = 1.45
+					mi.set_surface_override_material(si, dup)
+	for ch in node.get_children():
+		_apply_fang_glow(ch)
 
 
 func _show_farmer_bubble(msg: String, duration: float) -> void:
@@ -2081,12 +2447,21 @@ func _update_farmer(delta: float) -> void:
 	var gpos := _general.global_position
 	var fpos := _farmer_node.global_position
 	var dist_to_gen := Vector2(gpos.x - fpos.x, gpos.z - fpos.z).length()
+	var dist_to_elder := INF
+	if _elder_node != null:
+		dist_to_elder = Vector2(gpos.x - _elder_node.global_position.x, gpos.z - _elder_node.global_position.z).length()
 
 	if _farmer_prompt_btn != null:
-		_farmer_prompt_btn.visible = (_farmer_state == FarmerGuideState.FISHING and dist_to_gen <= 4.0)
+		_farmer_prompt_btn.visible = (_farmer_state == FarmerGuideState.FISHING and story_state.can_ask_farmer(dist_to_gen) and not is_dialogue_open())
+	if _elder_prompt_btn != null:
+		_elder_prompt_btn.visible = (story_state.can_ask_elder_again(dist_to_elder) and not is_dialogue_open())
+
+	if story_state.can_ask_elder_again(dist_to_elder) and e_just and not is_dialogue_open():
+		_on_elder_prompt_pressed()
+		return
 
 	if _farmer_state == FarmerGuideState.FISHING:
-		if dist_to_gen <= 4.0 and e_just:
+		if story_state.can_ask_farmer(dist_to_gen) and e_just and not is_dialogue_open():
 			_on_farmer_prompt_pressed()
 		return
 
@@ -2101,7 +2476,8 @@ func _update_farmer(delta: float) -> void:
 	]
 
 	if _farmer_state == FarmerGuideState.GUIDING:
-		if dist_to_gen > 12.0:
+		var act := story_state.step_guiding(delta, dist_to_gen)
+		if act == "wait":
 			_farmer_state = FarmerGuideState.WAITING
 			_farmer_wait_timer = 0.0
 			CombatFX.play_anim(_farmer_node, "wave", true)
@@ -2119,6 +2495,9 @@ func _update_farmer(delta: float) -> void:
 					if to_e.length() > 0.05:
 						_farmer_node.rotation.y = atan2(-to_e.x, -to_e.y)
 				_show_farmer_bubble("Thưa cụ, những người này muốn vào cứu ông thợ rèn ạ.", 3.5)
+				story_state.arrive_at_elder()
+				if _dialogue_panel != null:
+					_dialogue_panel.open(false)
 			return
 		var dir := to_wp.normalized()
 		var nx := fpos.x + dir.x * 4.0 * delta
@@ -2130,12 +2509,12 @@ func _update_farmer(delta: float) -> void:
 		var to_g := Vector2(gpos.x - fpos.x, gpos.z - fpos.z)
 		if to_g.length() > 0.05:
 			_farmer_node.rotation.y = atan2(-to_g.x, -to_g.y)
-		if dist_to_gen <= 12.0:
+		var act := story_state.step_guiding(delta, dist_to_gen)
+		if act == "walk":
 			_farmer_state = FarmerGuideState.GUIDING
 			CombatFX.play_anim(_farmer_node, "walk", true)
 			return
-		_farmer_wait_timer += delta
-		if _farmer_wait_timer >= 10.0:
+		if act == "return_home":
 			_farmer_state = FarmerGuideState.RETURNING
 			CombatFX.play_anim(_farmer_node, "walk", true)
 	elif _farmer_state == FarmerGuideState.RETURNING:

@@ -44,6 +44,9 @@ func setup(
 		"res://assets/models/deco_stump.glb": true,
 		"res://assets/models/reeds.glb": true,
 		"res://assets/models/river_rock.glb": true,
+		"res://assets/models/rock_boulder_v1.glb": true,
+		"res://assets/models/rock_boulder_v2.glb": true,
+		"res://assets/models/rock_boulder_v3.glb": true,
 	}
 
 	var cluster_noise := FastNoiseLite.new()
@@ -77,6 +80,55 @@ func setup(
 		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * sc), Vector3(wx, wy - 0.05, wz))
 		var mpath: String = pine_models[rng.randi() % pine_models.size()]
 		_add_to_bucket(buckets, mpath, xf, BaseGrid.world_to_cell(Vector3(wx, 0.0, wz)), 1)
+
+	# 1b. Mixed broadleaf / birch / spruce groves (varied species like refs/anh_thanh_dich/new.png)
+	var mixed_models := [
+		["res://assets/models/tree_oak_v1.glb", 0.9, 1.3],
+		["res://assets/models/tree_oak_v2.glb", 0.9, 1.3],
+		["res://assets/models/tree_birch_v1.glb", 0.9, 1.25],
+		["res://assets/models/tree_birch_v2.glb", 0.9, 1.25],
+		["res://assets/models/tree_spruce_v1.glb", 0.85, 1.2],
+		["res://assets/models/tree_spruce_v2.glb", 0.85, 1.2],
+	]
+	var grove_noise := FastNoiseLite.new()
+	grove_noise.seed = rng.seed + 97
+	grove_noise.frequency = 0.03
+	for _i in range(260):
+		var gx := rng.randf_range(-165.0, 165.0)
+		var gz := rng.randf_range(-185.0, 95.0)
+		if absf(gx) < 30.0 and gz > -36.0 and gz < 34.0:
+			continue
+		if Vector2(gx - 180.0, gz - 75.0).length() < 62.0:
+			continue
+		if _is_near_world_path(gx, gz, world_cfg, 5.5) or _is_near_camp(gx, gz, world_cfg, 18.0):
+			continue
+		if tgen.cached_surface_at(gx, gz) == TerrainGen.Surface.WATER or tgen.slope_deg_at(gx, gz) > 26.0:
+			continue
+		if grove_noise.get_noise_2d(gx, gz) < 0.0:
+			continue
+		var spec: Array = mixed_models[rng.randi() % mixed_models.size()]
+		var gsc := rng.randf_range(float(spec[1]), float(spec[2]))
+		var gxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * gsc), Vector3(gx, tgen.cached_height_at(gx, gz) - 0.05, gz))
+		_add_to_bucket(buckets, str(spec[0]), gxf, BaseGrid.world_to_cell(Vector3(gx, 0.0, gz)), 1)
+
+	# 1c. Boulders scattered in the meadows and beside trails
+	var boulder_models := [
+		"res://assets/models/rock_boulder_v1.glb",
+		"res://assets/models/rock_boulder_v2.glb",
+		"res://assets/models/rock_boulder_v3.glb",
+	]
+	for _b in range(70):
+		var bx := rng.randf_range(-160.0, 160.0)
+		var bz := rng.randf_range(-180.0, 90.0)
+		if Vector2(bx, bz).length() < 24.0 or Vector2(bx - 180.0, bz - 75.0).length() < 58.0:
+			continue
+		if _is_near_world_path(bx, bz, world_cfg, 3.0) or _is_near_camp(bx, bz, world_cfg, 14.0):
+			continue
+		if tgen.cached_surface_at(bx, bz) == TerrainGen.Surface.WATER or tgen.slope_deg_at(bx, bz) > 24.0:
+			continue
+		var bsc := rng.randf_range(0.7, 1.5)
+		var bxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(bsc, bsc * rng.randf_range(0.75, 1.05), bsc)), Vector3(bx, tgen.cached_height_at(bx, bz) - 0.1, bz))
+		_add_to_bucket(buckets, boulder_models[rng.randi() % 3], bxf, BaseGrid.world_to_cell(Vector3(bx, 0.0, bz)), 1)
 
 	# 2. Natural Botanical Meadow Clumps (1-2 wild bushes surrounded by 6-11 fanned grass tufts, leaving calm open grass between patches!)
 	for _clump in range(74):
@@ -341,7 +393,7 @@ func setup(
 
 			var is_small := small_models.has(str(mpath))
 			var is_cliff := str(mpath).find("cliff_") >= 0
-			var is_pine := str(mpath).find("tree_pine") >= 0
+			var is_pine := str(mpath).find("tree_") >= 0
 
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "MM_%s_%d_%d" % [str(mpath).get_file().get_basename(), plot_key.x, plot_key.y]

@@ -23,6 +23,11 @@ static func get_anim_player(node: Node) -> AnimationPlayer:
 				var anim_res := ap.get_animation(lname)
 				if anim_res != null and anim_res.loop_mode == Animation.LOOP_NONE:
 					anim_res.loop_mode = Animation.LOOP_LINEAR
+		for nl in _NON_INTERRUPT_ANIMS:
+			if ap.has_animation(nl):
+				var nres := ap.get_animation(nl)
+				if nres != null:
+					nres.loop_mode = Animation.LOOP_NONE
 	return ap
 
 
@@ -48,7 +53,34 @@ static func play_anim(node: Node3D, anim_name: String, force: bool = false) -> v
 	node.set_meta("_last_req_anim", anim_name)
 	if not force and ap.current_animation == resolved and ap.is_playing():
 		return
+	if force:
+		ap.stop()
 	ap.play(resolved)
+
+
+static func spawn_melee_slash(parent: Node, attacker: Node3D) -> void:
+	if parent == null or attacker == null or not attacker.is_inside_tree():
+		return
+	var arc := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.65
+	tm.outer_radius = 0.85
+	tm.rings = 10
+	tm.ring_segments = 6
+	arc.mesh = tm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.92, 0.96, 1.0, 0.82)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	arc.material_override = mat
+	arc.position = attacker.global_position + Vector3(0.0, 0.95, 0.0) - attacker.global_transform.basis.z * 0.45
+	arc.rotation = Vector3(0.25, attacker.rotation.y - 0.55, 0.35)
+	arc.scale = Vector3(0.85, 0.18, 0.55)
+	parent.add_child(arc)
+	var tw := parent.create_tween()
+	tw.tween_property(arc, "rotation:y", attacker.rotation.y + 0.65, 0.15)
+	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.16)
+	tw.tween_callback(arc.queue_free)
 
 
 const DMG_POOL_SIZE := 24

@@ -262,6 +262,17 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 			return _make_standard("bush_dark", theme.grass_moss_color.darkened(0.24), 0.94)
 		return _make_standard("bush_main", theme.grass_moss_color.darkened(0.10), 0.93)
 
+	# Procedural broadleaf / birch / spruce trees (docs/scripts/gen_nature_models.py)
+	if fname.begins_with("tree_oak") or fname.begins_with("tree_birch") or fname.begins_with("tree_spruce"):
+		match mname:
+			"bark": return timber_material(false)
+			"birch_bark": return _make_standard("birch_bark", Color(0.80, 0.77, 0.70), 0.9)
+			"leaf_oak": return _make_standard("leaf_oak", Color(0.21, 0.37, 0.10), 0.93)
+			"leaf_oak_d": return _make_standard("leaf_oak_d", Color(0.15, 0.29, 0.09), 0.94)
+			"leaf_birch": return _make_standard("leaf_birch", Color(0.38, 0.52, 0.15), 0.93)
+			"leaf_spruce": return _make_standard("leaf_spruce", Color(0.10, 0.29, 0.16), 0.94)
+			"leaf_spruce_d": return _make_standard("leaf_spruce_d", Color(0.06, 0.20, 0.11), 0.95)
+
 	# Pine trees & forest foliage (alpha-tested 3D conifer branch cards + weathered bark)
 	if mname == "pine_branch" or fname.begins_with("tree_pine") or fname.begins_with("resource_tree"):
 		if mname in ["bark", "wood", "wood_d"]:

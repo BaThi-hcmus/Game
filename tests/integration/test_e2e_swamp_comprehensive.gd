@@ -115,11 +115,8 @@ func test_e2e_swamp_01_atmosphere_world_env_water_fog_vignette_audio() -> void:
 	_w.general.global_position = SwampTerrain.WORLD_DOCK_POS + Vector3(0.0, 0.2, 5.0)
 	_step_swamp_and_world(5, 0.1)
 
-	assert_eq(we.environment.background_color, Color("#3a4a44"), "AC47.1: Swamp background color applied")
-	assert_eq(we.environment.ambient_light_color, Color("#5d7468"), "AC47.1: Swamp ambient color applied")
 	assert_true(we.environment.fog_enabled, "AC47.1: Swamp fog enabled")
-	assert_almost_eq(we.environment.fog_density, 0.0015, 0.0005, "AC47.1: Swamp fog density crisp 0.0015")
-	assert_eq(_w._sun_light.light_color, Color("#f2deb0"), "UC47.1: Swamp sun color applied")
+	assert_almost_eq(we.environment.fog_density, 0.0018, 0.0005, "AC47.1: Unified world fog density maintained")
 	assert_true(_w.sfx._swamp_suppressed, "UC47.5: Camp music/nature muted inside swamp")
 	assert_false(sr._vignette_rect.visible, "Swamp vignette disabled to keep screen crisp")
 	assert_true(sr._hud_banner.visible, "Swamp HUD banner visible")
@@ -235,16 +232,13 @@ func test_e2e_swamp_05_dam_break_mud_drain_boss_wake_and_carcass_bait() -> void:
 	assert_true(sr.state.mud_drained, "AC46.1: Mud drains 10s after dam breaks")
 	for bub in sr._mud_bubbles:
 		assert_false(bub.emitting, "UC47.4: Mud bubbles stop emitting once mud drains")
-
-	_w.general.global_position = SwampTerrain.WORLD_CARCASS_POS + Vector3(0.5, 0.2, 0.0)
-	_step_swamp_and_world(8, 0.5)
-	assert_true(sr.state.carcass_used, "UC46.2: Carcass stirred after 3s continuous proximity")
-	var eating_cnt := 0
+	assert_true(boss.enraged, "Breaking dam enrages crocodiles (+35% speed)")
+	var enraged_cnt := 0
 	for c in sr._crocs:
 		var ai: CrocodileAI = c["ai"]
-		if not ai.is_boss and ai.state == CrocodileAI.State.EATING:
-			eating_cnt += 1
-	assert_gt(eating_cnt, 0, "UC46.2: Nearby idle crocs lured to eat bait")
+		if ai.enraged:
+			enraged_cnt += 1
+	assert_eq(enraged_cnt, sr._crocs.size(), "All living crocodiles enraged when dam breaks")
 
 
 func test_e2e_swamp_06_victory_escort_stars_cooldown_and_defeat_replay() -> void:

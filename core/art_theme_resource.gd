@@ -51,6 +51,12 @@ extends Resource
 @export_range(0.005, 0.1, 0.005) var sky_update_step_t: float = 0.025
 @export_range(0.5, 2.0, 0.05) var tonemap_exposure: float = 1.0
 @export_range(0.8, 4.0, 0.05) var tonemap_white: float = 1.15
+## Environment.ToneMapper: 0 linear, 1 reinhard, 2 filmic, 3 aces
+@export_range(0, 3, 1) var tonemap_mode_id: int = 2
+@export var adjust_enabled: bool = false
+@export_range(0.5, 2.0, 0.01) var adjust_saturation: float = 1.0
+@export_range(0.5, 2.0, 0.01) var adjust_contrast: float = 1.0
+@export_range(0.5, 2.0, 0.01) var adjust_brightness: float = 1.0
 @export var fog_density: float = 0.0018
 @export_range(0.0, 1.0, 0.05) var fog_sky_affect: float = 0.25
 

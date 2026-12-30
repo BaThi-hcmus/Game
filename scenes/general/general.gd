@@ -30,6 +30,10 @@ var cam_zoom_step: float = 4.0
 var block_left_drag: bool = false
 var is_dragging_camera: bool = false
 var was_camera_drag: bool = false
+var _kb_dir: Vector3 = Vector3.ZERO
+var _kb_dist: float = 0.0
+var _kb_timer: float = 0.0
+var _kb_duration: float = 0.32
 var _press_screen_pos: Vector2 = Vector2.ZERO
 var _mouse_down_for_cam: bool = false
 var terrain_ref: TerrainGen = null
@@ -132,6 +136,19 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		return
 
+	if _kb_timer > 0.0:
+		var dt := minf(delta, _kb_timer)
+		var spd := (_kb_dist / _kb_duration) * 2.0 * (_kb_timer / _kb_duration)
+		_kb_timer = maxf(0.0, _kb_timer - delta)
+		velocity.x = _kb_dir.x * spd
+		velocity.z = _kb_dir.z * spd
+		move_and_slide()
+		if terrain_ref != null and is_inside_tree():
+			var prog := clampf(1.0 - (_kb_timer / _kb_duration), 0.0, 1.0)
+			var fy := terrain_ref.walkable_height_at(global_position.x, global_position.z) + 0.18
+			global_position.y = fy + sin(prog * PI) * 0.95
+		return
+
 	var input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var rot_input := input.rotated(-cam_yaw)
 	step_move(rot_input, delta)
@@ -181,6 +198,16 @@ func step_move(input: Vector2, delta: float) -> void:
 		if model != null:
 			model.look_at(model.global_position + move_heading, Vector3.UP)
 		moved.emit(global_position, move_heading)
+
+
+func apply_knockback(push_dir: Vector3, distance: float = 5.8, duration: float = 0.32) -> void:
+	var flat := Vector3(push_dir.x, 0.0, push_dir.z)
+	if flat.length_squared() < 0.0001:
+		flat = Vector3(0.0, 0.0, -1.0)
+	_kb_dir = flat.normalized()
+	_kb_dist = maxf(0.5, distance)
+	_kb_duration = maxf(0.1, duration)
+	_kb_timer = _kb_duration
 
 
 func try_attack(aim_dir: Vector3, candidates: Array) -> int:

@@ -33,6 +33,13 @@ var _cached_steer_dir: Vector3 = Vector3.ZERO
 var _wall_path: Array[Vector3] = []
 var _wall_path_dest: Vector3 = Vector3(99999, 0, 99999)
 var _wall_path_timer: float = 0.0
+var _death_tween: Tween = null
+var _dying_visual: bool = false
+var _kb_dir: Vector3 = Vector3.ZERO
+var _kb_dist: float = 0.0
+var _kb_timer: float = 0.0
+var _kb_duration: float = 0.34
+var _kb_hop: float = 1.15
 
 
 func setup(p_state: UnitState) -> void:
@@ -64,6 +71,10 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 	if cooldown_remaining > 0.0:
 		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
 
+	if _kb_timer > 0.0:
+		_step_knockback(delta)
+		return
+
 	if general_down:
 		current_target_id = -1
 		velocity = Vector3.ZERO
@@ -73,6 +84,9 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 		current_target_id = -1
 		_move_towards(slot_pos, delta, general_pos)
 		return
+
+	if command != CombatRules.Command.ADVANCE and current_target_id == 9100:
+		current_target_id = -1
 
 	var target_id := -1
 	if command == CombatRules.Command.ADVANCE and current_target_id >= 0:
@@ -109,6 +123,10 @@ func step(delta: float, command: int, general_pos: Vector3, slot_pos: Vector3, e
 	if CombatRules.in_range(global_position, epos, eradius, attack_range):
 		velocity = Vector3.ZERO
 		_stuck_timer = 0.0
+		if is_inside_tree():
+			var look_p := Vector3(epos.x, global_position.y, epos.z)
+			if global_position.distance_to(look_p) > 0.08:
+				look_at(look_p, Vector3.UP)
 		if cooldown_remaining <= 0.0:
 			cooldown_remaining = cooldown / maxf(0.5, aura_speed_mul)
 			var base_dmg := CombatRules.damage(base_damage, unit_state.level, unit_state.type, etype, unit_state.weapon_level)
@@ -137,6 +155,9 @@ func step_tactical(
 		return
 	if cooldown_remaining > 0.0:
 		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
+	if _kb_timer > 0.0:
+		_step_knockback(delta)
+		return
 
 	var st := int(task.get("state", CommandCenter.AssignState.GUARD))
 	var cur_pos := global_position if is_inside_tree() else position
@@ -208,7 +229,7 @@ func step_tactical(
 		if is_inside_tree() and Vector2(facing_dir.x, facing_dir.z).length_squared() > 0.001:
 			var flat_f := Vector3(facing_dir.x, 0.0, facing_dir.z).normalized()
 			look_at(global_position + flat_f, Vector3.UP)
-		if unit_state.hp < unit_state.max_hp and regen_rate > 0.0:
+		if unit_state.hp < unit_state.max_hp and regen_rate > 0.0 and not SwampTerrain.is_world_in_swamp(cur_pos):
 			_regen_accum += float(unit_state.max_hp) * regen_rate * delta
 			if _regen_accum >= 1.0:
 				var heal := int(floor(_regen_accum))
@@ -326,37 +347,57 @@ func _move_towards(dest: Vector3, delta: float, general_pos: Vector3, allow_tele
 
 
 static func _on_bridge_surface(px: float, pz: float) -> bool:
-	if absf(px) <= 3.2 and pz >= -36.5 and pz <= -23.5:
+	if absf(px) <= 3.2 and pz >= -36.0 and pz <= -24.0:
 		return true
-	if absf(px - 180.0) <= 3.5 and pz >= -46.5 and pz <= -32.0:
+	if absf(px - 170.0) <= 3.4 and pz >= -47.0 and pz <= -35.6:
+		return true
+	if px >= 182.0 and px <= 196.0 and absf(pz - (-20.0)) <= 2.6:
 		return true
 	return false
 
 
+static func _stream_center_x(z: float) -> float:
+	return 180.0 + 10.0 * sin((clampf(z, -42.0, 12.0) + 39.0) * 0.06)
+
+
 func _route_via_river_bridge(cur_pos: Vector3, dest: Vector3) -> Vector3:
+	# 1. Main East-West River crossing (bridges at (0, -30) and (170, -41.1))
 	var rz_cur := -30.0 + 12.0 * sin(cur_pos.x * 0.03)
 	var rz_dst := -30.0 + 12.0 * sin(dest.x * 0.03)
 	var side_cur := cur_pos.z - rz_cur
 	var side_dst := dest.z - rz_dst
-	# Pick nearest bridge (main bridge at x=0, z=-30 or swamp bridge at x=180, z=-39.3)
 	var br_main := Vector3(0.0, 0.0, -30.0)
-	var br_swamp := Vector3(180.0, 0.0, -39.3)
+	var br_swamp := SwampTerrain.WORLD_BRIDGE_POS
 	var br := br_main if cur_pos.distance_to(br_main) <= cur_pos.distance_to(br_swamp) else br_swamp
-	var on_br := _on_bridge_surface(cur_pos.x, cur_pos.z)
-	if not on_br and side_cur * side_dst >= 0.0:
-		return dest
-	# When crossing (or on the bridge and still needing to reach the opposite bank), march straight down bridge centerline to exit_z
-	var going_north := dest.z < rz_dst
-	var exit_z := br.z + (-8.0 if going_north else 8.0)
-	var entry_z := br.z + (8.0 if going_north else -8.0)
-	if on_br:
-		if (going_north and cur_pos.z <= exit_z + 1.0) or (not going_north and cur_pos.z >= exit_z - 1.0):
-			return dest
-		return Vector3(br.x, 0.0, exit_z)
-	# Approaching bridge from land: align to bridge centerline within corridor, then march straight across
-	if absf(cur_pos.x - br.x) <= 2.4 and absf(cur_pos.z - br.z) <= 10.0:
-		return Vector3(br.x, 0.0, exit_z)
-	return Vector3(br.x, 0.0, entry_z)
+	var over_main_river := absf(side_cur) < 5.3 and (absf(cur_pos.x) <= 3.5 or absf(cur_pos.x - br_swamp.x) <= 3.6)
+
+	if side_cur * side_dst < 0.0 or over_main_river:
+		var going_north := side_dst < 0.0
+		var exit_z := br.z + (-6.8 if going_north else 6.8)
+		var entry_z := br.z + (6.8 if going_north else -6.8)
+		if over_main_river:
+			return Vector3(br.x, 0.0, exit_z)
+		if absf(cur_pos.x - br.x) <= 2.6 and absf(cur_pos.z - br.z) <= 9.0:
+			return Vector3(br.x, 0.0, exit_z)
+		return Vector3(br.x, 0.0, entry_z)
+
+	# 2. North-South Tributary Stream crossing (footbridge at (189, -20), stream runs z in [-41.5, 12.0])
+	if side_cur >= 0.0 and side_dst >= 0.0:
+		var sx_cur := _stream_center_x(cur_pos.z)
+		var sx_dst := _stream_center_x(dest.z)
+		var st_cur := cur_pos.x - sx_cur
+		var st_dst := dest.x - sx_dst
+		var over_stream := cur_pos.z >= -22.8 and cur_pos.z <= -17.2 and absf(st_cur) < 4.8
+		var crosses_stream := (st_cur * st_dst < 0.0) and (minf(cur_pos.z, dest.z) < 12.5)
+		if crosses_stream or over_stream:
+			var going_east := st_dst >= 0.0
+			var entry_x := 181.5 if going_east else 196.5
+			var exit_x := 196.5 if going_east else 181.5
+			if over_stream or (absf(cur_pos.z - (-20.0)) <= 3.2 and absf(cur_pos.x - entry_x) <= 5.5):
+				return Vector3(exit_x, 0.0, -20.0)
+			return Vector3(entry_x, 0.0, -20.0)
+
+	return dest
 
 
 func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist: float) -> bool:
@@ -365,11 +406,88 @@ func _is_dir_blocked_ram(cur_pos: Vector3, cur_h: float, cand_dir: Vector3, dist
 		return true
 	if terrain_ref == null:
 		return false
+	var in_shallow_swamp := SwampTerrain.is_world_in_swamp(p) and p.z >= 12.0
 	if terrain_ref.cached_surface_at(p.x, p.z) == TerrainGen.Surface.WATER:
-		if not _on_bridge_surface(p.x, p.z):
+		if not in_shallow_swamp and not _on_bridge_surface(p.x, p.z):
 			return true
 	var dh := terrain_ref.walkable_height_at(p.x, p.z) - cur_h
-	return dh > 1.25
+	var max_step := 2.6 if (in_shallow_swamp or (SwampTerrain.is_world_in_swamp(cur_pos) and cur_pos.z >= 12.0)) else 1.25
+	return dh > max_step
+
+
+func play_death_and_hide() -> void:
+	if _dying_visual:
+		return
+	_dying_visual = true
+	velocity = Vector3.ZERO
+	if _death_tween != null and _death_tween.is_valid():
+		_death_tween.kill()
+	if not is_inside_tree():
+		visible = false
+		_dying_visual = false
+		return
+	CombatFX.play_anim(self, "down", true)
+	var hp_bar := get_node_or_null("OverheadHP") as Node3D
+	if hp_bar != null:
+		hp_bar.visible = false
+	_death_tween = create_tween()
+	_death_tween.tween_interval(0.85)
+	_death_tween.tween_callback(func():
+		_dying_visual = false
+		if unit_state != null and unit_state.is_down():
+			visible = false
+	)
+
+
+func apply_knockback(push_dir: Vector3, distance: float = 9.5, duration: float = 0.38, hop_height: float = 1.35) -> void:
+	var flat := Vector3(push_dir.x, 0.0, push_dir.z)
+	if flat.length_squared() < 0.0001:
+		flat = Vector3(0.0, 0.0, -1.0)
+	_kb_dir = flat.normalized()
+	_kb_dist = maxf(0.5, distance)
+	_kb_duration = maxf(0.1, duration)
+	_kb_timer = _kb_duration
+	_kb_hop = hop_height
+
+
+func _step_knockback(delta: float) -> void:
+	var dt := minf(delta, _kb_timer)
+	var spd := (_kb_dist / _kb_duration) * 2.0 * (_kb_timer / _kb_duration)
+	_kb_timer = maxf(0.0, _kb_timer - delta)
+	var cur_pos := global_position if is_inside_tree() else position
+	var cand := cur_pos + _kb_dir * spd * dt
+	var blocked := false
+	if grid_ref != null and grid_ref.is_wall_blocked_at(cand):
+		blocked = true
+	elif terrain_ref != null and terrain_ref.cached_surface_at(cand.x, cand.z) == TerrainGen.Surface.WATER:
+		var in_swamp := SwampTerrain.is_world_in_swamp(cand) and cand.z >= 12.0
+		if not in_swamp and not _on_bridge_surface(cand.x, cand.z):
+			blocked = true
+	var nx := cur_pos.x if blocked else cand.x
+	var nz := cur_pos.z if blocked else cand.z
+	var prog := clampf(1.0 - (_kb_timer / _kb_duration), 0.0, 1.0)
+	var arc_y := sin(prog * PI) * _kb_hop
+	var base_y := (terrain_ref.walkable_height_at(nx, nz) + 0.18) if terrain_ref != null else 0.0
+	velocity = _kb_dir * spd
+	if is_inside_tree():
+		global_position = Vector3(nx, base_y + arc_y, nz)
+	else:
+		position = Vector3(nx, base_y + arc_y, nz)
+
+
+func reset_death_visual() -> void:
+	_kb_timer = 0.0
+	_dying_visual = false
+	if _death_tween != null and _death_tween.is_valid():
+		_death_tween.kill()
+	_death_tween = null
+	var body_node := find_child("body", true, false) as Node3D
+	if body_node != null:
+		body_node.rotation = Vector3.ZERO
+		body_node.position = Vector3.ZERO
+	visible = true
+	if is_inside_tree():
+		CombatFX.play_anim(self, "idle-loop", true)
 
 
 func _ram_is_jumpable_step(cur_pos: Vector3, dir: Vector3) -> bool:
