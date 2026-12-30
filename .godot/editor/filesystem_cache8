@@ -138,7 +138,7 @@ horn_monster_raid.wav::AudioStreamWAV::4581858550018140102::1798113849::17981138
 monster_charge_roar.wav::AudioStreamWAV::6988132936822095147::1798113851::1798113860::1::::<><>::
 monster_die.wav::AudioStreamWAV::5259281203710358748::1798113851::1798113860::1::::<><>::
 sos_flare_whistle.wav::AudioStreamWAV::4687673694942302798::1798113851::1798113860::1::::<><>::
-::res://assets/models/::1798605583
+::res://assets/models/::1798606299
 armory.glb::PackedScene::8040845854303924640::1797953420::1797953563::1::::<><>::
 arrow.glb::PackedScene::1617136410513591128::1797953420::1797953563::1::::<><>::
 barrel.glb::PackedScene::6053601230371947889::1797990363::1797990376::1::::<><>::
@@ -283,7 +283,7 @@ swamp_water.gdshader::Shader::-1::1798591456::0::1::::<><>::
 terrain_medieval.gdshader::Shader::-1::1798604351::0::1::::<><>::
 triplanar_medieval.gdshader::Shader::-1::1798552168::0::1::::<><>::
 water_medieval.gdshader::Shader::-1::1798555446::0::1::::<><>::
-::res://assets/textures/::1798604527
+::res://assets/textures/::1798606299
 dirt.png::CompressedTexture2D::5541328658754290336::1797993955::1797993961::1::::<><>::
 foliage_birch.png::CompressedTexture2D::3374349937901917165::1798606293::1798606299::1::::<><>::
 foliage_oak.png::CompressedTexture2D::3129146781326310732::1798606293::1798606299::1::::<><>::
@@ -308,9 +308,10 @@ medieval_stone.png::CompressedTexture2D::2297598817795117902::1798553353::179855
 medieval_wood.png::CompressedTexture2D::2995811351492089440::1798553356::1798553367::1::::<><>::
 sand.png::CompressedTexture2D::8724900727136936508::1797993955::1797993961::1::::<><>::
 stone.png::CompressedTexture2D::4408213262963418213::1797993955::1797993961::1::::<><>::
-::res://config/::1798599651
+::res://config/::1798607475
 balance.json::JSON::-1::1797952942::0::1::::<><>::
 command.json::JSON::-1::1798182258::0::1::::<><>::
+enemy_citadel.json::JSON::-1::1798607475::0::1::::<><>::
 garrison.json::JSON::-1::1798177816::0::1::::<><>::
 medieval_art_theme.tres::Resource/ArtThemeResource::-1::1798604351::0::1::::<><>::res://core/art_theme_resource.gd
 medieval_art_theme_classic.tres::Resource/ArtThemeResource::-1::1798599651::0::1::::<><>::res://core/art_theme_resource.gd
@@ -320,7 +321,7 @@ resources.json::JSON::-1::1797953431::0::1::::<><>::
 shelter.json::JSON::-1::1798033066::0::1::::<><>::
 swamp_story.json::JSON::-1::1798592145::0::1::::<><>::
 world.json::JSON::-1::1798595373::0::1::::<><>::
-::res://core/::1798592145
+::res://core/::1798607475
 account_manager.gd::GDScript::-1::1797998632::0::1::::AccountManager<>RefCounted<>::
 alert_system.gd::GDScript::-1::1798182843::0::1::::AlertSystem<>RefCounted<>::
 army.gd::GDScript::-1::1798285178::0::1::::Army<>RefCounted<>::
@@ -329,6 +330,7 @@ barracks.gd::GDScript::-1::1797948919::0::1::::Barracks<>RefCounted<>::
 base_grid.gd::GDScript::-1::1798332444::0::1::::BaseGrid<>RefCounted<>::
 battle_tracker.gd::GDScript::-1::1797948739::0::1::::BattleTracker<>RefCounted<>::
 building_inventory.gd::GDScript::-1::1798041453::0::1::::BuildingInventory<>RefCounted<>::
+citadel_terrain.gd::GDScript::-1::1798607475::0::1::::CitadelTerrain<>RefCounted<>::
 city_zone.gd::GDScript::-1::1797990399::0::1::::CityZone<>RefCounted<>::
 civilian_shelter_system.gd::GDScript::-1::1798033066::0::1::::CivilianShelterSystem<>RefCounted<>::
 combat_rules.gd::GDScript::-1::1798592861::0::1::::CombatRules<>RefCounted<>::
@@ -358,7 +360,7 @@ swamp_stage_state.gd::GDScript::-1::1798365478::0::1::::SwampStageState<>RefCoun
 swamp_story_state.gd::GDScript::-1::1798592145::0::1::::SwampStoryState<>RefCounted<>::
 swamp_terrain.gd::GDScript::-1::1798563918::0::1::::SwampTerrain<>RefCounted<>::
 team_plan.gd::GDScript::-1::1798365470::0::1::::TeamPlan<>RefCounted<>::
-terrain_gen.gd::GDScript::-1::1798597065::0::1::::TerrainGen<>RefCounted<>::
+terrain_gen.gd::GDScript::-1::1798607545::0::1::::TerrainGen<>RefCounted<>::
 territory_system.gd::GDScript::-1::1798041453::0::1::::TerritorySystem<>RefCounted<>::
 tower.gd::GDScript::-1::1797990413::0::1::::Tower<>RefCounted<>::
 unit_state.gd::GDScript::-1::1798010903::0::1::::UnitState<>RefCounted<>::
@@ -616,9 +618,11 @@ stereo_color-war-drum-484498.mp3::AudioStreamMP3::1449707324572798829::179802933
 art_test.gd::GDScript::-1::1798555447::0::1::::<>Node3D<>::
 art_test.tscn::PackedScene::-1::1798525272::0::1::::<><>::res://scenes/art_test.gd<>res://scenes/general/general.tscn
 ::res://scenes/camp/::1797948270
-::res://scenes/enemies/::1797948739
+::res://scenes/enemies/::1798607523
 enemy.gd::GDScript::-1::1798285180::0::1::::Enemy<>CharacterBody3D<>::
 enemy_camp.gd::GDScript::-1::1798121479::0::1::::EnemyCamp<>Node3D<>::
+::res://scenes/enemies/citadel/::1798607523
+citadel_ramp_props.gd::GDScript::-1::1798607523::0::1::::CitadelRampProps<>Node3D<>::
 ::res://scenes/general/::1797997747
 general.gd::GDScript::-1::1798597232::0::1::::General<>CharacterBody3D<>::
 general.tscn::PackedScene::-1::1798524173::0::1::::<><>::res://scenes/general/general.gd
@@ -627,8 +631,8 @@ atmosphere_controller.gd::GDScript::-1::1798599665::0::1::::AtmosphereController
 medieval_material_library.gd::GDScript::-1::1798606281::0::1::::MedievalMaterialLibrary<>RefCounted<>::
 night_fire_manager.gd::GDScript::-1::1798555451::0::1::::NightFireManager<>Node3D<>::
 prop_scatter_manager.gd::GDScript::-1::1798605532::0::1::::PropScatterManager<>Node3D<>::
-terrain_view.gd::GDScript::-1::1798604352::0::1::::TerrainView<>Node3D<>::
-world.gd::GDScript::-1::1798597067::0::1::::World<>Node3D<>::
+terrain_view.gd::GDScript::-1::1798607523::0::1::::TerrainView<>Node3D<>::
+world.gd::GDScript::-1::1798607523::0::1::::World<>Node3D<>::
 world.tscn::PackedScene::-1::1798119979::0::1::::<><>::res://scenes/map/world.gd<>res://scenes/general/general.tscn<>res://scenes/ui/hud.gd
 ::res://scenes/soldiers/::1797997747
 army_controller.gd::GDScript::-1::1797948696::0::1::::ArmyController<>Node<>::

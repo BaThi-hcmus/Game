@@ -309,6 +309,13 @@ func update_splatmap(
 		if best_d <= 48.0:
 			_paint_splat_segment(best_anchor, bc, road_half * 0.85, 0.84)
 
+	# 4b. Enemy Citadel plateau earth, grand avenue, and 24m wide curved ramp
+	_paint_splat_circle(CitadelTerrain.CENTER, 62.0, 0.54)
+	_paint_splat_segment(Vector2(295.0, -76.0), Vector2(295.0, -118.0), 7.0, 0.95)
+	for ri in range(CitadelTerrain.RAMP_POINTS.size() - 1):
+		_paint_splat_segment(CitadelTerrain.RAMP_POINTS[ri], CitadelTerrain.RAMP_POINTS[ri + 1], CitadelTerrain.RAMP_HALF_W * 0.92, 0.96)
+	_paint_splat_segment(Vector2(382.0, -45.0), Vector2(215.0, -52.0), 4.0, 0.88)
+
 	# 5. Lake muddy shorelines (Blue channel)
 	for lake in world_cfg.get("lakes", []):
 		var lc: Array = lake.get("center", [0, 0])

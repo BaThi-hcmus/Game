@@ -3577,6 +3577,7 @@ func _spawn_rich_world_props() -> void:
 	_night_fires.register_fire_source("hall_r", Vector3(2.1, 1.5, 3.0), 0.0, 5.2, 0.85, false)
 	if not _arrow_pool.is_empty():
 		_night_fires.attach_arrow_fire_tips(_arrow_pool)
+	add_child(CitadelRampProps.build(_tgen, _mat_lib, _night_fires))
 
 	_sky_initialized = false
 	_step_sky_and_clouds(0.0)

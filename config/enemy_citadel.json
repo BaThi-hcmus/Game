@@ -1,0 +1,53 @@
+{
+  "name": "Hắc Thành Cao Nguyên",
+  "center": [295.0, -115.0],
+  "plateau": {
+    "rx": 68.0,
+    "rz": 60.0,
+    "height": 19.0,
+    "cliff_skirt": 11.5
+  },
+  "inner_keep": {
+    "center": [295.0, -131.0],
+    "half_w": 17.0,
+    "half_d": 13.0,
+    "extra_height": 2.5,
+    "stair_half_w": 5.5
+  },
+  "ramp": {
+    "width": 24.0,
+    "embankment_skirt": 7.5,
+    "points": [
+      [295.0, -57.0],
+      [297.0, -50.0],
+      [305.0, -45.0],
+      [320.0, -42.5],
+      [340.0, -41.5],
+      [360.0, -42.5],
+      [382.0, -45.0]
+    ]
+  },
+  "outer_wall": {
+    "rx": 45.0,
+    "rz": 39.0,
+    "height": 5.5,
+    "segments": 14,
+    "gate_width": 8.0
+  },
+  "win_condition": {
+    "target": "main_hall",
+    "hp": 6000
+  },
+  "buildings": {
+    "main_hall": {"pos": [295.0, -133.0], "shape": "winged_keep", "hp": 6000},
+    "gatehouse": {"pos": [295.0, -76.0], "shape": "twin_tower_gate", "hp": 1800},
+    "altar": {"pos": [319.0, -124.0], "shape": "pillared_altar", "hp": 1200},
+    "forge": {"pos": [266.0, -104.0], "shape": "l_shape_forge", "hp": 900},
+    "stables": {"pos": [264.0, -120.0], "shape": "l_shape_stable", "hp": 800},
+    "barracks_east": [
+      {"pos": [318.0, -96.0], "shape": "u_wing_barracks", "hp": 900},
+      {"pos": [318.0, -108.0], "shape": "u_wing_barracks", "hp": 900}
+    ],
+    "watchtowers": {"shape": "hex_watchtower", "hp": 650}
+  }
+}

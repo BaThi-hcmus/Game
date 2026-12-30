@@ -286,6 +286,9 @@ func height_at(x: float, z: float) -> float:
 	if edge_d < b:
 		h = maxf(h, 10.0 * (1.0 - maxf(0.0, edge_d) / b))
 
+	# Enemy Citadel plateau (19m), 24m curved ramp, and inner keep dais (+2.5m)
+	h = CitadelTerrain.apply_height(x, z, h)
+
 	return h
 
 
