@@ -1,6 +1,6 @@
 ea4bc82a6ad023ab7ee23ee620429895
 ::res://::1798626481
-ARCHITECTURE.md::TextFile::-1::1798638295::0::1::::<><>::
+ARCHITECTURE.md::TextFile::-1::1798638461::0::1::::<><>::
 CONVENTIONS.md::TextFile::-1::1797948270::0::1::::<><>::
 icon.svg::CompressedTexture2D::3189684324910652417::1797949240::1797949255::1::::<><>::
 README.md::TextFile::-1::1797948179::0::1::::<><>::
@@ -350,7 +350,7 @@ world.json::JSON::-1::1798626481::0::1::::<><>::
 ::res://core/::1798637719
 account_manager.gd::GDScript::-1::1797998632::0::1::::AccountManager<>RefCounted<>::
 alert_system.gd::GDScript::-1::1798182843::0::1::::AlertSystem<>RefCounted<>::
-army.gd::GDScript::-1::1798285178::0::1::::Army<>RefCounted<>::
+army.gd::GDScript::-1::1798638581::0::1::::Army<>RefCounted<>::
 art_theme_resource.gd::GDScript::-1::1798626481::0::1::::ArtThemeResource<>Resource<>::
 barracks.gd::GDScript::-1::1797948919::0::1::::Barracks<>RefCounted<>::
 base_grid.gd::GDScript::-1::1798626481::0::1::::BaseGrid<>RefCounted<>::
@@ -393,7 +393,7 @@ unit_state.gd::GDScript::-1::1798010903::0::1::::UnitState<>RefCounted<>::
 worker_ai.gd::GDScript::-1::1798125183::0::1::::WorkerAI<>RefCounted<>::
 workshop.gd::GDScript::-1::1797953535::0::1::::Workshop<>RefCounted<>::
 ::res://core/battle/::1798638371
-battle_sim.gd::GDScript::-1::1798638371::0::1::::BattleSim<>RefCounted<>::
+battle_sim.gd::GDScript::-1::1798638420::0::1::::BattleSim<>RefCounted<>::
 spatial_grid.gd::GDScript::-1::1798637896::0::1::::SpatialGrid<>RefCounted<>::
 squad_brain.gd::GDScript::-1::1798638159::0::1::::SquadBrain<>RefCounted<>::
 unit_store.gd::GDScript::-1::1798637719::0::1::::UnitStore<>RefCounted<>::
@@ -648,12 +648,13 @@ stereo_color-war-drum-484498.mp3::AudioStreamMP3::1449707324572798829::179802933
 ::res://scenes/::1798636845
 art_test.gd::GDScript::-1::1798626481::0::1::::<>Node3D<>::
 art_test.tscn::PackedScene::-1::1798626481::0::1::::<><>::res://scenes/art_test.gd<>res://scenes/general/general.tscn
-::res://scenes/battle/::1798638371
+::res://scenes/battle/::1798638581
 army_renderer.gd::GDScript::-1::1798637425::0::1::::ArmyRenderer<>Node3D<>::
 projectile_multimesh.gd::GDScript::-1::1798638371::0::1::::ProjectileMultiMesh<>MultiMeshInstance3D<>::
-stress_test.gd::GDScript::-1::1798638382::0::1::::<>Node3D<>::
+stress_test.gd::GDScript::-1::1798638486::0::1::::<>Node3D<>::
 stress_test.tscn::PackedScene::-1::1798636845::0::1::::<><>::res://scenes/battle/stress_test.gd
 unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::UnitMeshBaker<>RefCounted<>::
+world_battle_bridge.gd::GDScript::-1::1798638581::0::1::::WorldBattleBridge<>Node3D<>::
 ::res://scenes/camp/::1797948270
 ::res://scenes/enemies/::1798626481
 enemy.gd::GDScript::-1::1798285180::0::1::::Enemy<>CharacterBody3D<>::
@@ -670,7 +671,7 @@ medieval_material_library.gd::GDScript::-1::1798626481::0::1::::MedievalMaterial
 night_fire_manager.gd::GDScript::-1::1798626481::0::1::::NightFireManager<>Node3D<>::
 prop_scatter_manager.gd::GDScript::-1::1798626481::0::1::::PropScatterManager<>Node3D<>::
 terrain_view.gd::GDScript::-1::1798634569::0::1::::TerrainView<>Node3D<>::
-world.gd::GDScript::-1::1798626481::0::1::::World<>Node3D<>::
+world.gd::GDScript::-1::1798638599::0::1::::World<>Node3D<>::
 world.tscn::PackedScene::-1::1798119979::0::1::::<><>::res://scenes/map/world.gd<>res://scenes/general/general.tscn<>res://scenes/ui/hud.gd
 ::res://scenes/soldiers/::1798626481
 army_controller.gd::GDScript::-1::1797948696::0::1::::ArmyController<>Node<>::
@@ -704,7 +705,7 @@ ui_theme.gd::GDScript::-1::1798012102::0::1::::UITheme<>RefCounted<>::
 07.2.md::TextFile::-1::1798626481::0::1::::<><>::
 art-guide.md::TextFile::-1::1798626481::0::1::::<><>::
 ::res://tests/::1797948270
-::res://tests/integration/::1798626481
+::res://tests/integration/::1798638599
 test_e2e_full_gameplay_flows.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_e2e_swamp_comprehensive.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_e2e_swamp_full_flow.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
@@ -716,6 +717,7 @@ test_e2e_swamp_phase5.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m2_general.gd::GDScript::-1::1798216117::0::1::::<>GutTest<>::
 test_m3_soldiers.gd::GDScript::-1::1797948696::0::1::::<>GutTest<>::
 test_m4_battle.gd::GDScript::-1::1797948739::0::1::::<>GutTest<>::
+test_m54_world_battle_bridge.gd::GDScript::-1::1798638599::0::1::::<>GutTest<>::
 ::res://tests/unit/::1798638371
 test_m0_sample.gd::GDScript::-1::1797948270::0::1::::<>GutTest<>::
 test_m1_combat.gd::GDScript::-1::1797948511::0::1::::<>GutTest<>::
@@ -739,7 +741,7 @@ test_m36_battlefield_audio.gd::GDScript::-1::1798114608::0::1::::<>GutTest<>::
 test_m37_performance_optimizations.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m38_guard_post_scouting.gd::GDScript::-1::1798182844::0::1::::<>GutTest<>::
 test_m39_strategic_squads_and_warmap.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
-test_m40_uhd620_fps_overhaul.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
+test_m40_uhd620_fps_overhaul.gd::GDScript::-1::1798638581::0::1::::<>GutTest<>::
 test_m41_swamp_terrain.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m42_directional_armor.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m43_crocodile_ai.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
@@ -754,4 +756,4 @@ test_m50_terrain_fast_lookup.gd::GDScript::-1::1798636927::0::1::::<>GutTest<>::
 test_m51_swamp_story_uc48.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m51_unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::<>GutTest<>::
 test_m52_battle_movement.gd::GDScript::-1::1798638159::0::1::::<>GutTest<>::
-test_m53_battle_combat.gd::GDScript::-1::1798638371::0::1::::<>GutTest<>::
+test_m53_battle_combat.gd::GDScript::-1::1798638420::0::1::::<>GutTest<>::

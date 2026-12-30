@@ -3,7 +3,7 @@ extends RefCounted
 
 signal army_changed
 
-const MAX_SOLDIERS := 40
+const MAX_SOLDIERS := 500
 const MAX_LEVEL := 3
 
 const BASE_HP := {
@@ -44,6 +44,25 @@ func add_unit(type: int) -> UnitState:
 	_units.append(u)
 	army_changed.emit()
 	return u
+
+
+func recruit_batch(type: int, batch_count: int) -> Array[UnitState]:
+	var added: Array[UnitState] = []
+	if not BASE_HP.has(type) or batch_count <= 0:
+		return added
+	var lvl: int = _levels.get(type, 1)
+	var wp: int = _weapons.get(type, 0)
+	var ar: int = _armors.get(type, 0)
+	for _i in range(batch_count):
+		if total() >= MAX_SOLDIERS:
+			break
+		var u := UnitState.new(_next_id, type, lvl, BASE_HP[type], wp, ar)
+		_next_id += 1
+		_units.append(u)
+		added.append(u)
+	if not added.is_empty():
+		army_changed.emit()
+	return added
 
 
 func count(type: int) -> int:

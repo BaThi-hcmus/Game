@@ -97,6 +97,8 @@ var _mat_lib: MedievalMaterialLibrary = null
 var _prop_scatter: PropScatterManager = null
 var _night_fires: NightFireManager = null
 var _enemy_citadel: EnemyCitadel = null
+var use_mass_battle: bool = true
+var battle_bridge: WorldBattleBridge = null
 var _camp_zone_ring_node: Node3D = null
 var art_theme: ArtThemeResource = null
 static var _shared_mat_lib: MedievalMaterialLibrary = null
@@ -541,7 +543,8 @@ func _physics_process(delta: float) -> void:
 		CombatFX.spawn_melee_slash(self, general)
 		var allow_dam_gen := army_controller.current_command == CombatRules.Command.ADVANCE
 		var hit_id_atk := general.try_attack(general.facing, _gather_enemy_dicts())
-		sfx.play_3d("sword" if hit_id_atk >= 0 else "sword_swing", general.global_position, 60)
+		var bridge_hits := battle_bridge.query_general_melee_hits(general.global_position, general.facing, CombatRules.GENERAL_ATTACK_RANGE, General.BASE_DAMAGE) if battle_bridge != null else 0
+		sfx.play_3d("sword" if (hit_id_atk >= 0 or bridge_hits > 0) else "sword_swing", general.global_position, 60)
 		if hit_id_atk >= 0:
 			var hit_e := _find_enemy_by_id(hit_id_atk)
 			if hit_e != null:
@@ -765,6 +768,8 @@ func _physics_process(delta: float) -> void:
 	step_scout_messengers(delta, enemy_dicts)
 	_step_commander(delta, enemy_dicts)
 	_step_tactical_systems(delta, unit_pos_map, unit_state_map)
+	if battle_bridge != null and use_mass_battle:
+		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER)
 	_step_watchtowers(delta)
 	_step_workshops(delta)
 	_gate_step_timer += delta
@@ -3589,6 +3594,11 @@ func _spawn_rich_world_props() -> void:
 	add_child(CitadelRampProps.build(_tgen, _mat_lib, _night_fires))
 	_enemy_citadel = EnemyCitadel.build(_tgen, _mat_lib, _night_fires)
 	add_child(_enemy_citadel)
+	if use_mass_battle:
+		battle_bridge = WorldBattleBridge.new()
+		battle_bridge.setup_world_refs(_tgen, construction.grid if construction != null else null)
+		battle_bridge.spawn_citadel_garrison(_enemy_citadel)
+		add_child(battle_bridge)
 
 	_sky_initialized = false
 	_step_sky_and_clouds(0.0)
