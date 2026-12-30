@@ -32,6 +32,10 @@ var _tex_noise: Texture2D = null
 var _tex_grass_card: Texture2D = null
 var _tex_reeds_card: Texture2D = null
 var _tex_pine_branch: Texture2D = null
+var _tex_foliage_oak: Texture2D = null
+var _tex_foliage_birch: Texture2D = null
+var _tex_foliage_spruce: Texture2D = null
+var _tex_foliage_olive_pine: Texture2D = null
 var _night_window_mat: Material = null
 var _cache: Dictionary = {}
 
@@ -54,6 +58,14 @@ func _init(p_theme: ArtThemeResource = null) -> void:
 		_tex_reeds_card = load("res://assets/textures/medieval_reeds_card.png") as Texture2D
 	if ResourceLoader.exists("res://assets/textures/medieval_pine_branch.png"):
 		_tex_pine_branch = load("res://assets/textures/medieval_pine_branch.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/foliage_oak.png"):
+		_tex_foliage_oak = load("res://assets/textures/foliage_oak.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/foliage_birch.png"):
+		_tex_foliage_birch = load("res://assets/textures/foliage_birch.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/foliage_spruce.png"):
+		_tex_foliage_spruce = load("res://assets/textures/foliage_spruce.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/foliage_olive_pine.png"):
+		_tex_foliage_olive_pine = load("res://assets/textures/foliage_olive_pine.png") as Texture2D
 
 
 func _make_triplanar(
@@ -115,15 +127,16 @@ func _make_standard(key: String, col: Color, rough: float = 0.88, metal: float =
 	return m
 
 
-func _make_alpha_card(key: String, tex: Texture2D, tint: Color) -> StandardMaterial3D:
+func _make_alpha_card(key: String, tex: Texture2D, tint: Color, use_vcol: bool = false) -> StandardMaterial3D:
 	if _cache.has(key):
 		return _cache[key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
 	m.albedo_color = tint
 	if tex != null:
 		m.albedo_texture = tex
+	m.vertex_color_use_as_albedo = use_vcol
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	m.alpha_scissor_threshold = 0.36
+	m.alpha_scissor_threshold = 0.40
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
 	m.roughness = 0.92
@@ -258,6 +271,8 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 		return _make_standard("grass_tuft_moss", theme.grass_moss_color.darkened(0.06), 0.93)
 
 	if fname.begins_with("deco_bush"):
+		if mname == "foliage_bush":
+			return _make_alpha_card("foliage_bush_card", _tex_foliage_oak, Color(0.92, 0.98, 0.85), true)
 		if mname == "pine_d":
 			return _make_standard("bush_dark", theme.grass_moss_color.darkened(0.24), 0.94)
 		return _make_standard("bush_main", theme.grass_moss_color.darkened(0.10), 0.93)
@@ -267,11 +282,10 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 		match mname:
 			"bark": return timber_material(false)
 			"birch_bark": return _make_standard("birch_bark", Color(0.80, 0.77, 0.70), 0.9)
-			"leaf_oak": return _make_standard("leaf_oak", Color(0.21, 0.37, 0.10), 0.93)
-			"leaf_oak_d": return _make_standard("leaf_oak_d", Color(0.15, 0.29, 0.09), 0.94)
-			"leaf_birch": return _make_standard("leaf_birch", Color(0.38, 0.52, 0.15), 0.93)
-			"leaf_spruce": return _make_standard("leaf_spruce", Color(0.10, 0.29, 0.16), 0.94)
-			"leaf_spruce_d": return _make_standard("leaf_spruce_d", Color(0.06, 0.20, 0.11), 0.95)
+			"foliage_oak": return _make_alpha_card("foliage_oak_card", _tex_foliage_oak, Color(1.0, 1.0, 1.0), true)
+			"foliage_birch": return _make_alpha_card("foliage_birch_card", _tex_foliage_birch, Color(1.0, 1.0, 1.0), true)
+			"foliage_spruce": return _make_alpha_card("foliage_spruce_card", _tex_foliage_spruce, Color(1.0, 1.0, 1.0), true)
+			"foliage_olive_pine": return _make_alpha_card("foliage_olive_pine_card", _tex_foliage_olive_pine, Color(1.0, 1.0, 1.0), true)
 
 	# Pine trees & forest foliage (alpha-tested 3D conifer branch cards + weathered bark)
 	if mname == "pine_branch" or fname.begins_with("tree_pine") or fname.begins_with("resource_tree"):

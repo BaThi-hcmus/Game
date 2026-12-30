@@ -55,9 +55,9 @@ func setup(
 
 	# 1. Clustered 3-variant Pine Forests around plateau flanks & outer northern/western/eastern belts
 	var pine_models := [
+		"res://assets/models/tree_spruce_v1.glb",
+		"res://assets/models/tree_spruce_v2.glb",
 		"res://assets/models/tree_pine_v1.glb",
-		"res://assets/models/tree_pine_v2.glb",
-		"res://assets/models/tree_pine_v3.glb",
 	]
 	for _i in range(190):
 		var wx := rng.randf_range(-165.0, 165.0)
@@ -104,7 +104,7 @@ func setup(
 			continue
 		if tgen.cached_surface_at(gx, gz) == TerrainGen.Surface.WATER or tgen.slope_deg_at(gx, gz) > 26.0:
 			continue
-		if grove_noise.get_noise_2d(gx, gz) < 0.0:
+		if grove_noise.get_noise_2d(gx, gz) < -0.18:
 			continue
 		var spec: Array = mixed_models[rng.randi() % mixed_models.size()]
 		var gsc := rng.randf_range(float(spec[1]), float(spec[2]))
