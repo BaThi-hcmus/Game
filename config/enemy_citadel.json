@@ -1,11 +1,11 @@
 {
   "name": "Hắc Thành Cao Nguyên (Đại Quy Mô 5x)",
   "center": [430.0, -260.0],
-  "plateau": {"rx": 148.0, "rz": 126.0, "height": 19.0, "cliff_skirt": 13.0},
+  "plateau": {"rx": 172.0, "rz": 148.0, "height": 19.0, "cliff_skirt": 13.0},
   "inner_keep": {"center": [430.0, -304.0], "half_w": 32.0, "half_d": 23.0, "extra_height": 2.5, "stair_width": 16.0},
   "ramp": {
     "width": 24.0,
-    "points": [[430,-166],[434,-148],[448,-134],[472,-124],[506,-118],[544,-116],[582,-118]]
+    "points": [[430,-166],[434,-148],[448,-134],[472,-124],[506,-118],[544,-116],[582,-117],[615,-118]]
   },
   "outer_wall": {"rx": 108.0, "rz": 92.0, "height": 6.0, "segments": 18, "gate_width": 12.0},
   "win_condition": {"target": "main_hall", "hp": 6000}

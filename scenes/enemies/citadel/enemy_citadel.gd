@@ -253,14 +253,14 @@ func _construct_citadel() -> void:
 	var tent_white_path := "res://assets/models/citadel/citadel_tent_white.glb"
 	for twp in [
 		Vector3(368.0, base_y, -152.0), Vector3(356.0, base_y, -148.0), Vector3(376.0, base_y, -142.0),
-		Vector3(492.0, base_y, -152.0), Vector3(504.0, base_y, -148.0), Vector3(484.0, base_y, -142.0),
+		Vector3(496.0, base_y, -158.0), Vector3(510.0, base_y, -154.0), Vector3(488.0, base_y, -148.0),
 		Vector3(308.0, base_y, -236.0), Vector3(308.0, base_y, -252.0),
 		Vector3(552.0, base_y, -236.0), Vector3(552.0, base_y, -252.0),
 	]:
 		_spawn_structure("tent_white", tent_white_path, twp, 0.0, Vector3(1.25, 1.25, 1.25), Vector3.ZERO, 350, 20)
 
 	_spawn_structure("outer_tall_tower", tall_path, Vector3(360.0, base_y, -138.0), 0.0, Vector3(1.15, 1.15, 1.15), Vector3(3.2, 15.0, 3.2), 800, 75)
-	_spawn_structure("outer_tall_tower", tall_path, Vector3(500.0, base_y, -138.0), 0.0, Vector3(1.15, 1.15, 1.15), Vector3(3.2, 15.0, 3.2), 800, 75)
+	_spawn_structure("outer_tall_tower", tall_path, Vector3(516.0, base_y, -148.0), 0.0, Vector3(1.15, 1.15, 1.15), Vector3(3.2, 15.0, 3.2), 800, 75)
 
 	# 6. LUSH TREES & BUSHES (strictly off roads & walls via _is_inside_clear!)
 	_scatter_citadel_greenery(base_y)
@@ -387,7 +387,7 @@ func _scatter_citadel_greenery(base_y: float) -> void:
 		var oz := CitadelTerrain.CENTER.y + sin(ang) * CitadelTerrain.RZ * rad_scale
 		if Vector2((ox - CitadelTerrain.CENTER.x) / 115.0, (oz - CitadelTerrain.CENTER.y) / 99.0).length() < 1.0:
 			continue
-		if CitadelTerrain.ramp_closest(Vector2(ox, oz)).x < 17.5:
+		if CitadelTerrain.ramp_closest(Vector2(ox, oz)).x < 24.0:
 			continue
 		if absf(oz - (-148.0)) < 16.0 and (absf(ox - 368.0) < 20.0 or absf(ox - 492.0) < 20.0):
 			continue

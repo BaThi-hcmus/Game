@@ -320,7 +320,7 @@ func update_splatmap(
 	_paint_splat_segment(Vector2(486.0, -196.0), Vector2(486.0, -322.0), 4.0, 0.84)
 	for ri in range(CitadelTerrain.RAMP_POINTS.size() - 1):
 		_paint_splat_segment(CitadelTerrain.RAMP_POINTS[ri], CitadelTerrain.RAMP_POINTS[ri + 1], CitadelTerrain.RAMP_HALF_W * 0.92, 0.96)
-	_paint_splat_segment(Vector2(582.0, -118.0), Vector2(410.0, -96.0), 4.5, 0.90)
+	_paint_splat_segment(Vector2(615.0, -118.0), Vector2(410.0, -96.0), 4.5, 0.90)
 	_paint_splat_segment(Vector2(410.0, -96.0), Vector2(260.0, -76.0), 4.0, 0.88)
 	_paint_splat_segment(Vector2(260.0, -76.0), Vector2(174.0, -57.0), 3.6, 0.88)
 

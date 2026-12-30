@@ -24,7 +24,8 @@ const RAMP_POINTS := [
 	Vector2(472.0, -124.0),
 	Vector2(506.0, -118.0),
 	Vector2(544.0, -116.0),
-	Vector2(582.0, -118.0),
+	Vector2(582.0, -117.0),
+	Vector2(615.0, -118.0),
 ]
 
 static var _cum_len: PackedFloat32Array = PackedFloat32Array()
@@ -63,7 +64,7 @@ static func ramp_closest(p: Vector2) -> Vector2:
 
 
 static func apply_height(x: float, z: float, base_h: float) -> float:
-	if x < 235.0 or x > 645.0 or z < -430.0 or z > -80.0:
+	if x < 235.0 or x > 660.0 or z < -430.0 or z > -80.0:
 		return base_h
 
 	var h := base_h
@@ -106,12 +107,12 @@ static func apply_height(x: float, z: float, base_h: float) -> float:
 	var rc := ramp_closest(p)
 	var r_dist := rc.x
 	var r_t := rc.y
-	if r_dist <= RAMP_HALF_W + RAMP_SKIRT:
+	if r_dist <= RAMP_HALF_W + RAMP_SKIRT and r_t > 0.0:
 		var ramp_y := lerpf(PLATEAU_H, base_h, smoothstep(0.02, 0.96, r_t))
 		if r_dist <= RAMP_HALF_W:
-			h = maxf(h, ramp_y)
+			h = ramp_y
 		else:
 			var side_t := smoothstep(RAMP_HALF_W + RAMP_SKIRT, RAMP_HALF_W, r_dist)
-			h = maxf(h, lerpf(base_h, ramp_y, side_t))
+			h = lerpf(h, ramp_y, side_t)
 
 	return h
