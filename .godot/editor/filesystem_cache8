@@ -1,6 +1,6 @@
 ea4bc82a6ad023ab7ee23ee620429895
 ::res://::1798626481
-ARCHITECTURE.md::TextFile::-1::1798637570::0::1::::<><>::
+ARCHITECTURE.md::TextFile::-1::1798638295::0::1::::<><>::
 CONVENTIONS.md::TextFile::-1::1797948270::0::1::::<><>::
 icon.svg::CompressedTexture2D::3189684324910652417::1797949240::1797949255::1::::<><>::
 README.md::TextFile::-1::1797948179::0::1::::<><>::
@@ -392,9 +392,10 @@ tower.gd::GDScript::-1::1797990413::0::1::::Tower<>RefCounted<>::
 unit_state.gd::GDScript::-1::1798010903::0::1::::UnitState<>RefCounted<>::
 worker_ai.gd::GDScript::-1::1798125183::0::1::::WorkerAI<>RefCounted<>::
 workshop.gd::GDScript::-1::1797953535::0::1::::Workshop<>RefCounted<>::
-::res://core/battle/::1798637719
-spatial_grid.gd::GDScript::-1::1798637719::0::1::::SpatialGrid<>RefCounted<>::
-squad_brain.gd::GDScript::-1::1798637719::0::1::::SquadBrain<>RefCounted<>::
+::res://core/battle/::1798638371
+battle_sim.gd::GDScript::-1::1798638371::0::1::::BattleSim<>RefCounted<>::
+spatial_grid.gd::GDScript::-1::1798637896::0::1::::SpatialGrid<>RefCounted<>::
+squad_brain.gd::GDScript::-1::1798638159::0::1::::SquadBrain<>RefCounted<>::
 unit_store.gd::GDScript::-1::1798637719::0::1::::UnitStore<>RefCounted<>::
 ::res://docs/::1798626481
 account-save-spec.md::TextFile::-1::1797998632::0::1::::<><>::
@@ -647,9 +648,10 @@ stereo_color-war-drum-484498.mp3::AudioStreamMP3::1449707324572798829::179802933
 ::res://scenes/::1798636845
 art_test.gd::GDScript::-1::1798626481::0::1::::<>Node3D<>::
 art_test.tscn::PackedScene::-1::1798626481::0::1::::<><>::res://scenes/art_test.gd<>res://scenes/general/general.tscn
-::res://scenes/battle/::1798637425
+::res://scenes/battle/::1798638371
 army_renderer.gd::GDScript::-1::1798637425::0::1::::ArmyRenderer<>Node3D<>::
-stress_test.gd::GDScript::-1::1798637738::0::1::::<>Node3D<>::
+projectile_multimesh.gd::GDScript::-1::1798638371::0::1::::ProjectileMultiMesh<>MultiMeshInstance3D<>::
+stress_test.gd::GDScript::-1::1798638382::0::1::::<>Node3D<>::
 stress_test.tscn::PackedScene::-1::1798636845::0::1::::<><>::res://scenes/battle/stress_test.gd
 unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::UnitMeshBaker<>RefCounted<>::
 ::res://scenes/camp/::1797948270
@@ -714,7 +716,7 @@ test_e2e_swamp_phase5.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m2_general.gd::GDScript::-1::1798216117::0::1::::<>GutTest<>::
 test_m3_soldiers.gd::GDScript::-1::1797948696::0::1::::<>GutTest<>::
 test_m4_battle.gd::GDScript::-1::1797948739::0::1::::<>GutTest<>::
-::res://tests/unit/::1798637732
+::res://tests/unit/::1798638371
 test_m0_sample.gd::GDScript::-1::1797948270::0::1::::<>GutTest<>::
 test_m1_combat.gd::GDScript::-1::1797948511::0::1::::<>GutTest<>::
 test_m5_economy.gd::GDScript::-1::1798285183::0::1::::<>GutTest<>::
@@ -751,4 +753,5 @@ test_m50_art_step1_camera_lighting.gd::GDScript::-1::1798626481::0::1::::<>GutTe
 test_m50_terrain_fast_lookup.gd::GDScript::-1::1798636927::0::1::::<>GutTest<>::
 test_m51_swamp_story_uc48.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m51_unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::<>GutTest<>::
-test_m52_battle_movement.gd::GDScript::-1::1798637732::0::1::::<>GutTest<>::
+test_m52_battle_movement.gd::GDScript::-1::1798638159::0::1::::<>GutTest<>::
+test_m53_battle_combat.gd::GDScript::-1::1798638371::0::1::::<>GutTest<>::
