@@ -102,7 +102,17 @@ func quantized_height_at(x: float, z: float) -> float:
 
 
 func walkable_height_at(x: float, z: float) -> float:
-	var h := quantized_height_at(x, z)
+	var h: float
+	var raw_h: float
+	if _cache_ready and x >= float(CACHE_X_MIN) and x <= float(CACHE_X_MAX) and z >= float(CACHE_Z_MIN) and z <= float(CACHE_Z_MAX):
+		var ix := clampi(int(round(x)) - CACHE_X_MIN, 0, CACHE_W - 1)
+		var iz := clampi(int(round(z)) - CACHE_Z_MIN, 0, CACHE_H - 1)
+		var idx := iz * CACHE_W + ix
+		h = _quant_cache[idx]
+		raw_h = _height_cache[idx]
+	else:
+		h = quantized_height_at(x, z)
+		raw_h = cached_height_at(x, z)
 	# Main stone bridge at (0, -30)
 	if absf(x) <= 2.4 and z >= -36.5 and z <= -23.5:
 		return maxf(h, 0.05)
@@ -113,7 +123,7 @@ func walkable_height_at(x: float, z: float) -> float:
 	if x >= 182.0 and x <= 196.0 and absf(z - (-20.0)) <= 2.5:
 		return maxf(h, 0.05)
 	# Units wading in water or mossy shallows (below -0.52m) must stay clearly submerged below WATER_Y (-0.62)
-	if height_at(x, z) < -0.52:
+	if raw_h < -0.52:
 		return minf(h, -1.25)
 	return h
 
