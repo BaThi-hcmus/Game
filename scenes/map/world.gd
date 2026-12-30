@@ -3749,8 +3749,7 @@ func _step_sky_and_clouds(delta: float) -> void:
 	var spd := art_theme.day_night_speed_scale if art_theme != null else 1.0
 	if art_theme == null or art_theme.day_night_enabled:
 		_day_night.advance(delta * spd)
-	var in_swamp := _swamp_region != null and (_swamp_region._atmo_applied or (general != null and SwampTerrain.is_world_in_swamp(general.global_position)))
-	if not in_swamp and _atmo_ctrl != null:
+	if _atmo_ctrl != null:
 		_atmo_ctrl.apply_cycle(_day_night.t, not _sky_initialized, graphics_preset != "low")
 		_sky_initialized = true
 	var nf := DayNight.night_factor(_day_night.t)

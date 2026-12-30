@@ -652,7 +652,7 @@ func _rebuild_localized_water_mesh(tgen: TerrainGen) -> void:
 			)
 			if not any_water:
 				continue
-			var in_swamp_basin := mid_x >= 122.0 and mid_x <= 388.0 and mid_z >= -8.0 and mid_z <= 238.0
+			var in_swamp_basin := mid_x >= 122.0 and mid_x <= 388.0 and mid_z >= 12.0 and mid_z <= 238.0
 			if in_swamp_basin:
 				sw_cells[rz * cols + rx] = 1
 			else:

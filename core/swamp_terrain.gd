@@ -46,8 +46,8 @@ const BAMBOO_ATTACK_REVEAL_S := 3.0
 
 # Real-world placement far East across the river (expanded swamp centered at (240, 100))
 const WORLD_CENTER := Vector3(240.0, 0.0, 100.0)
-const WORLD_BRIDGE_POS := Vector3(180.0, 0.0, -39.3)
-const WORLD_DOCK_POS := Vector3(180.0, 0.0, -31.0)
+const WORLD_BRIDGE_POS := Vector3(170.0, 0.0, -41.1)
+const WORLD_DOCK_POS := Vector3(170.0, 0.0, -32.0)
 const WORLD_MOUND_CENTER := Vector3(240.0, 0.0, 100.0)
 const WORLD_BOSS_POS := Vector3(254.0, 0.0, 90.0)
 const WORLD_CARCASS_POS := Vector3(192.0, 0.0, 95.0)

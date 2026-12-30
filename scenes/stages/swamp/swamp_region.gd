@@ -17,6 +17,18 @@ const SMITH_MOUND_MODEL := SWAMP_MODELS + "smith_mound.glb"
 const CARCASS_MODEL := SWAMP_MODELS + "carcass_pile.glb"
 const REED_MODEL := SWAMP_MODELS + "reed_clump.glb"
 const DEAD_TREE_MODEL := SWAMP_MODELS + "dead_tree.glb"
+const VILLAGE_MODELS := "res://public/game_models/assets/models/village_mod/village_models/"
+const VILLAGE_LAYOUT_PATH := VILLAGE_MODELS + "village_layout.json"
+const VILLAGE_WORLD_CENTER := Vector3(180.0, 0.0, -84.0)
+const FARMER_FISH_POS := Vector3(165.4, 0.0, -34.6)
+
+enum FarmerGuideState {
+	FISHING,
+	GUIDING,
+	WAITING,
+	RETURNING,
+	ARRIVED,
+}
 
 const CROC_ID_BASE := 9001
 const DAM_TARGET_ID := 9100
@@ -69,6 +81,19 @@ var _wind_player: AudioStreamPlayer = null
 var _frog_player: AudioStreamPlayer = null
 var _drum_player: AudioStreamPlayer = null
 var _sfx_player: AudioStreamPlayer = null
+
+var _village_root: Node3D = null
+var _elder_node: Node3D = null
+var _farmer_node: Node3D = null
+var _farmer_rod: Node3D = null
+var _farmer_state: int = FarmerGuideState.FISHING
+var _farmer_wp_idx: int = 0
+var _farmer_wait_timer: float = 0.0
+var _farmer_bubble_timer: float = 0.0
+var _farmer_bubble_lbl: Label3D = null
+var _farmer_prompt_btn: Button = null
+var _prev_e_down: bool = false
+var _village_chickens: Array[Dictionary] = []
 
 
 func _exit_tree() -> void:
@@ -125,11 +150,14 @@ func setup(p_tgen: TerrainGen, p_general: General, p_soldiers: Array, p_stockpil
 	_cmd_ref = p_cmd
 
 	_build_region_props()
+	_build_village()
+	_build_farmer()
 	_build_story_props_and_atmosphere()
 	_setup_swamp_audio_players()
 	_spawn_blacksmith()
 	_spawn_crocodiles()
 	_build_hud_banner(p_hud)
+	_build_farmer_prompt(p_hud)
 
 
 static func _strip_collisions(node: Node) -> void:
@@ -450,51 +478,26 @@ func _set_swamp_atmosphere(active: bool) -> void:
 	if root == null:
 		return
 	var we := _find_world_environment()
-	var sun := root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
 	if active:
 		if we != null and we.environment != null:
 			var e := we.environment
 			_saved_env_props = {
-				"bg": e.background_mode,
-				"bg_col": e.background_color,
-				"amb_src": e.ambient_light_source,
-				"amb_col": e.ambient_light_color,
-				"amb_en": e.ambient_light_energy,
 				"fog_en": e.fog_enabled,
 				"fog_col": e.fog_light_color,
 				"fog_den": e.fog_density,
 			}
-			e.background_mode = Environment.BG_SKY
-			e.background_color = Color("#3a4a44")
-			e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-			e.ambient_light_color = Color("#5d7468")
-			e.ambient_light_energy = 0.42
 			e.fog_enabled = true
-			e.fog_light_color = Color("#6d787d")
-			e.fog_density = 0.0015
-		if sun != null:
-			_saved_sun_props = {"col": sun.light_color, "en": sun.light_energy, "rot": sun.rotation_degrees}
-			sun.light_color = Color("#f2deb0")
-			sun.light_energy = 1.05
-			sun.rotation_degrees = Vector3(-30.0, -40.0, 0.0)
+			e.fog_light_color = Color("#56695f")
+			e.fog_density = 0.0045
 		if _sfx != null:
 			_sfx.set_swamp_ambient_suppressed(true)
 		_atmo_applied = true
 	else:
 		if we != null and we.environment != null and not _saved_env_props.is_empty():
 			var e := we.environment
-			e.background_mode = int(_saved_env_props["bg"])
-			e.background_color = _saved_env_props["bg_col"]
-			e.ambient_light_source = int(_saved_env_props["amb_src"])
-			e.ambient_light_color = _saved_env_props["amb_col"]
-			e.ambient_light_energy = float(_saved_env_props["amb_en"])
 			e.fog_enabled = bool(_saved_env_props["fog_en"])
 			e.fog_light_color = _saved_env_props["fog_col"]
 			e.fog_density = float(_saved_env_props["fog_den"])
-		if sun != null and not _saved_sun_props.is_empty():
-			sun.light_color = _saved_sun_props["col"]
-			sun.light_energy = float(_saved_sun_props["en"])
-			sun.rotation_degrees = _saved_sun_props["rot"]
 		if _sfx != null:
 			_sfx.set_swamp_ambient_suppressed(false)
 		_atmo_applied = false
@@ -567,19 +570,41 @@ func _place_world_glb(glb_path: String, wp: Vector3, yaw: float = 0.0, scale_f: 
 
 
 func _build_region_props() -> void:
-	# 1. Cầu & Bến cảng dùng dock_platform.glb bắt ngang qua sông chính tại (180, -39.3) + boat.glb
+	# 1. Cầu gỗ bắc qua sông chính tại (170, -41.1) (tránh ngã 3 sông ở x=180) + Bến thuyền trên bờ Nam
 	var bp := SwampTerrain.WORLD_BRIDGE_POS
-	_place_world_glb(DOCK_MODEL, bp, PI * 0.5, 2.2, "SwampRiverDockBridge", 0.35)
-	_place_world_glb(DOCK_MODEL, bp + Vector3(0.0, 0.0, 5.5), PI * 0.5, 1.8, "", 0.25)
-	_place_world_glb(BOAT_MODEL, bp + Vector3(-5.5, 0.0, 1.5), 0.3, 1.25, "", 0.1)
-	_place_world_glb("res://assets/models/lantern_post.glb", bp + Vector3(-2.5, 0.0, -7.0), 0.0, 1.2)
-	_place_world_glb("res://assets/models/lantern_post.glb", bp + Vector3(2.5, 0.0, 8.0), 0.0, 1.2)
+	var bridge_packed := load("res://assets/models/bridge_wood.glb") as PackedScene
+	if bridge_packed != null:
+		var bridge_node := bridge_packed.instantiate() as Node3D
+		if bridge_node != null:
+			bridge_node.name = "SwampRiverDockBridge"
+			if _mat_lib == null:
+				var th: ArtThemeResource = ResourceLoader.load("res://config/medieval_art_theme.tres") as ArtThemeResource
+				_mat_lib = MedievalMaterialLibrary.new(th)
+			_mat_lib.reskin_node_tree(bridge_node, "res://assets/models/bridge_wood.glb")
+			bridge_node.position = Vector3(bp.x, -0.22, bp.z)
+			bridge_node.rotation.y = PI * 0.5
+			bridge_node.scale = Vector3(2.6, 1.55, 2.0)
+			var deck_sb := StaticBody3D.new()
+			deck_sb.collision_layer = 1
+			var deck_col := CollisionShape3D.new()
+			var deck_box := BoxShape3D.new()
+			deck_box.size = Vector3(5.6, 0.3, 2.0)
+			deck_col.shape = deck_box
+			deck_col.position = Vector3(-0.15, 0.18, 0.0)
+			deck_sb.add_child(deck_col)
+			bridge_node.add_child(deck_sb)
+			add_child(bridge_node)
+	var boat_node := _place_world_glb(BOAT_MODEL, Vector3(176.5, 0.0, -40.2), 0.45, 1.15, "SwampRiverBoat", 0.0)
+	if boat_node != null:
+		boat_node.position.y = -0.58
+	_place_world_glb("res://assets/models/lantern_post.glb", bp + Vector3(-2.6, 0.0, -7.2), 0.0, 1.2)
+	_place_world_glb("res://assets/models/lantern_post.glb", bp + Vector3(2.6, 0.0, 7.2), 0.0, 1.2)
 
-	var dp := SwampTerrain.WORLD_DOCK_POS
-	_place_world_glb("res://assets/models/camp_banner.glb", dp + Vector3(-5.0, 0.0, 1.5), 0.2, 1.25)
-	_place_world_glb("res://assets/models/barrel.glb", dp + Vector3(-3.0, 0.0, 2.0), 0.4, 1.1)
-	_place_world_glb("res://assets/models/crate.glb", dp + Vector3(3.2, 0.0, 2.0), -0.3, 1.1)
-	_place_world_glb("res://assets/models/signpost.glb", dp + Vector3(4.5, 0.0, 0.5), PI, 1.15)
+	var dp := SwampTerrain.WORLD_DOCK_POS + Vector3(0.0, 0.0, 1.5)
+	_place_world_glb("res://assets/models/camp_banner.glb", dp + Vector3(-3.2, 0.0, 0.5), 0.2, 1.15)
+	_place_world_glb("res://assets/models/barrel.glb", dp + Vector3(2.6, 0.0, 0.8), 0.4, 1.05)
+	_place_world_glb("res://assets/models/crate.glb", dp + Vector3(3.4, 0.0, -0.2), -0.3, 1.05)
+	_place_world_glb("res://assets/models/signpost.glb", dp + Vector3(3.2, 0.0, 1.8), PI, 1.15)
 
 	# 2. Đập gỗ mục dùng dam_wood.glb (và dam_wood_broken.glb khi vỡ) chắn ngang dòng sông nhỏ
 	var dam_wp := SwampTerrain.world_dam_pos()
@@ -1041,6 +1066,9 @@ func _process(delta: float) -> void:
 		open_scouting_briefing()
 	_was_in_swamp = gen_in_swamp
 
+	_update_farmer(delta)
+	_update_chickens(delta)
+
 	if _vignette_rect != null:
 		_vignette_rect.visible = false
 
@@ -1336,3 +1364,690 @@ func _deal_croc_damage(target_id: int, dmg: int) -> void:
 			CombatFX.spawn_damage_number(self, s.global_position, dmg, Color(1.0, 0.25, 0.25))
 			CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 			return
+
+
+func _build_village() -> void:
+	_village_root = Node3D.new()
+	_village_root.name = "Village"
+	_village_root.position = VILLAGE_WORLD_CENTER
+	add_child(_village_root)
+
+	var f := FileAccess.open(VILLAGE_LAYOUT_PATH, FileAccess.READ)
+	if f == null:
+		push_warning("SwampRegion: missing village_layout.json at %s" % VILLAGE_LAYOUT_PATH)
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return
+	var objects: Array = (parsed as Dictionary).get("objects", [])
+	for item in objects:
+		if not (item is Dictionary):
+			continue
+		var d: Dictionary = item
+		var model_name := str(d.get("model", ""))
+		if model_name == "":
+			continue
+		var lx := float(d.get("x", 0.0))
+		var lz := float(d.get("z", 0.0))
+		var rot_y := float(d.get("rot_y", 0.0))
+		var wx := VILLAGE_WORLD_CENTER.x + lx
+		var wz := VILLAGE_WORLD_CENTER.z + lz
+		var wy := _ground_y(wx, wz) - VILLAGE_WORLD_CENTER.y
+
+		if model_name == "big_tree":
+			var tree_node := _build_realistic_ancient_tree()
+			tree_node.position = Vector3(lx, wy, lz)
+			tree_node.rotation_degrees.y = rot_y
+			_village_root.add_child(tree_node)
+			_add_village_collision(tree_node, model_name)
+			continue
+
+		var path := VILLAGE_MODELS + model_name + ".glb"
+		if not ResourceLoader.exists(path):
+			continue
+		var packed := load(path) as PackedScene
+		if packed == null:
+			continue
+		var inst := packed.instantiate() as Node3D
+		if inst == null:
+			continue
+		if model_name == "path_tile":
+			wy -= 0.02
+			inst.rotation_degrees.x = -2.0
+		inst.position = Vector3(lx, wy, lz)
+		inst.rotation_degrees.y = rot_y
+		_apply_village_textures(inst, path, model_name)
+		_village_root.add_child(inst)
+		_add_village_collision(inst, model_name)
+		if model_name == "village_elder":
+			_elder_node = inst
+			CombatFX.play_anim(inst, "sit_idle", true)
+		elif model_name == "chicken":
+			CombatFX.play_anim(inst, "peck", true)
+			_village_chickens.append({
+				"node": inst,
+				"home": Vector3(wx, 0.0, wz),
+				"target": Vector3(wx, 0.0, wz),
+				"state": "peck",
+				"timer": randf_range(0.8, 2.6),
+			})
+
+	# Lush framing trees, rounded leafy trees & flowering bushes matching village.jpg
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261230
+	var tree_pool := [
+		"res://assets/models/tree_pine_v1.glb",
+		"res://assets/models/tree_pine_v2.glb",
+		"res://assets/models/tree_pine_v3.glb",
+	]
+	# Left, back, and right forest perimeter around the village
+	for i in range(44):
+		var lx := 0.0
+		var lz := 0.0
+		if i < 16:
+			lx = rng.randf_range(-25.0, -15.5)
+			lz = rng.randf_range(-22.0, 18.0)
+		elif i < 30:
+			lx = rng.randf_range(-18.0, 18.0)
+			lz = rng.randf_range(-25.5, -18.5)
+		else:
+			lx = rng.randf_range(16.5, 25.0)
+			lz = rng.randf_range(-20.0, 16.0)
+		var wp := VILLAGE_WORLD_CENTER + Vector3(lx, 0.0, lz)
+		if i % 3 == 0:
+			_spawn_village_leafy_tree(wp, rng.randf_range(0.9, 1.35), rng)
+		else:
+			_place_world_glb(tree_pool[i % tree_pool.size()], wp, rng.randf_range(0.0, TAU), rng.randf_range(1.0, 1.45))
+
+	# Rounded leafy deciduous trees in the right-hand grassy meadow & behind houses (as in village.jpg)
+	var leafy_spots := [
+		[Vector3(8.5, 0.0, 2.0), 0.95],
+		[Vector3(12.5, 0.0, -2.5), 1.05],
+		[Vector3(-4.0, 0.0, -14.0), 1.0],
+	]
+	for ls in leafy_spots:
+		var wp: Vector3 = VILLAGE_WORLD_CENTER + (ls[0] as Vector3)
+		_spawn_village_leafy_tree(wp, float(ls[1]), rng)
+
+	# Purple & white flowering bushes along the entrance path and left houses (matching village.jpg)
+	var flower_spots := [
+		[Vector3(2.8, 0.0, 15.0), Color(0.58, 0.28, 0.72), 1.15],
+		[Vector3(4.2, 0.0, 14.2), Color(0.64, 0.34, 0.78), 0.95],
+		[Vector3(-3.8, 0.0, 11.8), Color(0.94, 0.93, 0.88), 1.0],
+		[Vector3(-4.6, 0.0, 7.2), Color(0.92, 0.90, 0.84), 0.9],
+		[Vector3(-5.2, 0.0, 1.2), Color(0.58, 0.28, 0.72), 0.85],
+	]
+	for fs in flower_spots:
+		_spawn_flowering_bush(VILLAGE_WORLD_CENTER + (fs[0] as Vector3), fs[1] as Color, float(fs[2]), rng)
+
+	# Extra villagers standing & chatting in the village
+	var villager_spots := [
+		[Vector3(2.8, 0.0, 3.8), -110.0, Color(0.68, 0.52, 0.36), "talk"],
+		[Vector3(6.2, 0.0, -7.2), 35.0, Color(0.45, 0.56, 0.62), "idle"],
+		[Vector3(-5.0, 0.0, 3.6), -75.0, Color(0.62, 0.44, 0.36), "idle"],
+	]
+	var farmer_path := VILLAGE_MODELS + "farmer.glb"
+	if ResourceLoader.exists(farmer_path):
+		var fpack := load(farmer_path) as PackedScene
+		if fpack != null:
+			for vinfo in villager_spots:
+				var vnode := fpack.instantiate() as Node3D
+				if vnode == null:
+					continue
+				var vp: Vector3 = VILLAGE_WORLD_CENTER + (vinfo[0] as Vector3)
+				vnode.position = Vector3(vp.x, _ground_y(vp.x, vp.z), vp.z)
+				vnode.rotation_degrees.y = float(vinfo[1])
+				_tint_villager_shirt(vnode, vinfo[2] as Color)
+				add_child(vnode)
+				CombatFX.play_anim(vnode, str(vinfo[3]), true)
+
+	# Village torches & campfires registered with NightFireManager for night illumination
+	var night_fires: Variant = get_parent().get("_night_fires") if get_parent() != null else null
+	var torch_spots := [
+		Vector3(-4.2, 0.0, 16.8),
+		Vector3(4.2, 0.0, 16.8),
+		Vector3(-3.2, 0.0, 8.5),
+		Vector3(2.6, 0.0, 2.5),
+		Vector3(-2.5, 0.0, -5.5),
+		Vector3(5.2, 0.0, -9.0),
+	]
+	for ti in range(torch_spots.size()):
+		var tp: Vector3 = VILLAGE_WORLD_CENTER + (torch_spots[ti] as Vector3)
+		_place_world_glb("res://assets/models/torch_post.glb", tp, 0.0, 1.05)
+		if night_fires != null and night_fires.has_method("register_fire_source"):
+			var gy := _ground_y(tp.x, tp.z)
+			night_fires.register_fire_source("v_torch_%d" % ti, Vector3(tp.x, gy + 1.55, tp.z), gy, 6.0, 0.9, false)
+	var fire_wp := VILLAGE_WORLD_CENTER + Vector3(2.2, 0.0, 6.2)
+	_place_world_glb("res://assets/models/camp_fire.glb", fire_wp, 0.0, 1.1)
+	if night_fires != null and night_fires.has_method("register_fire_source"):
+		var fgy := _ground_y(fire_wp.x, fire_wp.z)
+		night_fires.register_fire_source("v_campfire", Vector3(fire_wp.x, fgy + 0.4, fire_wp.z), fgy, 9.0, 1.35, false)
+
+	for j in range(16):
+		var bx := rng.randf_range(-15.0, 16.0)
+		var bz := rng.randf_range(-19.0, 17.5)
+		if absf(bx) < 3.5 and bz > 10.0:
+			continue
+		if absf(bx) < 2.2 and absf(bz) < 12.0:
+			continue
+		_place_world_glb("res://assets/models/deco_bush.glb", VILLAGE_WORLD_CENTER + Vector3(bx, 0.0, bz), rng.randf_range(0.0, TAU), rng.randf_range(0.8, 1.25))
+
+
+var _village_tex_cache: Dictionary = {}
+
+
+func _make_noise_texture(key: String, base_col: Color, contrast: float, freq: float, seed_val: int) -> ImageTexture:
+	if _village_tex_cache.has(key):
+		return _village_tex_cache[key] as ImageTexture
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var fn := FastNoiseLite.new()
+	fn.seed = seed_val
+	fn.frequency = freq
+	for y in range(sz):
+		for x in range(sz):
+			var n := fn.get_noise_2d(float(x), float(y)) * contrast
+			var c := Color(
+				clampf(base_col.r + n, 0.0, 1.0),
+				clampf(base_col.g + n, 0.0, 1.0),
+				clampf(base_col.b + n * 0.9, 0.0, 1.0),
+				1.0
+			)
+			img.set_pixel(x, y, c)
+	var tex := ImageTexture.create_from_image(img)
+	_village_tex_cache[key] = tex
+	return tex
+
+
+func _apply_village_textures(node: Node, model_path: String, model_name: String) -> void:
+	if _mat_lib == null:
+		var th: ArtThemeResource = ResourceLoader.load("res://config/medieval_art_theme.tres") as ArtThemeResource
+		_mat_lib = MedievalMaterialLibrary.new(th)
+	_mat_lib.reskin_node_tree(node, model_path)
+	if model_name in ["village_elder", "farmer", "chicken"]:
+		return
+	_texture_village_recursive(node, model_name)
+
+
+func _texture_village_recursive(node: Node, model_name: String) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var cur := mi.get_surface_override_material(si)
+				if cur == null:
+					cur = mi.mesh.surface_get_material(si)
+				if cur is StandardMaterial3D:
+					var sm := cur as StandardMaterial3D
+					if sm.albedo_texture != null:
+						continue
+					var dup := sm.duplicate() as StandardMaterial3D
+					var c := dup.albedo_color
+					var key := "vtex_%s_%s" % [model_name, c.to_html(false)]
+					dup.albedo_texture = _make_noise_texture(key, c, 0.09, 0.22, model_name.hash() + si)
+					dup.albedo_color = Color.WHITE
+					dup.roughness = maxf(0.84, dup.roughness)
+					dup.uv1_triplanar = true
+					dup.uv1_scale = Vector3(0.45, 0.45, 0.45)
+					mi.set_surface_override_material(si, dup)
+	for ch in node.get_children():
+		_texture_village_recursive(ch, model_name)
+
+
+func _build_realistic_ancient_tree() -> Node3D:
+	var root := Node3D.new()
+	root.name = "big_tree"
+	var bark_mat := StandardMaterial3D.new()
+	bark_mat.albedo_texture = _make_noise_texture("ancient_bark", Color(0.32, 0.22, 0.14), 0.10, 0.28, 701)
+	bark_mat.roughness = 0.94
+	bark_mat.uv1_triplanar = true
+	bark_mat.uv1_scale = Vector3(0.6, 0.6, 0.6)
+
+	# Gnarled main trunk
+	var trunk := MeshInstance3D.new()
+	var tm := CylinderMesh.new()
+	tm.top_radius = 0.72
+	tm.bottom_radius = 1.28
+	tm.height = 4.6
+	tm.radial_segments = 10
+	trunk.mesh = tm
+	trunk.position.y = 2.2
+	trunk.material_override = bark_mat
+	root.add_child(trunk)
+
+	# Spreading surface roots
+	for i in range(6):
+		var a := float(i) * TAU / 6.0 + 0.25
+		var r_mi := MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = 0.16
+		rm.bottom_radius = 0.38
+		rm.height = 2.4
+		rm.radial_segments = 7
+		r_mi.mesh = rm
+		r_mi.position = Vector3(cos(a) * 1.45, 0.35, sin(a) * 1.45)
+		r_mi.rotation = Vector3(0.0, -a, deg_to_rad(68.0))
+		r_mi.material_override = bark_mat
+		root.add_child(r_mi)
+
+	# Thick outward branches
+	for i in range(5):
+		var a := float(i) * TAU / 5.0 + 0.4
+		var b_mi := MeshInstance3D.new()
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.22
+		bm.bottom_radius = 0.42
+		bm.height = 3.4
+		bm.radial_segments = 7
+		b_mi.mesh = bm
+		b_mi.position = Vector3(cos(a) * 1.25, 4.4, sin(a) * 1.25)
+		b_mi.rotation = Vector3(0.0, -a, deg_to_rad(-48.0))
+		b_mi.material_override = bark_mat
+		root.add_child(b_mi)
+
+	# Lush multi-layered organic foliage tufts (faceted irregular clusters + hanging vines, not balloons)
+	var leaf_cols := [Color(0.18, 0.36, 0.15), Color(0.24, 0.42, 0.18), Color(0.29, 0.48, 0.21), Color(0.35, 0.54, 0.24)]
+	var trng := RandomNumberGenerator.new()
+	trng.seed = 20261231
+	var tuft_mats: Array[StandardMaterial3D] = []
+	for ci in range(leaf_cols.size()):
+		var lmat := StandardMaterial3D.new()
+		lmat.albedo_texture = _make_noise_texture("anc_leaf_%d" % ci, leaf_cols[ci], 0.11, 0.28, 910 + ci)
+		lmat.roughness = 0.90
+		lmat.uv1_triplanar = true
+		tuft_mats.append(lmat)
+	for ti in range(46):
+		var ang := trng.randf_range(0.0, TAU)
+		var rad := trng.randf_range(0.3, 4.4)
+		var h_y := trng.randf_range(4.8, 8.2) - rad * 0.24
+		var tuft := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = trng.randf_range(0.55, 1.15)
+		cm.bottom_radius = trng.randf_range(0.85, 1.55)
+		cm.height = trng.randf_range(0.75, 1.35)
+		cm.radial_segments = 6
+		tuft.mesh = cm
+		tuft.position = Vector3(cos(ang) * rad, h_y, sin(ang) * rad)
+		tuft.rotation = Vector3(trng.randf_range(-0.38, 0.38), trng.randf_range(0.0, TAU), trng.randf_range(-0.38, 0.38))
+		tuft.material_override = tuft_mats[ti % tuft_mats.size()]
+		root.add_child(tuft)
+	# Hanging aerial roots
+	for vi in range(10):
+		var vang := trng.randf_range(0.0, TAU)
+		var vrad := trng.randf_range(1.6, 3.3)
+		var vine := MeshInstance3D.new()
+		var vm := CylinderMesh.new()
+		vm.top_radius = 0.03
+		vm.bottom_radius = 0.018
+		vm.height = trng.randf_range(1.6, 2.8)
+		vm.radial_segments = 5
+		vine.mesh = vm
+		vine.position = Vector3(cos(vang) * vrad, 4.2, sin(vang) * vrad)
+		vine.material_override = bark_mat
+		root.add_child(vine)
+	return root
+
+
+func _spawn_village_leafy_tree(wp: Vector3, scale_f: float, rng: RandomNumberGenerator) -> void:
+	var tree_path := "res://assets/models/tree.glb"
+	if ResourceLoader.exists(tree_path):
+		var node := _place_world_glb(tree_path, wp, rng.randf_range(0.0, TAU), scale_f * 1.15)
+		if node != null:
+			return
+	_place_world_glb("res://assets/models/tree_pine_v1.glb", wp, rng.randf_range(0.0, TAU), scale_f)
+
+
+func _tint_villager_shirt(vnode: Node3D, col: Color) -> void:
+	var body := vnode.find_child("body", true, false)
+	if body == null:
+		return
+	for ch in body.get_children():
+		if ch is MeshInstance3D:
+			var mi := ch as MeshInstance3D
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = col
+			mat.roughness = 0.88
+			mi.material_override = mat
+			break
+
+
+func _update_chickens(delta: float) -> void:
+	for c in _village_chickens:
+		var node: Node3D = c["node"] as Node3D
+		if not is_instance_valid(node):
+			continue
+		c["timer"] = float(c["timer"]) - delta
+		if str(c["state"]) == "peck":
+			if float(c["timer"]) <= 0.0:
+				var home: Vector3 = c["home"] as Vector3
+				var ang := randf_range(0.0, TAU)
+				var dist := randf_range(1.2, 3.6)
+				c["target"] = Vector3(home.x + cos(ang) * dist, 0.0, home.z + sin(ang) * dist)
+				c["state"] = "walk"
+				c["timer"] = randf_range(1.8, 3.2)
+		else:
+			var wp := node.global_position
+			var tgt: Vector3 = c["target"] as Vector3
+			var to_t := Vector2(tgt.x - wp.x, tgt.z - wp.z)
+			if to_t.length() <= 0.25 or float(c["timer"]) <= 0.0:
+				c["state"] = "peck"
+				c["timer"] = randf_range(1.5, 3.5)
+				CombatFX.play_anim(node, "peck", true)
+				continue
+			var dir := to_t.normalized()
+			var nx := wp.x + dir.x * 1.35 * delta
+			var nz := wp.z + dir.y * 1.35 * delta
+			var wy := _ground_y(nx, nz) - VILLAGE_WORLD_CENTER.y
+			node.position = Vector3(nx - VILLAGE_WORLD_CENTER.x, wy, nz - VILLAGE_WORLD_CENTER.z)
+			node.rotation.y = atan2(-dir.x, -dir.y)
+
+
+func _spawn_flowering_bush(wp: Vector3, flower_col: Color, scale_f: float, rng: RandomNumberGenerator) -> void:
+	var root := Node3D.new()
+	root.position = Vector3(wp.x, _ground_y(wp.x, wp.z), wp.z)
+	root.rotation.y = rng.randf_range(0.0, TAU)
+	root.scale = Vector3.ONE * scale_f
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_texture = _make_noise_texture("bush_green", Color(0.20, 0.36, 0.16), 0.08, 0.3, 720)
+	bmat.roughness = 0.90
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = flower_col
+	fmat.roughness = 0.78
+	for i in range(4):
+		var sm := SphereMesh.new()
+		sm.radius = 0.65
+		sm.height = 1.0
+		sm.radial_segments = 7
+		sm.rings = 4
+		var mi := MeshInstance3D.new()
+		mi.mesh = sm
+		mi.position = Vector3(rng.randf_range(-0.45, 0.45), 0.42 + rng.randf_range(0.0, 0.2), rng.randf_range(-0.45, 0.45))
+		mi.material_override = bmat
+		root.add_child(mi)
+	for j in range(10):
+		var fm := SphereMesh.new()
+		fm.radius = 0.22
+		fm.height = 0.38
+		fm.radial_segments = 6
+		fm.rings = 3
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = fm
+		fmi.position = Vector3(rng.randf_range(-0.65, 0.65), rng.randf_range(0.45, 0.95), rng.randf_range(-0.65, 0.65))
+		fmi.material_override = fmat
+		root.add_child(fmi)
+	add_child(root)
+
+
+func _add_village_collision(inst: Node3D, model_name: String) -> void:
+	if model_name in ["path_tile", "vegetable_patch", "chicken", "village_elder", "elder_seat", "lantern_post", "firewood_pile", "weapon_crate", "cart", "net_rack"]:
+		return
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 1
+	if model_name in ["house_a", "house_b", "house_small", "storehouse"]:
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(5.6, 2.8, 4.2) if model_name == "storehouse" else (Vector3(5.2, 2.6, 3.8) if model_name == "house_b" else (Vector3(4.4, 2.6, 3.6) if model_name == "house_a" else Vector3(3.4, 2.4, 3.0)))
+		col.shape = box
+		col.position = Vector3(0.0, box.size.y * 0.5, 0.0)
+		sb.add_child(col)
+	elif model_name in ["well", "big_tree", "hay_stack", "water_jar"]:
+		var col := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 1.05 if model_name == "big_tree" else (0.95 if model_name in ["well", "hay_stack"] else 0.55)
+		cyl.height = 2.6
+		col.shape = cyl
+		col.position = Vector3(0.0, 1.3, 0.0)
+		sb.add_child(col)
+	elif model_name == "village_gate":
+		for sx in [-2.8, 2.8]:
+			var col := CollisionShape3D.new()
+			var cyl := CylinderShape3D.new()
+			cyl.radius = 0.4
+			cyl.height = 3.2
+			col.shape = cyl
+			col.position = Vector3(sx, 1.6, 0.0)
+			sb.add_child(col)
+	elif model_name == "fence_bamboo":
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(2.0, 1.2, 0.28)
+		col.shape = box
+		col.position = Vector3(0.0, 0.6, 0.0)
+		sb.add_child(col)
+	else:
+		sb.queue_free()
+		return
+	inst.add_child(sb)
+
+
+func _build_farmer() -> void:
+	var path := VILLAGE_MODELS + "farmer.glb"
+	if not ResourceLoader.exists(path):
+		return
+	var packed := load(path) as PackedScene
+	if packed == null:
+		return
+	_farmer_node = packed.instantiate() as Node3D
+	if _farmer_node == null:
+		return
+	_farmer_node.name = "SwampFarmer"
+	add_child(_farmer_node)
+
+	# Wooden chair for the farmer on the riverbank
+	var chair_path := VILLAGE_MODELS + "elder_seat.glb"
+	if ResourceLoader.exists(chair_path):
+		var cpack := load(chair_path) as PackedScene
+		if cpack != null:
+			var chair := cpack.instantiate() as Node3D
+			if chair != null:
+				chair.name = "SwampFarmerChair"
+				chair.position = Vector3(FARMER_FISH_POS.x, _ground_y(FARMER_FISH_POS.x, FARMER_FISH_POS.z), FARMER_FISH_POS.z)
+				chair.rotation.y = 0.0
+				_apply_village_textures(chair, chair_path, "elder_seat")
+				add_child(chair)
+
+	# Fishing rod attached to arm_r (visible only while sitting & fishing)
+	var arm_r := _farmer_node.find_child("arm_r", true, false) as Node3D
+	if arm_r != null:
+		_farmer_rod = Node3D.new()
+		_farmer_rod.name = "FishingRod"
+		_farmer_rod.position = Vector3(0.0, -0.52, 0.0)
+		var pole_mi := MeshInstance3D.new()
+		var pole_mesh := CylinderMesh.new()
+		pole_mesh.top_radius = 0.02
+		pole_mesh.bottom_radius = 0.035
+		pole_mesh.height = 2.2
+		pole_mi.mesh = pole_mesh
+		pole_mi.position = Vector3(0.0, 0.35, -0.95)
+		pole_mi.rotation_degrees.x = -68.0
+		var pole_mat := StandardMaterial3D.new()
+		pole_mat.albedo_color = Color(0.42, 0.28, 0.14)
+		pole_mi.material_override = pole_mat
+		_farmer_rod.add_child(pole_mi)
+
+		var line_mi := MeshInstance3D.new()
+		var line_mesh := CylinderMesh.new()
+		line_mesh.top_radius = 0.008
+		line_mesh.bottom_radius = 0.008
+		line_mesh.height = 1.6
+		line_mi.mesh = line_mesh
+		line_mi.position = Vector3(0.0, -0.05, -1.96)
+		var line_mat := StandardMaterial3D.new()
+		line_mat.albedo_color = Color(0.85, 0.85, 0.82)
+		line_mi.material_override = line_mat
+		_farmer_rod.add_child(line_mi)
+		arm_r.add_child(_farmer_rod)
+
+	_farmer_bubble_lbl = Label3D.new()
+	_farmer_bubble_lbl.position = Vector3(0.0, 2.35, 0.0)
+	_farmer_bubble_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_farmer_bubble_lbl.font_size = 24
+	_farmer_bubble_lbl.outline_size = 6
+	_farmer_bubble_lbl.modulate = Color(1.0, 0.96, 0.82)
+	_farmer_bubble_lbl.visible = false
+	_farmer_node.add_child(_farmer_bubble_lbl)
+
+	_pose_farmer_fishing(true)
+
+
+func _pose_farmer_fishing(enable: bool) -> void:
+	if _farmer_node == null:
+		return
+	var ap := _farmer_node.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if enable:
+		if ap != null and ap.is_playing():
+			ap.stop()
+		_farmer_node.position = Vector3(FARMER_FISH_POS.x, _ground_y(FARMER_FISH_POS.x, FARMER_FISH_POS.z) - 0.14, FARMER_FISH_POS.z)
+		_farmer_node.rotation.y = 0.0
+		for bone_rot in [
+			["leg_l", Vector3(82.0, 0.0, 0.0)],
+			["leg_r", Vector3(82.0, 0.0, 0.0)],
+			["body", Vector3(8.0, 0.0, 0.0)],
+			["arm_l", Vector3(32.0, 0.0, 0.0)],
+			["arm_r", Vector3(58.0, 0.0, 0.0)],
+		]:
+			var bn := _farmer_node.find_child(str(bone_rot[0]), true, false) as Node3D
+			if bn != null:
+				bn.rotation_degrees = bone_rot[1] as Vector3
+		if _farmer_rod != null:
+			_farmer_rod.visible = true
+	else:
+		for bname in ["leg_l", "leg_r", "body", "arm_l", "arm_r"]:
+			var bn := _farmer_node.find_child(bname, true, false) as Node3D
+			if bn != null:
+				bn.rotation_degrees = Vector3.ZERO
+		if _farmer_rod != null:
+			_farmer_rod.visible = false
+		_farmer_node.position.y = _walkable_y(_farmer_node.position.x, _farmer_node.position.z)
+
+
+func _walkable_y(x: float, z: float) -> float:
+	if _tgen != null:
+		return _tgen.walkable_height_at(x, z)
+	return 0.0
+
+
+func _build_farmer_prompt(p_hud: Control) -> void:
+	if p_hud == null:
+		return
+	_farmer_prompt_btn = Button.new()
+	_farmer_prompt_btn.name = "SwampFarmerPrompt"
+	_farmer_prompt_btn.text = "🎣 Hỏi người nông dân [E]"
+	_farmer_prompt_btn.visible = false
+	_farmer_prompt_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_farmer_prompt_btn.offset_left = -135.0
+	_farmer_prompt_btn.offset_right = 135.0
+	_farmer_prompt_btn.offset_top = -145.0
+	_farmer_prompt_btn.offset_bottom = -105.0
+	_farmer_prompt_btn.pressed.connect(_on_farmer_prompt_pressed)
+	p_hud.add_child(_farmer_prompt_btn)
+
+
+func _on_farmer_prompt_pressed() -> void:
+	if _farmer_state != FarmerGuideState.FISHING:
+		return
+	_pose_farmer_fishing(false)
+	_farmer_state = FarmerGuideState.GUIDING
+	_farmer_wp_idx = 0
+	_farmer_wait_timer = 0.0
+	_show_farmer_bubble("Bạn muốn giải cứu ông thợ rèn sao? Tôi biết một người có kinh nghiệm. Hãy đi theo tôi.", 4.0)
+	CombatFX.play_anim(_farmer_node, "walk", true)
+
+
+func _show_farmer_bubble(msg: String, duration: float) -> void:
+	if _farmer_bubble_lbl == null:
+		return
+	_farmer_bubble_lbl.text = msg
+	_farmer_bubble_lbl.visible = true
+	_farmer_bubble_timer = duration
+
+
+func _update_farmer(delta: float) -> void:
+	if _farmer_node == null or _general == null:
+		return
+	if _farmer_bubble_timer > 0.0:
+		_farmer_bubble_timer -= delta
+		if _farmer_bubble_timer <= 0.0 and _farmer_bubble_lbl != null:
+			_farmer_bubble_lbl.visible = false
+
+	var e_down := Input.is_key_pressed(KEY_E) and get_viewport().gui_get_focus_owner() == null
+	var e_just := e_down and not _prev_e_down
+	_prev_e_down = e_down
+
+	var gpos := _general.global_position
+	var fpos := _farmer_node.global_position
+	var dist_to_gen := Vector2(gpos.x - fpos.x, gpos.z - fpos.z).length()
+
+	if _farmer_prompt_btn != null:
+		_farmer_prompt_btn.visible = (_farmer_state == FarmerGuideState.FISHING and dist_to_gen <= 4.0)
+
+	if _farmer_state == FarmerGuideState.FISHING:
+		if dist_to_gen <= 4.0 and e_just:
+			_on_farmer_prompt_pressed()
+		return
+
+	var waypoints := [
+		Vector3(167.5, 0.0, -34.2),
+		Vector3(170.0, 0.0, -34.5),
+		Vector3(170.0, 0.0, -41.1),
+		Vector3(170.0, 0.0, -48.5),
+		Vector3(174.5, 0.0, -57.5),
+		Vector3(180.0, 0.0, -68.0),
+		Vector3(177.2, 0.0, -67.5),
+	]
+
+	if _farmer_state == FarmerGuideState.GUIDING:
+		if dist_to_gen > 12.0:
+			_farmer_state = FarmerGuideState.WAITING
+			_farmer_wait_timer = 0.0
+			CombatFX.play_anim(_farmer_node, "wave", true)
+			_show_farmer_bubble("Lối này!", 2.5)
+			return
+		var wp: Vector3 = waypoints[mini(_farmer_wp_idx, waypoints.size() - 1)]
+		var to_wp := Vector2(wp.x - fpos.x, wp.z - fpos.z)
+		if to_wp.length() <= 0.45:
+			_farmer_wp_idx += 1
+			if _farmer_wp_idx >= waypoints.size():
+				_farmer_state = FarmerGuideState.ARRIVED
+				CombatFX.play_anim(_farmer_node, "talk", true)
+				if _elder_node != null:
+					var to_e := Vector2(_elder_node.global_position.x - fpos.x, _elder_node.global_position.z - fpos.z)
+					if to_e.length() > 0.05:
+						_farmer_node.rotation.y = atan2(-to_e.x, -to_e.y)
+				_show_farmer_bubble("Thưa cụ, những người này muốn vào cứu ông thợ rèn ạ.", 3.5)
+			return
+		var dir := to_wp.normalized()
+		var nx := fpos.x + dir.x * 4.0 * delta
+		var nz := fpos.z + dir.y * 4.0 * delta
+		_farmer_node.position = Vector3(nx, _walkable_y(nx, nz), nz)
+		_farmer_node.rotation.y = atan2(-dir.x, -dir.y)
+		CombatFX.play_anim(_farmer_node, "walk", false)
+	elif _farmer_state == FarmerGuideState.WAITING:
+		var to_g := Vector2(gpos.x - fpos.x, gpos.z - fpos.z)
+		if to_g.length() > 0.05:
+			_farmer_node.rotation.y = atan2(-to_g.x, -to_g.y)
+		if dist_to_gen <= 12.0:
+			_farmer_state = FarmerGuideState.GUIDING
+			CombatFX.play_anim(_farmer_node, "walk", true)
+			return
+		_farmer_wait_timer += delta
+		if _farmer_wait_timer >= 10.0:
+			_farmer_state = FarmerGuideState.RETURNING
+			CombatFX.play_anim(_farmer_node, "walk", true)
+	elif _farmer_state == FarmerGuideState.RETURNING:
+		var target := FARMER_FISH_POS
+		var to_home := Vector2(target.x - fpos.x, target.z - fpos.z)
+		if to_home.length() <= 0.5:
+			_farmer_state = FarmerGuideState.FISHING
+			_pose_farmer_fishing(true)
+			return
+		var dir := to_home.normalized()
+		var nx := fpos.x + dir.x * 4.0 * delta
+		var nz := fpos.z + dir.y * 4.0 * delta
+		_farmer_node.position = Vector3(nx, _walkable_y(nx, nz), nz)
+		_farmer_node.rotation.y = atan2(-dir.x, -dir.y)
+		CombatFX.play_anim(_farmer_node, "walk", false)
+	elif _farmer_state == FarmerGuideState.ARRIVED:
+		if _farmer_bubble_timer <= 0.0:
+			CombatFX.play_anim(_farmer_node, "idle", false)

@@ -30,6 +30,10 @@ def person(name, shirt, pants, old=False, sit=False):
         a = body.child(nm,(x,.57,0)); b(a,shirt,0,-.3,0,.2,.24,.36); b(a,"skin",0,-.56,0,.17,.2,.27)
         if old and nm=="arm_r":
             b(a,"wood",0,-.5 if not sit else -.55,-.3,.08,.08,1.15); b(a,"wood_d",0,.62,-.3,.16,.16,.14)
+        if name=="farmer" and nm=="arm_r":
+            rod = a.child("fishing_rod",(0,-.54,0))
+            rod.beam("wood_d",(0,0,0),(0,.75,-1.9),.04)
+            rod.beam("rope",(0,.75,-1.9),(0,-.65,-1.95),.015)
     return root
 def clips(specs):
     out = []
@@ -42,6 +46,7 @@ def farmer():
     w=[0,30,0,-30,0]; wn=[-v for v in w]
     return person("farmer","cloth_g","pants"), clips([
      ("idle",[0,1,2],{("arm_l","x"):[0,5,0],("arm_r","x"):[0,5,0],("head","y"):[-8,8,-8]}),
+     ("sit_fish",[0,1.2,2.4],{("leg_l","x"):[82,82,82],("leg_r","x"):[82,82,82],("body","x"):[8,11,8],("arm_l","x"):[35,38,35],("arm_r","x"):[58,64,58],("head","y"):[-5,6,-5]}),
      ("walk",[0,.2,.4,.6,.8],{("leg_l","x"):w,("leg_r","x"):wn,("arm_l","x"):wn,("arm_r","x"):w}),
      ("talk",[0,.4,.8,1.2],{("arm_r","x"):[20,55,30,20],("head","y"):[0,6,-6,0]}),
      ("wave",[0,.3,.6,.9],{("arm_r","z"):[150,120,160,150]})])

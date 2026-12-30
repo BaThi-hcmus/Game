@@ -106,8 +106,8 @@ func walkable_height_at(x: float, z: float) -> float:
 	# Main stone bridge at (0, -30)
 	if absf(x) <= 2.4 and z >= -36.5 and z <= -23.5:
 		return maxf(h, 0.05)
-	# Swamp dock bridge at (180, -39.3)
-	if absf(x - 180.0) <= 3.2 and z >= -46.5 and z <= -32.0:
+	# Swamp dock bridge at (170, -41.1)
+	if absf(x - 170.0) <= 3.2 and z >= -48.5 and z <= -34.0:
 		return maxf(h, 0.05)
 	# Units wading in water or mossy shallows (below -0.52m) must stay clearly submerged below WATER_Y (-0.62)
 	if height_at(x, z) < -0.52:
@@ -204,6 +204,13 @@ func height_at(x: float, z: float) -> float:
 
 	# Keep dry land >= 0.0 so noise valleys never flood under the water plane
 	h = maxf(0.0, h)
+
+	# Village clearing north of swamp bridge at (180, -84): gentle uphill slope toward -Z
+	var vd := Vector2((x - 180.0) / 26.0, (z + 84.0) / 24.0).length()
+	if vd < 1.35:
+		var vt := smoothstep(1.35, 0.78, vd)
+		var target_vh := lerpf(0.15, 1.35, clampf((-62.0 - z) / 38.0, 0.0, 1.0))
+		h = lerpf(h, target_vh, vt)
 
 	# Expanded Organic Swamp Basin at (240, 100) with Center Mound & lush surrounding islands
 	var swamp_d := Vector2((x - 240.0) / 1.15, z - 100.0).length()
