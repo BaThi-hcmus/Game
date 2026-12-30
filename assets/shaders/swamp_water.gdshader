@@ -9,9 +9,9 @@ uniform vec4 night_shallow_mud_color : source_color = vec4(0.110, 0.145, 0.165, 
 uniform vec4 night_mid_color : source_color = vec4(0.075, 0.120, 0.168, 1.0);
 uniform vec4 night_deep_color : source_color = vec4(0.047, 0.086, 0.141, 1.0);
 
-uniform vec4 algae_fresh_color : source_color = vec4(0.353, 0.471, 0.173, 1.0);
-uniform vec4 algae_bright_color : source_color = vec4(0.471, 0.561, 0.220, 1.0);
-uniform vec4 algae_dark_color : source_color = vec4(0.260, 0.325, 0.135, 1.0);
+uniform vec4 algae_fresh_color : source_color = vec4(0.205, 0.265, 0.145, 1.0);
+uniform vec4 algae_bright_color : source_color = vec4(0.265, 0.320, 0.175, 1.0);
+uniform vec4 algae_dark_color : source_color = vec4(0.145, 0.190, 0.105, 1.0);
 
 uniform vec4 sky_sheen_day : source_color = vec4(0.52, 0.62, 0.68, 1.0);
 uniform vec4 sky_sheen_night : source_color = vec4(0.28, 0.38, 0.50, 1.0);

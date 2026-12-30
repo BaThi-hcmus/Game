@@ -1595,107 +1595,246 @@ func _texture_village_recursive(node: Node, model_name: String) -> void:
 		_texture_village_recursive(ch, model_name)
 
 
+func _make_leaf_cluster_texture() -> ImageTexture:
+	if _village_tex_cache.has("leaf_cluster_rgba"):
+		return _village_tex_cache["leaf_cluster_rgba"] as ImageTexture
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261232
+	# Draw ~75 individual pointed/oval leaves forming a feathery botanical cluster
+	for _i in range(75):
+		var ang := rng.randf_range(0.0, TAU)
+		var dist := rng.randf_range(0.0, 44.0)
+		var cx := 64.0 + cos(ang) * dist
+		var cy := 64.0 + sin(ang) * dist
+		var la := ang + rng.randf_range(-0.55, 0.55)
+		var rx := rng.randf_range(8.0, 14.5)
+		var ry := rng.randf_range(4.2, 7.2)
+		var ca := cos(la)
+		var sa := sin(la)
+		var shade := rng.randf_range(0.76, 1.12)
+		var edge_col := Color(0.22 * shade, 0.31 * shade, 0.16 * shade, 1.0)
+		var min_x := maxi(0, int(floor(cx - rx - 2)))
+		var max_x := mini(sz - 1, int(ceil(cx + rx + 2)))
+		var min_y := maxi(0, int(floor(cy - rx - 2)))
+		var max_y := mini(sz - 1, int(ceil(cy + rx + 2)))
+		for py in range(min_y, max_y + 1):
+			for px in range(min_x, max_x + 1):
+				var dx := float(px) - cx
+				var dy := float(py) - cy
+				var u := (dx * ca + dy * sa) / rx
+				var v := (-dx * sa + dy * ca) / ry
+				# Pointed leaf silhouette
+				var pinch := 1.0 - 0.35 * absf(u)
+				if u * u + (v / maxf(0.25, pinch)) * (v / maxf(0.25, pinch)) <= 1.0:
+					var vein := 1.0 + (0.12 if absf(v) < 0.18 else 0.0)
+					img.set_pixel(px, py, Color(clampf(edge_col.r * vein, 0.0, 1.0), clampf(edge_col.g * vein, 0.0, 1.0), clampf(edge_col.b * vein, 0.0, 1.0), 1.0))
+	var tex := ImageTexture.create_from_image(img)
+	_village_tex_cache["leaf_cluster_rgba"] = tex
+	return tex
+
+
+func _make_leaf_card_material(key: String, tint: Color) -> StandardMaterial3D:
+	if _village_tex_cache.has(key):
+		return _village_tex_cache[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _make_leaf_cluster_texture()
+	m.albedo_color = tint
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.36
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
+	m.roughness = 0.90
+	m.metallic = 0.0
+	_village_tex_cache[key] = m
+	return m
+
+
+func _add_leaf_card_cluster(parent: Node3D, center: Vector3, card_size: float, count: int, mat: StandardMaterial3D, rng: RandomNumberGenerator) -> void:
+	var qm := QuadMesh.new()
+	qm.size = Vector2(card_size, card_size)
+	for _i in range(count):
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		mi.position = center + Vector3(
+			rng.randf_range(-card_size * 0.35, card_size * 0.35),
+			rng.randf_range(-card_size * 0.22, card_size * 0.25),
+			rng.randf_range(-card_size * 0.35, card_size * 0.35)
+		)
+		mi.rotation = Vector3(
+			rng.randf_range(-0.95, 0.95),
+			rng.randf_range(0.0, TAU),
+			rng.randf_range(-0.75, 0.75)
+		)
+		mi.material_override = mat
+		parent.add_child(mi)
+
+
 func _build_realistic_ancient_tree() -> Node3D:
 	var root := Node3D.new()
 	root.name = "big_tree"
 	var bark_mat := StandardMaterial3D.new()
-	bark_mat.albedo_texture = _make_noise_texture("ancient_bark", Color(0.32, 0.22, 0.14), 0.10, 0.28, 701)
+	bark_mat.albedo_texture = _make_noise_texture("ancient_bark", Color(0.36, 0.24, 0.14), 0.11, 0.30, 701)
 	bark_mat.roughness = 0.94
 	bark_mat.uv1_triplanar = true
-	bark_mat.uv1_scale = Vector3(0.6, 0.6, 0.6)
+	bark_mat.uv1_scale = Vector3(0.7, 0.7, 0.7)
 
-	# Gnarled main trunk
-	var trunk := MeshInstance3D.new()
-	var tm := CylinderMesh.new()
-	tm.top_radius = 0.72
-	tm.bottom_radius = 1.28
-	tm.height = 4.6
-	tm.radial_segments = 10
-	trunk.mesh = tm
-	trunk.position.y = 2.2
-	trunk.material_override = bark_mat
-	root.add_child(trunk)
+	# Curved gnarled trunk (2 segments like old-tree.jpeg)
+	var trunk_low := MeshInstance3D.new()
+	var tm1 := CylinderMesh.new()
+	tm1.top_radius = 0.68
+	tm1.bottom_radius = 1.18
+	tm1.height = 2.6
+	tm1.radial_segments = 10
+	trunk_low.mesh = tm1
+	trunk_low.position = Vector3(0.0, 1.25, 0.0)
+	trunk_low.rotation = Vector3(0.04, 0.0, -0.06)
+	trunk_low.material_override = bark_mat
+	root.add_child(trunk_low)
 
-	# Spreading surface roots
+	var trunk_up := MeshInstance3D.new()
+	var tm2 := CylinderMesh.new()
+	tm2.top_radius = 0.48
+	tm2.bottom_radius = 0.70
+	tm2.height = 2.2
+	tm2.radial_segments = 9
+	trunk_up.mesh = tm2
+	trunk_up.position = Vector3(0.18, 3.3, -0.08)
+	trunk_up.rotation = Vector3(-0.06, 0.0, 0.08)
+	trunk_up.material_override = bark_mat
+	root.add_child(trunk_up)
+
+	# Spreading surface roots at base
 	for i in range(6):
 		var a := float(i) * TAU / 6.0 + 0.25
 		var r_mi := MeshInstance3D.new()
 		var rm := CylinderMesh.new()
-		rm.top_radius = 0.16
-		rm.bottom_radius = 0.38
-		rm.height = 2.4
+		rm.top_radius = 0.12
+		rm.bottom_radius = 0.34
+		rm.height = 2.2
 		rm.radial_segments = 7
 		r_mi.mesh = rm
-		r_mi.position = Vector3(cos(a) * 1.45, 0.35, sin(a) * 1.45)
-		r_mi.rotation = Vector3(0.0, -a, deg_to_rad(68.0))
+		r_mi.position = Vector3(cos(a) * 1.25, 0.28, sin(a) * 1.25)
+		r_mi.rotation = Vector3(0.0, -a, deg_to_rad(72.0))
 		r_mi.material_override = bark_mat
 		root.add_child(r_mi)
 
-	# Thick outward branches
-	for i in range(5):
-		var a := float(i) * TAU / 5.0 + 0.4
+	# Visible spreading branches & sub-twigs reaching into the canopy (as in old-tree.jpeg)
+	var branch_tips: Array[Vector3] = []
+	for i in range(6):
+		var a := float(i) * TAU / 6.0 + 0.35
+		var b_len := 3.0 + (0.5 if i % 2 == 0 else 0.0)
 		var b_mi := MeshInstance3D.new()
 		var bm := CylinderMesh.new()
-		bm.top_radius = 0.22
-		bm.bottom_radius = 0.42
-		bm.height = 3.4
+		bm.top_radius = 0.15
+		bm.bottom_radius = 0.34
+		bm.height = b_len
 		bm.radial_segments = 7
 		b_mi.mesh = bm
-		b_mi.position = Vector3(cos(a) * 1.25, 4.4, sin(a) * 1.25)
-		b_mi.rotation = Vector3(0.0, -a, deg_to_rad(-48.0))
+		b_mi.position = Vector3(0.12 + cos(a) * 1.25, 4.75, -0.05 + sin(a) * 1.25)
+		b_mi.rotation = Vector3(0.0, -a, deg_to_rad(-52.0))
 		b_mi.material_override = bark_mat
 		root.add_child(b_mi)
+		var tip := Vector3(0.12 + cos(a) * 2.75, 5.75 + (0.45 if i % 2 == 0 else -0.15), -0.05 + sin(a) * 2.75)
+		branch_tips.append(tip)
+		# Sub-branch fork
+		var sub_a := a + 0.42
+		var sb := MeshInstance3D.new()
+		var sbm := CylinderMesh.new()
+		sbm.top_radius = 0.07
+		sbm.bottom_radius = 0.16
+		sbm.height = 1.9
+		sbm.radial_segments = 6
+		sb.mesh = sbm
+		sb.position = tip * 0.85 + Vector3(cos(sub_a) * 0.65, 0.45, sin(sub_a) * 0.65)
+		sb.rotation = Vector3(0.0, -sub_a, deg_to_rad(-38.0))
+		sb.material_override = bark_mat
+		root.add_child(sb)
+		branch_tips.append(tip + Vector3(cos(sub_a) * 1.15, 0.95, sin(sub_a) * 1.15))
 
-	# Lush multi-layered organic foliage tufts (faceted irregular clusters + hanging vines, not balloons)
-	var leaf_cols := [Color(0.18, 0.36, 0.15), Color(0.24, 0.42, 0.18), Color(0.29, 0.48, 0.21), Color(0.35, 0.54, 0.24)]
+	# Top crown hubs
+	branch_tips.append(Vector3(0.0, 7.6, 0.0))
+	branch_tips.append(Vector3(1.2, 7.2, 0.9))
+	branch_tips.append(Vector3(-1.3, 7.1, -0.8))
+
+	# Fine alpha-cutout leaf cards (airy, organic, individual leaves visible like old-tree.jpeg!)
 	var trng := RandomNumberGenerator.new()
 	trng.seed = 20261231
-	var tuft_mats: Array[StandardMaterial3D] = []
-	for ci in range(leaf_cols.size()):
-		var lmat := StandardMaterial3D.new()
-		lmat.albedo_texture = _make_noise_texture("anc_leaf_%d" % ci, leaf_cols[ci], 0.11, 0.28, 910 + ci)
-		lmat.roughness = 0.90
-		lmat.uv1_triplanar = true
-		tuft_mats.append(lmat)
-	for ti in range(46):
-		var ang := trng.randf_range(0.0, TAU)
-		var rad := trng.randf_range(0.3, 4.4)
-		var h_y := trng.randf_range(4.8, 8.2) - rad * 0.24
-		var tuft := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = trng.randf_range(0.55, 1.15)
-		cm.bottom_radius = trng.randf_range(0.85, 1.55)
-		cm.height = trng.randf_range(0.75, 1.35)
-		cm.radial_segments = 6
-		tuft.mesh = cm
-		tuft.position = Vector3(cos(ang) * rad, h_y, sin(ang) * rad)
-		tuft.rotation = Vector3(trng.randf_range(-0.38, 0.38), trng.randf_range(0.0, TAU), trng.randf_range(-0.38, 0.38))
-		tuft.material_override = tuft_mats[ti % tuft_mats.size()]
-		root.add_child(tuft)
-	# Hanging aerial roots
-	for vi in range(10):
-		var vang := trng.randf_range(0.0, TAU)
-		var vrad := trng.randf_range(1.6, 3.3)
-		var vine := MeshInstance3D.new()
-		var vm := CylinderMesh.new()
-		vm.top_radius = 0.03
-		vm.bottom_radius = 0.018
-		vm.height = trng.randf_range(1.6, 2.8)
-		vm.radial_segments = 5
-		vine.mesh = vm
-		vine.position = Vector3(cos(vang) * vrad, 4.2, sin(vang) * vrad)
-		vine.material_override = bark_mat
-		root.add_child(vine)
+	var leaf_mats := [
+		_make_leaf_card_material("anc_card_light", Color(1.02, 1.04, 0.88)),
+		_make_leaf_card_material("anc_card_mid", Color(0.86, 0.90, 0.78)),
+		_make_leaf_card_material("anc_card_dark", Color(0.68, 0.74, 0.62)),
+	]
+	for idx in range(branch_tips.size()):
+		var hub: Vector3 = branch_tips[idx]
+		var mat: StandardMaterial3D = leaf_mats[idx % leaf_mats.size()] as StandardMaterial3D
+		_add_leaf_card_cluster(root, hub, 2.35, 8, mat, trng)
 	return root
 
 
 func _spawn_village_leafy_tree(wp: Vector3, scale_f: float, rng: RandomNumberGenerator) -> void:
-	var tree_path := "res://assets/models/tree.glb"
-	if ResourceLoader.exists(tree_path):
-		var node := _place_world_glb(tree_path, wp, rng.randf_range(0.0, TAU), scale_f * 1.15)
-		if node != null:
-			return
-	_place_world_glb("res://assets/models/tree_pine_v1.glb", wp, rng.randf_range(0.0, TAU), scale_f)
+	var root := Node3D.new()
+	root.position = Vector3(wp.x, _ground_y(wp.x, wp.z), wp.z)
+	root.rotation.y = rng.randf_range(0.0, TAU)
+	root.scale = Vector3.ONE * scale_f
+	var bark_mat := StandardMaterial3D.new()
+	bark_mat.albedo_texture = _make_noise_texture("leafy_bark", Color(0.35, 0.25, 0.17), 0.08, 0.25, 712)
+	bark_mat.roughness = 0.92
+	var t_mi := MeshInstance3D.new()
+	var tm := CylinderMesh.new()
+	tm.top_radius = 0.14
+	tm.bottom_radius = 0.26
+	tm.height = 2.8
+	tm.radial_segments = 7
+	t_mi.mesh = tm
+	t_mi.position.y = 1.35
+	t_mi.material_override = bark_mat
+	root.add_child(t_mi)
+
+	var lmat := _make_leaf_card_material("leafy_card_mid", Color(0.92, 0.96, 0.82))
+	var lmat_dark := _make_leaf_card_material("leafy_card_dark", Color(0.72, 0.78, 0.66))
+	for bi in range(4):
+		var a := float(bi) * TAU / 4.0 + 0.3
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.06
+		bm.bottom_radius = 0.12
+		bm.height = 1.5
+		bm.radial_segments = 6
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = bm
+		bmi.position = Vector3(cos(a) * 0.55, 2.7, sin(a) * 0.55)
+		bmi.rotation = Vector3(0.0, -a, deg_to_rad(-44.0))
+		bmi.material_override = bark_mat
+		root.add_child(bmi)
+		_add_leaf_card_cluster(root, Vector3(cos(a) * 1.1, 3.25, sin(a) * 1.1), 1.85, 6, lmat if bi % 2 == 0 else lmat_dark, rng)
+	_add_leaf_card_cluster(root, Vector3(0.0, 4.15, 0.0), 2.0, 7, lmat, rng)
+	add_child(root)
+
+
+func _spawn_flowering_bush(wp: Vector3, flower_col: Color, scale_f: float, rng: RandomNumberGenerator) -> void:
+	var root := Node3D.new()
+	root.position = Vector3(wp.x, _ground_y(wp.x, wp.z), wp.z)
+	root.rotation.y = rng.randf_range(0.0, TAU)
+	root.scale = Vector3.ONE * scale_f
+	var bmat := _make_leaf_card_material("bush_leaf_card", Color(0.82, 0.88, 0.72))
+	_add_leaf_card_cluster(root, Vector3(0.0, 0.55, 0.0), 1.15, 7, bmat, rng)
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = flower_col
+	fmat.roughness = 0.78
+	for _j in range(12):
+		var fm := SphereMesh.new()
+		fm.radius = 0.13
+		fm.height = 0.24
+		fm.radial_segments = 5
+		fm.rings = 3
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = fm
+		fmi.position = Vector3(rng.randf_range(-0.55, 0.55), rng.randf_range(0.40, 0.92), rng.randf_range(-0.55, 0.55))
+		fmi.material_override = fmat
+		root.add_child(fmi)
+	add_child(root)
 
 
 func _tint_villager_shirt(vnode: Node3D, col: Color) -> void:
@@ -1741,42 +1880,6 @@ func _update_chickens(delta: float) -> void:
 			var wy := _ground_y(nx, nz) - VILLAGE_WORLD_CENTER.y
 			node.position = Vector3(nx - VILLAGE_WORLD_CENTER.x, wy, nz - VILLAGE_WORLD_CENTER.z)
 			node.rotation.y = atan2(-dir.x, -dir.y)
-
-
-func _spawn_flowering_bush(wp: Vector3, flower_col: Color, scale_f: float, rng: RandomNumberGenerator) -> void:
-	var root := Node3D.new()
-	root.position = Vector3(wp.x, _ground_y(wp.x, wp.z), wp.z)
-	root.rotation.y = rng.randf_range(0.0, TAU)
-	root.scale = Vector3.ONE * scale_f
-	var bmat := StandardMaterial3D.new()
-	bmat.albedo_texture = _make_noise_texture("bush_green", Color(0.20, 0.36, 0.16), 0.08, 0.3, 720)
-	bmat.roughness = 0.90
-	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = flower_col
-	fmat.roughness = 0.78
-	for i in range(4):
-		var sm := SphereMesh.new()
-		sm.radius = 0.65
-		sm.height = 1.0
-		sm.radial_segments = 7
-		sm.rings = 4
-		var mi := MeshInstance3D.new()
-		mi.mesh = sm
-		mi.position = Vector3(rng.randf_range(-0.45, 0.45), 0.42 + rng.randf_range(0.0, 0.2), rng.randf_range(-0.45, 0.45))
-		mi.material_override = bmat
-		root.add_child(mi)
-	for j in range(10):
-		var fm := SphereMesh.new()
-		fm.radius = 0.22
-		fm.height = 0.38
-		fm.radial_segments = 6
-		fm.rings = 3
-		var fmi := MeshInstance3D.new()
-		fmi.mesh = fm
-		fmi.position = Vector3(rng.randf_range(-0.65, 0.65), rng.randf_range(0.45, 0.95), rng.randf_range(-0.65, 0.65))
-		fmi.material_override = fmat
-		root.add_child(fmi)
-	add_child(root)
 
 
 func _add_village_collision(inst: Node3D, model_name: String) -> void:
