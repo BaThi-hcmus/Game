@@ -37,6 +37,7 @@ var _sim_grid: SpatialGrid = null
 var _sim_brain: SquadBrain = null
 var _battle_sim: BattleSim = null
 var _proj_mm: ProjectileMultiMesh = null
+var _banners: SquadBannerHud = null
 var _sim_active: bool = false
 var _sim_combat_mode: bool = false
 var _sim_accum: float = 0.0
@@ -358,6 +359,9 @@ func _spawn_combat_600() -> void:
 	if _proj_mm == null:
 		_proj_mm = ProjectileMultiMesh.new()
 		add_child(_proj_mm)
+	if _banners == null:
+		_banners = SquadBannerHud.new()
+		add_child(_banners)
 	if _sim_store == null:
 		_sim_store = UnitStore.new(1200)
 		_sim_grid = SpatialGrid.new(1200)
@@ -414,6 +418,8 @@ func _process(delta: float) -> void:
 		_army_renderer.commit_frame()
 		if _sim_combat_mode and _proj_mm != null:
 			_proj_mm.sync_from_sim(_battle_sim)
+		if _banners != null:
+			_banners.sync_from_brain(_sim_brain, _cam.global_position, true)
 	elif _mm_player_count > 0 or _mm_enemy_count > 0:
 		_mm_time += delta
 		_push_multimesh_demo_frame(_mm_time)
@@ -450,6 +456,8 @@ func _run_benchmark_suite(mode: String) -> void:
 		await _measure_scenario("movement_600", func(): _spawn_march_600(), 1.5, 90)
 	elif mode == "combat_600":
 		await _measure_scenario("combat_600", func(): _spawn_combat_600(), 1.5, 90)
+	elif mode == "siege_p99":
+		await _measure_scenario("siege_p99", func(): _spawn_combat_600(), 2.0, 240)
 	elif mode == "world_empty":
 		await _measure_world_empty()
 	get_tree().quit(0)

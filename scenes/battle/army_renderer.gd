@@ -8,6 +8,12 @@ const MAX_PER_KIND := 600
 const MAX_SHADOWS := 1200
 const FLOATS_PER_INSTANCE := 20 # 12 (Transform3D 3x4) + 4 (Color) + 4 (CustomData)
 const UNIT_SHADER_PATH := "res://assets/shaders/unit_multimesh.gdshader"
+const MAX_RENDER_DIST_SQ := 260.0 * 260.0
+
+var _cam: Camera3D = null
+var _cam_pos: Vector3 = Vector3.ZERO
+var _cam_fwd: Vector3 = Vector3.FORWARD
+var _has_cam: bool = false
 
 var _mmis: Array[MultiMeshInstance3D] = []
 var _mms: Array[MultiMesh] = []
@@ -103,9 +109,23 @@ func _setup_shadow_multimesh() -> void:
 	add_child(_shadow_mmi)
 
 
+func set_camera(cam: Camera3D) -> void:
+	_cam = cam
+	_has_cam = (cam != null and is_instance_valid(cam))
+	if _has_cam:
+		_cam_pos = cam.global_position
+		_cam_fwd = -cam.global_transform.basis.z
+
+
 func begin_frame() -> void:
 	_counts.fill(0)
 	_shadow_count = 0
+	if _cam != null and is_instance_valid(_cam):
+		_has_cam = true
+		_cam_pos = _cam.global_position
+		_cam_fwd = -_cam.global_transform.basis.z
+	else:
+		_has_cam = false
 
 
 func push_unit(
@@ -122,6 +142,16 @@ func push_unit(
 ) -> void:
 	if kind < 0 or kind >= 6:
 		return
+	if _has_cam:
+		var dx := px - _cam_pos.x
+		var dy := py - _cam_pos.y
+		var dz := pz - _cam_pos.z
+		var d2 := dx * dx + dy * dy + dz * dz
+		if d2 > MAX_RENDER_DIST_SQ:
+			return
+		# Cat don vi nam sau lung camera (tru vong an toan 16m quanh tam camera)
+		if d2 > 256.0 and (dx * _cam_fwd.x + dy * _cam_fwd.y + dz * _cam_fwd.z) < -12.0:
+			return
 	var idx := _counts[kind]
 	if idx >= MAX_PER_KIND:
 		return

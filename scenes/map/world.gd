@@ -769,7 +769,7 @@ func _physics_process(delta: float) -> void:
 	_step_commander(delta, enemy_dicts)
 	_step_tactical_systems(delta, unit_pos_map, unit_state_map)
 	if battle_bridge != null and use_mass_battle:
-		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER)
+		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER, sfx)
 	_step_watchtowers(delta)
 	_step_workshops(delta)
 	_gate_step_timer += delta

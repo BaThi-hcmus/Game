@@ -84,3 +84,4 @@ ArtThemeResource (core/art_theme_resource.gd -> config/medieval_art_theme.tres)
 | `multimesh_1000` (500 vs 500 Bước 1) | **56.1** | 25.81 | 0.35 | 24 | 366,136 | 29 | 1.000 lính trên UHD 620 |
 | `movement_600` (300 vs 300 Bước 2) | **56.9** | 34.17 | 0.37 | 26 | 217,016 | 30 | Sim 30Hz (`3.48 ms`), nội suy 60Hz |
 | `combat_600` (300 vs 300 Bước 3) | **56.4** | 22.04 | 0.26 | 29 | 217,376 | 32 | Giáp lá cà + tên bay (`4.21 ms` sim) |
+| `siege_p99` (300 vs 300 + Banner + LOD Bước 5) | **58.9** | 20.55 | 0.28 | 31 | 215,531 | 35 | Không spike `> 33 ms`, `0` orphan node |

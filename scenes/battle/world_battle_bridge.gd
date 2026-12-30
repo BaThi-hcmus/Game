@@ -14,10 +14,13 @@ var brain: SquadBrain
 var sim: BattleSim
 var army_renderer: ArmyRenderer
 var projectile_mm: ProjectileMultiMesh
+var squad_banners: SquadBannerHud
 
 var _tgen: TerrainGen
 var _base_grid: BaseGrid
 var _accum: float = 0.0
+var _sfx_window_t: float = 0.0
+var _sfx_plays_in_window: int = 0
 var _player_squad_ids: Array[int] = []
 var _citadel_squad_ids: Array[int] = []
 var _citadel_ref: EnemyCitadel = null
@@ -36,6 +39,8 @@ func _init() -> void:
 	add_child(army_renderer)
 	projectile_mm = ProjectileMultiMesh.new()
 	add_child(projectile_mm)
+	squad_banners = SquadBannerHud.new()
+	add_child(squad_banners)
 
 
 func setup_world_refs(p_tgen: TerrainGen, p_base_grid: BaseGrid) -> void:
@@ -165,7 +170,7 @@ func spawn_citadel_garrison(citadel: EnemyCitadel) -> int:
 	return total_spawned
 
 
-func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3) -> void:
+func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3, sfx_mgr: Node = null) -> void:
 	for sid in _player_squad_ids:
 		if not brain.squads.has(sid):
 			continue
@@ -177,6 +182,11 @@ func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3
 		if cur_tgt.distance_squared_to(desired) > 9.0:
 			brain.set_squad_destination(sid, desired, _base_grid)
 
+	_sfx_window_t += delta
+	if _sfx_window_t >= 0.18:
+		_sfx_window_t = 0.0
+		_sfx_plays_in_window = 0
+
 	_accum += delta
 	while _accum >= SIM_DT:
 		_accum -= SIM_DT
@@ -184,7 +194,18 @@ func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3
 		if _citadel_ref != null and is_instance_valid(_citadel_ref):
 			for ev in sim.struct_dmg_events:
 				_citadel_ref.take_damage(int(ev["id"]), int(ev["dmg"]))
+		if sfx_mgr != null and _sfx_plays_in_window < 3:
+			if sim.frame_melee_hits > 0:
+				_sfx_plays_in_window += 1
+				if sfx_mgr.has_method("play_3d"):
+					sfx_mgr.play_3d("sword", general_pos, 55)
+			elif sim.frame_arrow_shots > 0:
+				_sfx_plays_in_window += 1
+				if sfx_mgr.has_method("play_3d"):
+					sfx_mgr.play_3d("bow", general_pos, 55)
 
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	army_renderer.set_camera(cam)
 	var alpha := clampf(_accum / SIM_DT, 0.0, 1.0)
 	army_renderer.begin_frame()
 	for i in range(store.high_water):
@@ -196,6 +217,7 @@ func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3
 		army_renderer.push_unit(store.visual_kind[i], rx, ry, rz, store.yaw[i], float(store.anim_state[i]), store.anim_phase[i], store.hit_flash[i], store.seed_var[i])
 	army_renderer.commit_frame()
 	projectile_mm.sync_from_sim(sim)
+	squad_banners.sync_from_brain(brain, cam.global_position if cam != null else Vector3.ZERO, cam != null)
 
 
 func query_general_melee_hits(origin: Vector3, facing: Vector3, attack_range: float, dmg: int) -> int:
