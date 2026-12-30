@@ -96,6 +96,7 @@ var _atmo_ctrl: AtmosphereController = null
 var _mat_lib: MedievalMaterialLibrary = null
 var _prop_scatter: PropScatterManager = null
 var _night_fires: NightFireManager = null
+var _enemy_citadel: EnemyCitadel = null
 var _camp_zone_ring_node: Node3D = null
 var art_theme: ArtThemeResource = null
 static var _shared_mat_lib: MedievalMaterialLibrary = null
@@ -266,7 +267,7 @@ func _ready() -> void:
 
 	_init_terrain()
 	if general != null:
-		general.position = Vector3(0, _ground_y(0, 6.0) + 0.2, 6.0)
+		general.position = _configured_general_spawn()
 	_swamp_region = SwampRegion.new()
 	add_child(_swamp_region)
 	_swamp_region.setup(_tgen, general, _soldier_nodes, stockpile, sfx, strategic_map, hud, command_center)
@@ -287,6 +288,13 @@ func _ready() -> void:
 	if not AccountManager.login("thi", "huynhbathi2006@")["ok"]:
 		AccountManager.register("thi", "huynhbathi2006@")
 	_on_authenticated("thi", AccountManager.save_path_for("thi"))
+
+
+func _configured_general_spawn() -> Vector3:
+	var gsp: Array = _wcfg.get("general_spawn", [0.0, 6.0])
+	var gx := float(gsp[0]) if gsp.size() >= 2 else 0.0
+	var gz := float(gsp[1]) if gsp.size() >= 2 else 6.0
+	return Vector3(gx, _ground_y(gx, gz) + 0.25, gz)
 
 
 func _ensure_art_systems() -> void:
@@ -331,11 +339,12 @@ func _init_terrain() -> void:
 	_tgen.set_owned_plots(territory_system.owned_plots)
 	if general != null:
 		general.terrain_ref = _tgen
+		general.position = _configured_general_spawn()
 	construction.grid.set_owned_plots(territory_system.owned_plots)
 	_tview = TerrainView.new()
 	_tview.apply_art_theme(art_theme)
 	add_child(_tview)
-	_tview.build(_tgen, -200, 520, -320, 280)
+	_tview.build(_tgen, -200, 680, -440, 280)
 	_rebuild_owned_territory_borders()
 
 
@@ -1045,8 +1054,8 @@ func _revive_all_soldiers(force_reposition_all_in_camp: bool = false) -> void:
 				spawn_p = general.global_position + Vector3(cos(ang) * 2.5, 0.0, sin(ang) * 2.5)
 			else:
 				spawn_p = command_center.garrison_slot_pos(gar_i, s.unit_state.type, CAMP_CENTER)
-			spawn_p.x = clampf(spawn_p.x, -185.0, 405.0)
-			spawn_p.z = clampf(spawn_p.z, -205.0, 265.0)
+			spawn_p.x = clampf(spawn_p.x, -185.0, 665.0)
+			spawn_p.z = clampf(spawn_p.z, -425.0, 265.0)
 			spawn_p.y = _ground_y(spawn_p.x, spawn_p.z) + 0.25
 			s.global_position = spawn_p
 			s.velocity = Vector3.ZERO
@@ -1061,8 +1070,8 @@ func _clamp_body_above_ground(body: CharacterBody3D) -> void:
 	if body == null or not is_instance_valid(body) or not body.is_inside_tree():
 		return
 	var p := body.global_position
-	var clamped_x := clampf(p.x, -188.0, 408.0)
-	var clamped_z := clampf(p.z, -208.0, 268.0)
+	var clamped_x := clampf(p.x, -188.0, 668.0)
+	var clamped_z := clampf(p.z, -428.0, 268.0)
 	var fy := _ground_y(clamped_x, clamped_z)
 	if p.x != clamped_x or p.z != clamped_z or p.y < fy - 0.30:
 		body.global_position = Vector3(clamped_x, fy + 0.18, clamped_z)
@@ -3578,6 +3587,8 @@ func _spawn_rich_world_props() -> void:
 	if not _arrow_pool.is_empty():
 		_night_fires.attach_arrow_fire_tips(_arrow_pool)
 	add_child(CitadelRampProps.build(_tgen, _mat_lib, _night_fires))
+	_enemy_citadel = EnemyCitadel.build(_tgen, _mat_lib, _night_fires)
+	add_child(_enemy_citadel)
 
 	_sky_initialized = false
 	_step_sky_and_clouds(0.0)
@@ -4389,7 +4400,7 @@ func _refresh_lieutenant_badges() -> void:
 
 
 func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 0, -1)) -> Vector3:
-	var p := Vector3(clampf(pos.x, -196.0, 412.0), 0.0, clampf(pos.z, -216.0, 272.0))
+	var p := Vector3(clampf(pos.x, -196.0, 676.0), 0.0, clampf(pos.z, -436.0, 272.0))
 	var fdir := Vector3(facing_dir.x, 0.0, facing_dir.z)
 	fdir = fdir.normalized() if fdir.length_squared() > 0.001 else Vector3(0, 0, -1)
 	var is_valid := func(cand: Vector3) -> bool:
@@ -4404,8 +4415,8 @@ func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 
 		return p
 	for step_r in [1.5, 3.0, 4.5, 6.0]:
 		var back: Vector3 = p - fdir * step_r
-		back.x = clampf(back.x, -196.0, 412.0)
-		back.z = clampf(back.z, -216.0, 272.0)
+		back.x = clampf(back.x, -196.0, 676.0)
+		back.z = clampf(back.z, -436.0, 272.0)
 		if is_valid.call(back):
 			back.y = _ground_y(back.x, back.z) + 0.2
 			return back
@@ -6350,7 +6361,7 @@ func _apply_all_owned_territory_flattening(dirty_rect: Rect2 = Rect2()) -> void:
 		if dirty_rect.has_area():
 			_tview.rebuild_chunks_in_rect(_tgen, dirty_rect)
 		else:
-			_tview.rebuild(_tgen, -200, 520, -320, 280)
+			_tview.rebuild(_tgen, -200, 680, -440, 280)
 
 	# Clear decorative wild trees/rocks/bushes inside all owned flattened plots
 	for i in range(_env_props.size() - 1, -1, -1):

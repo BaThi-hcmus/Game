@@ -1,30 +1,30 @@
 class_name CitadelTerrain
 extends RefCounted
 
-## Tinh do cao cao nguyen Thanh Dich (19m), vach da doc dung, duong doc rong 24m va nen noi thanh (+2.5m).
-## Tam dat tai (360, -210) — cach bo song phia Nam hon 55m dong bang rong rai.
+## Cao nguyen Thanh Dich dai quy mo (gap >5 lan dien tich cu):
+## Tam tai (430, -260), cao nguyen 296 x 252m (cao 19m), noi thanh 64 x 46m (+2.5m), duong doc rong 24m.
 
-const CENTER := Vector2(360.0, -210.0)
-const RX := 68.0
-const RZ := 60.0
+const CENTER := Vector2(430.0, -260.0)
+const RX := 172.0
+const RZ := 148.0
 const PLATEAU_H := 19.0
-const CLIFF_SKIRT := 11.5
+const CLIFF_SKIRT := 13.0
 
-const KEEP_CENTER := Vector2(360.0, -226.0)
-const KEEP_HW := 17.0
-const KEEP_HD := 13.0
+const KEEP_CENTER := Vector2(430.0, -304.0)
+const KEEP_HW := 32.0
+const KEEP_HD := 23.0
 const KEEP_EXTRA_H := 2.5
 
 const RAMP_HALF_W := 12.0 # 24m wide for 500-unit armies
-const RAMP_SKIRT := 7.5
+const RAMP_SKIRT := 8.0
 const RAMP_POINTS := [
-	Vector2(360.0, -152.0),
-	Vector2(363.0, -140.0),
-	Vector2(373.0, -131.0),
-	Vector2(390.0, -125.0),
-	Vector2(412.0, -122.0),
-	Vector2(434.0, -121.5),
-	Vector2(458.0, -123.0),
+	Vector2(430.0, -166.0),
+	Vector2(434.0, -148.0),
+	Vector2(448.0, -134.0),
+	Vector2(472.0, -124.0),
+	Vector2(506.0, -118.0),
+	Vector2(544.0, -116.0),
+	Vector2(582.0, -118.0),
 ]
 
 static var _cum_len: PackedFloat32Array = PackedFloat32Array()
@@ -44,7 +44,6 @@ static func _ensure_ramp_lengths() -> void:
 
 
 static func ramp_closest(p: Vector2) -> Vector2:
-	## Tra ve Vector2(dist_from_centerline, normalized_t 0..1 tu dinh xuong chan doc).
 	_ensure_ramp_lengths()
 	var best_d := INF
 	var best_t := 0.0
@@ -64,16 +63,15 @@ static func ramp_closest(p: Vector2) -> Vector2:
 
 
 static func apply_height(x: float, z: float, base_h: float) -> float:
-	# Quick AABB reject so 95% of map pays almost zero cost
-	if x < 265.0 or x > 490.0 or z < -295.0 or z > -95.0:
+	if x < 235.0 or x > 645.0 or z < -430.0 or z > -80.0:
 		return base_h
 
 	var h := base_h
 	var p := Vector2(x, z)
 
-	# 1. Oval plateau (136 x 120m, height 19m) with steep stratified cliff rim
+	# 1. Giant Oval Plateau (296 x 252m, height 19m)
 	var en := Vector2((x - CENTER.x) / RX, (z - CENTER.y) / RZ).length()
-	var skirt_norm := CLIFF_SKIRT / 64.0
+	var skirt_norm := CLIFF_SKIRT / 136.0
 	if en <= 1.0:
 		h = PLATEAU_H
 	elif en < 1.0 + skirt_norm:
@@ -81,21 +79,28 @@ static func apply_height(x: float, z: float, base_h: float) -> float:
 		var strata := sin(t * TAU * 4.0) * 0.025 * (1.0 - absf(t * 2.0 - 1.0))
 		h = lerpf(base_h, PLATEAU_H, clampf(t + strata, 0.0, 1.0))
 
-	# 2. Inner keep raised dais (+2.5m) + south grand staircase ramp
+	# 2. Inner keep raised dais (+2.5m) & wide 16m walkable south ramp
 	var kx := absf(x - KEEP_CENTER.x)
 	var kz := absf(z - KEEP_CENTER.y)
-	if kx <= KEEP_HW + 2.0 and kz <= KEEP_HD + 2.0 and en <= 1.0:
+	if kx <= KEEP_HW + 2.5 and kz <= KEEP_HD + 2.5 and en <= 1.0:
 		var edge_d := maxf(kx - KEEP_HW, kz - KEEP_HD)
 		if edge_d <= 0.0:
 			h = PLATEAU_H + KEEP_EXTRA_H
 		else:
-			var kt := smoothstep(2.0, 0.0, edge_d)
+			var kt := smoothstep(2.5, 0.0, edge_d)
 			h = lerpf(h, PLATEAU_H + KEEP_EXTRA_H, kt)
-	# Grand staircase ramp on south side of inner keep (z from -213.5 to -205.5, |x - 360| <= 6.2)
-	if absf(x - KEEP_CENTER.x) <= 6.2 and z >= -213.5 and z <= -205.5:
-		var st := smoothstep(-205.5, -213.0, z)
-		var sw := smoothstep(6.2, 4.8, absf(x - KEEP_CENTER.x))
+	# Wide 16m walkable stair slope on south face of inner keep (z: -281 .. -271, |x - 430| <= 8.5)
+	if absf(x - KEEP_CENTER.x) <= 8.5 and z >= -281.5 and z <= -270.5:
+		var st := smoothstep(-270.5, -281.0, z)
+		var sw := smoothstep(8.5, 7.0, absf(x - KEEP_CENTER.x))
 		h = maxf(h, PLATEAU_H + KEEP_EXTRA_H * st * sw)
+
+	# 2b. Deep Center Lake basin at Plaza (430, -242): 27x21m oval, 2.5m deep below plateau (19m -> 16.5m)
+	if en <= 0.85:
+		var ld := Vector2((x - 430.0) / 13.5, (z + 242.0) / 10.5).length()
+		if ld < 1.0:
+			var lt := smoothstep(1.0, 0.35, ld)
+			h = lerpf(h, PLATEAU_H - 2.5, lt)
 
 	# 3. Wide 24m curved earth ramp sweeping down from south gate to eastern plain
 	var rc := ramp_closest(p)

@@ -4,8 +4,8 @@ extends RefCounted
 enum Surface { GRASS, ROCK, DIRT, SAND, WATER }
 
 const CACHE_X_MIN := -204
-const CACHE_X_MAX := 524
-const CACHE_Z_MIN := -324
+const CACHE_X_MAX := 684
+const CACHE_Z_MIN := -444
 const CACHE_Z_MAX := 284
 const CACHE_W := CACHE_X_MAX - CACHE_X_MIN + 1
 const CACHE_H := CACHE_Z_MAX - CACHE_Z_MIN + 1

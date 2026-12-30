@@ -36,6 +36,10 @@ var _tex_foliage_oak: Texture2D = null
 var _tex_foliage_birch: Texture2D = null
 var _tex_foliage_spruce: Texture2D = null
 var _tex_foliage_olive_pine: Texture2D = null
+var _tex_roof_tile: Texture2D = null
+var _tex_plaster: Texture2D = null
+var _tex_cloth: Texture2D = null
+var _tex_rice_paddy: Texture2D = null
 var _night_window_mat: Material = null
 var _cache: Dictionary = {}
 
@@ -66,6 +70,14 @@ func _init(p_theme: ArtThemeResource = null) -> void:
 		_tex_foliage_spruce = load("res://assets/textures/foliage_spruce.png") as Texture2D
 	if ResourceLoader.exists("res://assets/textures/foliage_olive_pine.png"):
 		_tex_foliage_olive_pine = load("res://assets/textures/foliage_olive_pine.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_roof_tile.png"):
+		_tex_roof_tile = load("res://assets/textures/medieval_roof_tile.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_plaster.png"):
+		_tex_plaster = load("res://assets/textures/medieval_plaster.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_cloth.png"):
+		_tex_cloth = load("res://assets/textures/medieval_cloth.png") as Texture2D
+	if ResourceLoader.exists("res://assets/textures/medieval_rice_paddy.png"):
+		_tex_rice_paddy = load("res://assets/textures/medieval_rice_paddy.png") as Texture2D
 
 
 func _make_triplanar(
@@ -123,6 +135,23 @@ func _make_standard(key: String, col: Color, rough: float = 0.88, metal: float =
 		m.emission_enabled = true
 		m.emission = col
 		m.emission_energy_multiplier = 1.8
+	_cache[key] = m
+	return m
+
+
+func _make_triplanar_tex(key: String, tex: Texture2D, tint: Color, triplanar_scale: float = 0.55, rough: float = 0.88) -> StandardMaterial3D:
+	if _cache.has(key):
+		return _cache[key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	if tex != null:
+		m.albedo_texture = tex
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = false
+	m.uv1_scale = Vector3.ONE * triplanar_scale
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+	m.roughness = rough
+	m.metallic = 0.0
 	_cache[key] = m
 	return m
 
@@ -252,6 +281,36 @@ func map_material(orig: Material, model_path: String = "", world_merged: bool = 
 		return _make_triplanar("tent_canvas", 2, Color("#8f8473"), Color("#63594c"), theme.wall_moss_color, 0.95, false, 0.93)
 
 	var mname := orig.resource_name.to_lower() if orig != null else ""
+
+	# Enemy Citadel bespoke materials (triplanar stone, dark red roof, red banners, bone, glowing eyes/windows)
+	if fname.begins_with("citadel_"):
+		match mname:
+			"stone": return stone_wall_material(world_merged)
+			"stone_dark": return _make_triplanar("citadel_stone_dark", 0, theme.cliff_dark_color, theme.stone_mortar_color.darkened(0.25), theme.wall_moss_color, theme.triplanar_stone_scale, false, 0.93)
+			"floor": return stone_walkway_material(world_merged)
+			"roof": return _make_triplanar_tex("citadel_roof_dark", _tex_roof_tile, Color("#6b322e"), 0.42, 0.88)
+			"wood": return timber_material(false)
+			"iron": return _make_standard("wrought_iron", Color("#222428"), 0.52, 0.45)
+			"cloth": return _make_triplanar_tex("citadel_banner_red", _tex_cloth, Color("#b02420"), 0.45, 0.88)
+			"cloth_white": return _make_triplanar_tex("citadel_tent_white", _tex_cloth, Color("#edeae0"), 0.45, 0.90)
+			"bone": return _make_standard("citadel_bone", Color("#ded4be"), 0.86)
+			"red_eye": return _make_standard("citadel_red_glow", Color(1.0, 0.24, 0.10), 0.35, 0.0, true)
+			"window": return _make_standard("citadel_warm_window", Color(1.0, 0.65, 0.22), 0.35, 0.0, true)
+			"plaster": return _make_triplanar_tex("citadel_plaster_tex", _tex_plaster, Color("#e8dfd0"), 0.35, 0.92)
+			"roof_jp": return _make_triplanar_tex("citadel_roof_jp", _tex_roof_tile, Color("#3f5260"), 0.45, 0.86)
+			"roof_thai": return _make_triplanar_tex("citadel_roof_thai", _tex_roof_tile, Color("#a8452e"), 0.45, 0.86)
+			"rice_green": return _make_triplanar_tex("citadel_rice_green", _tex_rice_paddy, Color("#6da838"), 0.55, 0.94)
+			"rice_gold": return _make_triplanar_tex("citadel_rice_gold", _tex_rice_paddy, Color("#d4ad3c"), 0.55, 0.92)
+			"water_mud": return _make_standard("citadel_water_mud", Color("#2f3e26"), 0.55)
+			"water_lake":
+				var wm := StandardMaterial3D.new()
+				wm.albedo_color = Color(0.14, 0.46, 0.52, 0.88)
+				wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				wm.roughness = 0.14
+				wm.metallic = 0.12
+				return wm
+			"boulder": return cliff_material()
+			"thatch": return _make_triplanar_tex("citadel_thatch", _tex_cloth, Color("#b89548"), 0.55, 0.94)
 
 	# Wall Lv3 & Stone Walls: eliminate white/grey checkerboard by unifying stone & walkway materials
 	if fname.begins_with("wall_lv3") or fname.begins_with("wall_stone"):
