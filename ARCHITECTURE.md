@@ -82,3 +82,4 @@ ArtThemeResource (core/art_theme_resource.gd -> config/medieval_art_theme.tres)
 | `old_300` (150 vs 150 hệ cũ) | **12.1** | 184.56 | 24.21 | 5,718 | 294,591 | 3,820 | Nghẽn draw call & physics |
 | `multimesh_600` (300 vs 300 Bước 1) | **60.6** | 18.46 | 0.23 | 24 | 220,079 | 29 | 6 MultiMesh + 1 bóng (+9 DC) |
 | `multimesh_1000` (500 vs 500 Bước 1) | **56.1** | 25.81 | 0.35 | 24 | 366,136 | 29 | 1.000 lính trên UHD 620 |
+| `movement_600` (300 vs 300 Bước 2) | **56.9** | 34.17 | 0.37 | 26 | 217,016 | 30 | Sim 30Hz (`3.48 ms`), nội suy 60Hz |

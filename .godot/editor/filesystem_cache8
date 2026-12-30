@@ -1,6 +1,6 @@
 ea4bc82a6ad023ab7ee23ee620429895
 ::res://::1798626481
-ARCHITECTURE.md::TextFile::-1::1798637113::0::1::::<><>::
+ARCHITECTURE.md::TextFile::-1::1798637570::0::1::::<><>::
 CONVENTIONS.md::TextFile::-1::1797948270::0::1::::<><>::
 icon.svg::CompressedTexture2D::3189684324910652417::1797949240::1797949255::1::::<><>::
 README.md::TextFile::-1::1797948179::0::1::::<><>::
@@ -138,7 +138,7 @@ horn_monster_raid.wav::AudioStreamWAV::4581858550018140102::1798113849::17981138
 monster_charge_roar.wav::AudioStreamWAV::6988132936822095147::1798113851::1798113860::1::::<><>::
 monster_die.wav::AudioStreamWAV::5259281203710358748::1798113851::1798113860::1::::<><>::
 sos_flare_whistle.wav::AudioStreamWAV::4687673694942302798::1798113851::1798113860::1::::<><>::
-::res://assets/models/::1798626481
+::res://assets/models/::1798637479
 armory.glb::PackedScene::8040845854303924640::1797953420::1797953563::1::::<><>::
 arrow.glb::PackedScene::1617136410513591128::1797953420::1797953563::1::::<><>::
 barrel.glb::PackedScene::6053601230371947889::1797990363::1797990376::1::::<><>::
@@ -276,7 +276,7 @@ weapon_rack.glb::PackedScene::4358221413931643911::1797990363::1797990376::1::::
 well.glb::PackedScene::7396701928859704039::1797990363::1797990376::1::::<><>::
 woodcutter.glb::PackedScene::5494687861938414180::1797954616::1797954628::1::::<><>::
 wood_storage.glb::PackedScene::5491614725568032506::1797954616::1797954629::1::::<><>::
-::res://assets/models/citadel/::1798626481
+::res://assets/models/citadel/::1798637478
 citadel_altar.glb::PackedScene::2859809039102831378::1798626481::1798637478::1::::<><>::
 citadel_barracks_u.glb::PackedScene::1969399991147133630::1798626481::1798637478::1::::<><>::
 citadel_catapult.glb::PackedScene::2351281173072941412::1798626481::1798637478::1::::<><>::
@@ -305,7 +305,7 @@ terrain_medieval.gdshader::Shader::-1::1798626481::0::1::::<><>::
 triplanar_medieval.gdshader::Shader::-1::1798626481::0::1::::<><>::
 unit_multimesh.gdshader::Shader::-1::1798637425::0::1::::<><>::
 water_medieval.gdshader::Shader::-1::1798626481::0::1::::<><>::
-::res://assets/textures/::1798626481
+::res://assets/textures/::1798637473
 dirt.png::CompressedTexture2D::5541328658754290336::1797993955::1797993961::1::::<><>::
 foliage_birch.png::CompressedTexture2D::3374349937901917165::1798626481::1798637472::1::::<><>::
 foliage_oak.png::CompressedTexture2D::3129146781326310732::1798626481::1798637472::1::::<><>::
@@ -347,7 +347,7 @@ resources.json::JSON::-1::1797953431::0::1::::<><>::
 shelter.json::JSON::-1::1798033066::0::1::::<><>::
 swamp_story.json::JSON::-1::1798626481::0::1::::<><>::
 world.json::JSON::-1::1798626481::0::1::::<><>::
-::res://core/::1798626481
+::res://core/::1798637719
 account_manager.gd::GDScript::-1::1797998632::0::1::::AccountManager<>RefCounted<>::
 alert_system.gd::GDScript::-1::1798182843::0::1::::AlertSystem<>RefCounted<>::
 army.gd::GDScript::-1::1798285178::0::1::::Army<>RefCounted<>::
@@ -392,6 +392,10 @@ tower.gd::GDScript::-1::1797990413::0::1::::Tower<>RefCounted<>::
 unit_state.gd::GDScript::-1::1798010903::0::1::::UnitState<>RefCounted<>::
 worker_ai.gd::GDScript::-1::1798125183::0::1::::WorkerAI<>RefCounted<>::
 workshop.gd::GDScript::-1::1797953535::0::1::::Workshop<>RefCounted<>::
+::res://core/battle/::1798637719
+spatial_grid.gd::GDScript::-1::1798637719::0::1::::SpatialGrid<>RefCounted<>::
+squad_brain.gd::GDScript::-1::1798637719::0::1::::SquadBrain<>RefCounted<>::
+unit_store.gd::GDScript::-1::1798637719::0::1::::UnitStore<>RefCounted<>::
 ::res://docs/::1798626481
 account-save-spec.md::TextFile::-1::1797998632::0::1::::<><>::
 audit-and-optimization-spec.md::TextFile::-1::1798005468::0::1::::<><>::
@@ -547,7 +551,7 @@ lantern_post.glb::PackedScene::7907549004225315769::1797992220::1797992351::1:::
 pebbles.glb::PackedScene::6621180047029092386::1797992220::1797992351::1::::<><>::
 river_rock.glb::PackedScene::3153019803782104702::1797992220::1797992351::1::::<><>::
 waterfall.glb::PackedScene::964210895712723627::1797992220::1797992351::1::::<><>::
-::res://public/game_models/assets/models/swamp_models/::1798626481
+::res://public/game_models/assets/models/swamp_models/::1798637476
 bamboo_cluster.glb::PackedScene::3390232475372278557::1798626481::1798637473::1::::<><>::
 blacksmith.glb::PackedScene::8947808307212989499::1798626481::1798637473::1::::<><>::
 boat.glb::PackedScene::4859004940445281571::1798626481::1798637473::1::::<><>::
@@ -585,7 +589,7 @@ weapon_rack.glb::PackedScene::4048984751388008410::1797989998::1797990375::1::::
 well.glb::PackedScene::2935086826219894365::1797989998::1797990375::1::::<><>::
 ::res://public/game_models/assets/models/village_mod/::1798626481
 ::res://public/game_models/assets/models/village_mod/__pycache__/::1798626481
-::res://public/game_models/assets/models/village_mod/village_models/::1798626481
+::res://public/game_models/assets/models/village_mod/village_models/::1798637476
 big_tree.glb::PackedScene::390478842806526658::1798626481::1798637476::1::::<><>::
 cart.glb::PackedScene::8537635170240128110::1798626481::1798637476::1::::<><>::
 chicken.glb::PackedScene::8900841506093769494::1798626481::1798637475::1::::<><>::
@@ -645,7 +649,7 @@ art_test.gd::GDScript::-1::1798626481::0::1::::<>Node3D<>::
 art_test.tscn::PackedScene::-1::1798626481::0::1::::<><>::res://scenes/art_test.gd<>res://scenes/general/general.tscn
 ::res://scenes/battle/::1798637425
 army_renderer.gd::GDScript::-1::1798637425::0::1::::ArmyRenderer<>Node3D<>::
-stress_test.gd::GDScript::-1::1798637446::0::1::::<>Node3D<>::
+stress_test.gd::GDScript::-1::1798637738::0::1::::<>Node3D<>::
 stress_test.tscn::PackedScene::-1::1798636845::0::1::::<><>::res://scenes/battle/stress_test.gd
 unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::UnitMeshBaker<>RefCounted<>::
 ::res://scenes/camp/::1797948270
@@ -710,7 +714,7 @@ test_e2e_swamp_phase5.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m2_general.gd::GDScript::-1::1798216117::0::1::::<>GutTest<>::
 test_m3_soldiers.gd::GDScript::-1::1797948696::0::1::::<>GutTest<>::
 test_m4_battle.gd::GDScript::-1::1797948739::0::1::::<>GutTest<>::
-::res://tests/unit/::1798637425
+::res://tests/unit/::1798637732
 test_m0_sample.gd::GDScript::-1::1797948270::0::1::::<>GutTest<>::
 test_m1_combat.gd::GDScript::-1::1797948511::0::1::::<>GutTest<>::
 test_m5_economy.gd::GDScript::-1::1798285183::0::1::::<>GutTest<>::
@@ -747,3 +751,4 @@ test_m50_art_step1_camera_lighting.gd::GDScript::-1::1798626481::0::1::::<>GutTe
 test_m50_terrain_fast_lookup.gd::GDScript::-1::1798636927::0::1::::<>GutTest<>::
 test_m51_swamp_story_uc48.gd::GDScript::-1::1798626481::0::1::::<>GutTest<>::
 test_m51_unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::<>GutTest<>::
+test_m52_battle_movement.gd::GDScript::-1::1798637732::0::1::::<>GutTest<>::

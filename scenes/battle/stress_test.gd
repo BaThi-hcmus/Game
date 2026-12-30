@@ -32,6 +32,11 @@ var _army_renderer: ArmyRenderer = null
 var _mm_player_count: int = 0
 var _mm_enemy_count: int = 0
 var _mm_time: float = 0.0
+var _sim_store: UnitStore = null
+var _sim_grid: SpatialGrid = null
+var _sim_brain: SquadBrain = null
+var _sim_active: bool = false
+var _sim_accum: float = 0.0
 
 var _ui_timer: float = 0.0
 var _scenario_name: String = "empty_arena"
@@ -145,6 +150,7 @@ func _setup_hud() -> void:
 	_add_btn(hbox, "300 Cũ (150v150)", func(): _spawn_old_battle(150, 150))
 	_add_btn(hbox, "600 MultiMesh (300v300)", func(): _spawn_multimesh_battle(300, 300))
 	_add_btn(hbox, "1000 MultiMesh (500v500)", func(): _spawn_multimesh_battle(500, 500))
+	_add_btn(hbox, "600 Hành Quân (30Hz)", func(): _spawn_march_600())
 
 
 func _add_btn(parent: Control, title: String, cb: Callable) -> void:
@@ -161,6 +167,9 @@ func _clear_all() -> void:
 	_old_player_dicts.clear()
 	_mm_player_count = 0
 	_mm_enemy_count = 0
+	_sim_active = false
+	if _sim_store != null:
+		_sim_store.clear()
 	if _army_renderer != null:
 		_army_renderer.begin_frame()
 		_army_renderer.commit_frame()
@@ -305,8 +314,52 @@ func _push_multimesh_demo_frame(t: float) -> void:
 	_army_renderer.commit_frame()
 
 
+func _spawn_march_600() -> void:
+	_clear_all()
+	_scenario_name = "movement_600"
+	_status_label.text = "Scenario: %s" % _scenario_name
+	if _army_renderer == null:
+		_army_renderer = ArmyRenderer.new()
+		add_child(_army_renderer)
+	if _sim_store == null:
+		_sim_store = UnitStore.new(1200)
+		_sim_grid = SpatialGrid.new(1200)
+		_sim_brain = SquadBrain.new()
+	_sim_store.clear()
+	_sim_brain.squads.clear()
+	for s in range(20):
+		var fac := 0 if s < 10 else 1
+		var utype: int = [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY][s % 3]
+		var ax := -38.0 + float(s % 10) * 8.5
+		var az := 28.0 if fac == 0 else -28.0
+		var sid := _sim_brain.create_squad(fac, utype, Vector3(ax, 0.0, az))
+		for u in range(30):
+			_sim_store.spawn_unit(fac, utype, sid, u, ax + float(u % 6) * 1.2, 0.0, az + float(u / 6) * 1.2)
+		_sim_brain.set_squad_destination(sid, Vector3(ax, 0.0, -28.0 if fac == 0 else 28.0))
+	_sim_active = true
+	_sim_accum = 0.0
+
+
 func _process(delta: float) -> void:
-	if _mm_player_count > 0 or _mm_enemy_count > 0:
+	if _sim_active and _sim_store != null:
+		var dt_sim := 1.0 / 30.0
+		_sim_accum += delta
+		while _sim_accum >= dt_sim:
+			_sim_accum -= dt_sim
+			_sim_store.save_prev_positions()
+			_sim_grid.rebuild(_sim_store)
+			_sim_brain.step_movement(dt_sim, _sim_store, _sim_grid, _tgen, _grid, false)
+		var alpha := clampf(_sim_accum / dt_sim, 0.0, 1.0)
+		_army_renderer.begin_frame()
+		for i in range(_sim_store.high_water):
+			if _sim_store.alive[i] == 0:
+				continue
+			var rx := lerpf(_sim_store.prev_x[i], _sim_store.pos_x[i], alpha)
+			var ry := lerpf(_sim_store.prev_y[i], _sim_store.pos_y[i], alpha)
+			var rz := lerpf(_sim_store.prev_z[i], _sim_store.pos_z[i], alpha)
+			_army_renderer.push_unit(_sim_store.visual_kind[i], rx, ry, rz, _sim_store.yaw[i], float(_sim_store.anim_state[i]), _sim_store.anim_phase[i], _sim_store.hit_flash[i], _sim_store.seed_var[i])
+		_army_renderer.commit_frame()
+	elif _mm_player_count > 0 or _mm_enemy_count > 0:
 		_mm_time += delta
 		_push_multimesh_demo_frame(_mm_time)
 	_ui_timer += delta
@@ -338,6 +391,8 @@ func _run_benchmark_suite(mode: String) -> void:
 		await _measure_scenario("multimesh_600", func(): _spawn_multimesh_battle(300, 300), 1.5, 90)
 		await _measure_scenario("multimesh_1000", func(): _spawn_multimesh_battle(500, 500), 1.5, 90)
 		await _capture_multimesh_poses()
+	elif mode == "movement_600":
+		await _measure_scenario("movement_600", func(): _spawn_march_600(), 1.5, 90)
 	elif mode == "world_empty":
 		await _measure_world_empty()
 	get_tree().quit(0)
