@@ -22,7 +22,10 @@ uniform sampler2D tex_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_grass : filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_dry_grass : filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_dirt : filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_gravel : filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_rock : filter_linear_mipmap, repeat_enable;
+uniform vec4 trail_gravel_color : source_color = vec4(0.47, 0.42, 0.35, 1.0);
+uniform vec4 trail_gold_color : source_color = vec4(0.74, 0.56, 0.28, 1.0);
 uniform vec4 map_bounds = vec4(-200.0, -220.0, 480.0, 440.0);
 
 varying vec3 v_world_pos;
@@ -81,38 +84,48 @@ void fragment() {
 	vec2 splat_uv = clamp((wp - map_bounds.xy) / map_bounds.zw, vec2(0.001), vec2(0.999));
 	vec3 splat = texture(splat_map, splat_uv).rgb;
 
-	// 3: Textured Dirt Trail & Courtyard (gravel pebbles, wheel ruts, soil clods without black dots)
-	vec4 dirt_s = sample_detiled(tex_dirt, wp, 1.95);
-	float soil_clod = mix(0.80, 1.20, n_tuft_pack.g * 0.52 + n_blade_pack.b * 0.48);
-	float pebble = smoothstep(0.74, 0.92, n_blade_pack.r) * 0.12 * detail_fade;
-	vec3 dirt_raw = clamp((dirt_s.rgb / vec3(0.50, 0.43, 0.35)) * soil_clod + vec3(pebble), vec3(0.72), vec3(1.26));
-	vec3 dirt_norm_rgb = mix(vec3(0.92 + 0.16 * n_tuft_pack.g), dirt_raw, 0.45 + 0.55 * detail_fade);
+	// 3: 3-Layer Trail (Crushed Gravel Core -> Warm Golden-Ochre Dirt -> Grass)
+	vec4 dirt_s = texture(tex_dirt, wp / 3.0);
+	vec4 dirt_wide = texture(tex_dirt, (wp + vec2(17.3, -29.1)) / 9.2);
+	vec3 dirt_tex = mix(dirt_s.rgb, dirt_wide.rgb, 0.22);
+	vec3 gold_earth = trail_gold_color.rgb * clamp(dirt_tex / vec3(0.73, 0.57, 0.34), vec3(0.65), vec3(1.45)) * mix(0.86, 1.14, n_mid * 0.60 + n_tuft_pack.g * 0.40);
+
+	// Crisp angular gravel core (sampled directly so stones stay sharp, broken up by macro noise)
+	vec4 grav_a = texture(tex_gravel, wp / 3.2);
+	vec4 grav_b = texture(tex_gravel, (vec2(wp.x * 0.866 - wp.y * 0.5, wp.x * 0.5 + wp.y * 0.866) + vec2(13.7, -7.1)) / 4.8);
+	vec4 grav_s = mix(grav_a, grav_b, smoothstep(0.35, 0.65, n_macro2) * 0.40);
+	vec3 gravel_stones = grav_s.rgb * (trail_gravel_color.rgb / vec3(0.50, 0.46, 0.40)) * mix(0.78, 1.24, grav_s.a) * mix(0.88, 1.12, n_tuft_pack.r);
+	// Mix warm earth into low crevices between stones so gravel sits naturally in soil (not white pavement)
+	float stone_pop = smoothstep(0.32, 0.72, grav_s.a);
+	vec3 gravel_col = mix(gold_earth * 0.84, gravel_stones, mix(0.42, 0.96, stone_pop));
 
 	// Outer ploughed farmland furrows with organic clods & sprouting weeds
 	if (splat.g > 0.05) {
 		float furrow_mask = smoothstep(0.22, 0.56, splat.g + (n_mid - 0.5) * 0.24);
 		float stripe_phase = dot(wp, vec2(0.866, 0.5)) * 4.4 + n_mid * 1.3;
 		float ridge = 0.5 + 0.5 * sin(stripe_phase);
-		vec3 furrow_soil = mix(dirt_wet_color.rgb, dirt_color.rgb, ridge) * dirt_norm_rgb;
+		vec3 furrow_soil = mix(dirt_wet_color.rgb, dirt_color.rgb, ridge) * clamp(dirt_tex / vec3(0.73, 0.57, 0.34), vec3(0.70), vec3(1.30));
 		float sprout = smoothstep(0.58, 0.90, ridge) * smoothstep(0.32, 0.72, n_tuft_pack.r);
 		vec3 farm_col = mix(furrow_soil, moss_tex_col * 0.94, sprout * 0.58);
 		grass_col = mix(grass_col, farm_col, furrow_mask);
 		h_surf = mix(h_surf, ridge * 0.65 + dirt_s.a * 0.35, furrow_mask);
 	}
 
-	// Strong ragged trail & courtyard dirt mask broken up by grass tufts & soil clumps
-	float edge_erode = (n_mid - 0.5) * 0.34 + (n_tuft_pack.r - 0.5) * 0.26 + (g_moss_s.a - 0.5) * 0.22 * detail_fade + (n_fine - 0.5) * 0.14;
-	float ragged_dirt = smoothstep(0.28, 0.62, splat.r + edge_erode);
+	// Layer A: Outer golden-yellow dirt shoulder bleeding organically into grass
+	float edge_erode = (n_mid - 0.5) * 0.34 + (n_tuft_pack.r - 0.5) * 0.24 + (g_moss_s.a - 0.5) * 0.18 * detail_fade + (n_fine - 0.5) * 0.12;
+	float ragged_dirt = smoothstep(0.14, 0.44, splat.r + edge_erode);
 	float shore_wet = clamp(smoothstep(-0.02, -0.58, v_world_pos.y) + splat.b * 0.78, 0.0, 1.0);
 
-	// Darken center of trampled trail slightly for wheel-rut depth
-	float rut_center = smoothstep(0.55, 0.92, splat.r) * (0.88 + 0.18 * n_tuft_pack.b);
-	vec3 earth_base = mix(dirt_color.rgb, dirt_wet_color.rgb, clamp(n_mid * 0.35 + shore_wet * 0.72, 0.0, 1.0));
-	vec3 earth_col = earth_base * dirt_norm_rgb * mix(1.0, 0.90, rut_center);
+	// Layer B: Inner crushed gravel & stone core broken into natural patches inside the golden earth
+	float gravel_erode = (n_macro - 0.5) * 0.24 + (n_mid - 0.5) * 0.32 + (n_tuft_pack.b - 0.5) * 0.22 + (n_fine - 0.5) * 0.14;
+	float gravel_mask = smoothstep(0.60, 0.84, splat.r + gravel_erode) * (1.0 - shore_wet * 0.85);
+
+	vec3 earth_col = mix(gold_earth, gravel_col, gravel_mask);
+	earth_col = mix(earth_col, dirt_wet_color.rgb * mix(0.85, 1.15, dirt_s.a), shore_wet * 0.78);
 
 	float total_dirt = clamp(max(ragged_dirt, smoothstep(0.14, 0.64, shore_wet)), 0.0, 1.0);
 	vec3 surface_col = mix(grass_col, earth_col, total_dirt);
-	h_surf = mix(h_surf, dirt_s.a, total_dirt);
+	h_surf = mix(h_surf, mix(dirt_s.a, grav_s.a, gravel_mask), total_dirt);
 
 	// 4: Textured Stratified Slope Rock
 	float slope = 1.0 - clamp(v_world_normal.y, 0.0, 1.0);

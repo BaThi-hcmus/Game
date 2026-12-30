@@ -34,6 +34,7 @@ var _tex_grass: Texture2D = null
 var _tex_grass_nrm: Texture2D = null
 var _tex_dry_grass: Texture2D = null
 var _tex_dirt: Texture2D = null
+var _tex_gravel: Texture2D = null
 var _tex_dirt_nrm: Texture2D = null
 var _tex_rock: Texture2D = null
 var _tex_rock_nrm: Texture2D = null
@@ -195,6 +196,8 @@ func _sync_terrain_shader_params() -> void:
 		_tex_dry_grass = load("res://assets/textures/medieval_dry_grass.png") as Texture2D
 	if _tex_dirt == null and ResourceLoader.exists("res://assets/textures/medieval_dirt.png"):
 		_tex_dirt = load("res://assets/textures/medieval_dirt.png") as Texture2D
+	if _tex_gravel == null and ResourceLoader.exists("res://assets/textures/medieval_gravel.png"):
+		_tex_gravel = load("res://assets/textures/medieval_gravel.png") as Texture2D
 	if _tex_dirt_nrm == null and ResourceLoader.exists("res://assets/textures/medieval_dirt_nrm.png"):
 		_tex_dirt_nrm = load("res://assets/textures/medieval_dirt_nrm.png") as Texture2D
 	if _tex_rock == null and ResourceLoader.exists("res://assets/textures/medieval_rock.png"):
@@ -211,6 +214,8 @@ func _sync_terrain_shader_params() -> void:
 		_terrain_mat.set_shader_parameter("tex_dry_grass", _tex_dry_grass)
 	if _tex_dirt != null:
 		_terrain_mat.set_shader_parameter("tex_dirt", _tex_dirt)
+	if _tex_gravel != null:
+		_terrain_mat.set_shader_parameter("tex_gravel", _tex_gravel)
 	if _tex_dirt_nrm != null:
 		_terrain_mat.set_shader_parameter("tex_dirt_nrm", _tex_dirt_nrm)
 	if _tex_rock != null:
@@ -385,10 +390,11 @@ func _paint_splat_ring(center: Vector2, r_inner: float, r_outer: float, strength
 
 
 func _paint_splat_segment(a: Vector2, b: Vector2, half_w: float, strength: float) -> void:
-	var min_x := minf(a.x, b.x) - half_w - 2.0
-	var max_x := maxf(a.x, b.x) + half_w + 2.0
-	var min_z := minf(a.y, b.y) - half_w - 2.0
-	var max_z := maxf(a.y, b.y) + half_w + 2.0
+	var pad := 2.4
+	var min_x := minf(a.x, b.x) - half_w - pad
+	var max_x := maxf(a.x, b.x) + half_w + pad
+	var min_z := minf(a.y, b.y) - half_w - pad
+	var max_z := maxf(a.y, b.y) + half_w + pad
 	var p0 := _world_to_splat_px(min_x, min_z)
 	var p1 := _world_to_splat_px(max_x, max_z)
 	for pz in range(p0.y, p1.y + 1):
@@ -396,8 +402,8 @@ func _paint_splat_segment(a: Vector2, b: Vector2, half_w: float, strength: float
 			var wp := _splat_px_to_world(px, pz)
 			var closest := Geometry2D.get_closest_point_to_segment(wp, a, b)
 			var d := wp.distance_to(closest)
-			if d <= half_w + 1.4:
-				var w := smoothstep(half_w + 1.4, half_w * 0.35, d) * strength
+			if d <= half_w + pad:
+				var w := smoothstep(half_w + pad, half_w * 0.15, d) * strength
 				var cur := _splat_img.get_pixel(px, pz)
 				_splat_img.set_pixel(px, pz, Color(maxf(cur.r, w), cur.g * (1.0 - w), cur.b, 1.0))
 
