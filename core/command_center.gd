@@ -39,10 +39,14 @@ func regen_per_sec() -> float:
 	return float(cfg.get("regen_per_sec", 0.01))
 
 
+func max_squad_size() -> int:
+	return int(cfg.get("max_squad_size", 30))
+
+
 func max_lieutenants(hall_level: int) -> int:
 	var lt_cfg: Dictionary = cfg.get("lieutenant", {})
-	var by_h: Dictionary = lt_cfg.get("max_by_hall", {"1": 1, "2": 2, "3": 3})
-	return int(by_h.get(str(clampi(hall_level, 1, 3)), 1))
+	var by_h: Dictionary = lt_cfg.get("max_by_hall", {"1": 2, "2": 4, "3": 6})
+	return int(by_h.get(str(clampi(hall_level, 1, 3)), 2))
 
 
 func ensure_unit_task(uid: int) -> Dictionary:
@@ -209,6 +213,21 @@ func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: 
 	}
 	changed.emit()
 	return pid
+
+
+func move_post(pid: int, new_pos: Vector3, new_rot: int = -1) -> bool:
+	if not posts.has(pid):
+		return false
+	posts[pid]["pos"] = new_pos
+	if new_rot >= 0:
+		posts[pid]["rot"] = new_rot
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq != null and sq.role == Squad.Role.GARRISON and sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id == pid:
+			sq.anchor_pos = new_pos
+			sq.capture_deployment_snapshot()
+	changed.emit()
+	return true
 
 
 func post_level_cfg(lvl: int) -> Dictionary:
@@ -415,8 +434,8 @@ func create_squad(unit_ids: Array, p_name: String = "", p_post_id: int = -1) -> 
 
 
 func create_squad_by_counts(counts: Dictionary, army: Army, p_name: String = "", p_role: int = Squad.Role.GARRISON) -> Dictionary:
-	var max_sq := int(cfg.get("max_squads", 12))
-	var max_sz := int(cfg.get("max_squad_size", 10))
+	var max_sq := int(cfg.get("max_squads", 18))
+	var max_sz := int(cfg.get("max_squad_size", 30))
 	if army == null:
 		return {"ok": false, "reason": "Không tìm thấy quân đội!"}
 	if squads.size() >= max_sq:
@@ -452,7 +471,7 @@ func edit_squad_counts(squad_id: int, target_counts: Dictionary, army: Army, new
 	if not squads.has(squad_id) or army == null:
 		return {"ok": false, "reason": "Không tìm thấy Đội!"}
 	var sq: Squad = squads[squad_id]
-	var max_sz := int(cfg.get("max_squad_size", 10))
+	var max_sz := int(cfg.get("max_squad_size", 30))
 	var total_want := 0
 	for ut in [CombatRules.UnitType.INFANTRY, CombatRules.UnitType.ARCHER, CombatRules.UnitType.CAVALRY]:
 		total_want += maxi(0, int(target_counts.get(ut, 0)))
@@ -549,8 +568,8 @@ func auto_group_reserve_into_squads(army: Army) -> Array[Squad]:
 	var created: Array[Squad] = []
 	if army == null:
 		return created
-	var max_sq := int(cfg.get("max_squads", 12))
-	var max_sz := int(cfg.get("max_squad_size", 10))
+	var max_sq := int(cfg.get("max_squads", 18))
+	var max_sz := int(cfg.get("max_squad_size", 30))
 	var inf := reserve_unit_ids_by_type(CombatRules.UnitType.INFANTRY, army)
 	var cav := reserve_unit_ids_by_type(CombatRules.UnitType.CAVALRY, army)
 	var arc := reserve_unit_ids_by_type(CombatRules.UnitType.ARCHER, army)
@@ -560,7 +579,7 @@ func auto_group_reserve_into_squads(army: Army) -> Array[Squad]:
 
 	while squads.size() < max_sq and (not melee.is_empty() or not arc.is_empty()):
 		var batch: Array[int] = []
-		var want_melee := mini(6, melee.size())
+		var want_melee := mini(maxi(6, int(max_sz * 6 / 10)), melee.size())
 		for _i in range(want_melee):
 			batch.append(int(melee.pop_front()))
 		var want_arc := mini(max_sz - batch.size(), arc.size())
@@ -576,6 +595,27 @@ func auto_group_reserve_into_squads(army: Army) -> Array[Squad]:
 		if sq != null:
 			created.append(sq)
 	return created
+
+
+func create_pure_squad(unit_type: int, army: Army, p_role: int = Squad.Role.GARRISON) -> Dictionary:
+	if army == null:
+		return {"ok": false, "reason": "Không tìm thấy quân đội!"}
+	var avail := reserve_unit_ids_by_type(unit_type, army)
+	if avail.is_empty():
+		return {"ok": false, "reason": "Không còn Quân Dự Bị thuộc binh chủng này!"}
+	var take := mini(max_squad_size(), avail.size())
+	var label := "Bộ Binh" if unit_type == CombatRules.UnitType.INFANTRY else ("Cung Thủ" if unit_type == CombatRules.UnitType.ARCHER else "Kỵ Binh")
+	var counts := {unit_type: take}
+	return create_squad_by_counts(counts, army, "Đội %s #%d" % [label, _next_squad_id], p_role)
+
+
+func set_all_squads_role(new_role: int, general_dist_to_camp: float = 0.0) -> int:
+	var moved := 0
+	for sid in squads.keys():
+		var res := set_squad_role(int(sid), new_role, general_dist_to_camp)
+		if bool(res.get("ok", false)):
+			moved += 1
+	return moved
 
 
 func set_squad_role(squad_id: int, new_role: int, general_dist_to_camp: float = 0.0) -> Dictionary:

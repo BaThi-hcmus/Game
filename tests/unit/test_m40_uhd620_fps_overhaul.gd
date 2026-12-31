@@ -274,7 +274,7 @@ func test_cap02_worker_caps_and_legacy_35_worker_save_mastery_migration() -> voi
 
 
 func test_cap03_army_cap_40_and_30_double_yield_resource_nodes() -> void:
-	assert_eq(Army.MAX_SOLDIERS, 40, "CAP-03: Army cap set to 40 (4 full squads of 10)")
+	assert_eq(Army.MAX_SOLDIERS, 500, "CAP-03: Army cap raised to 500 for Mass Battle")
 	var w := _spawn_clean_world()
 	assert_eq(w._resource_nodes.size(), 30, "CAP-03: 30 scattered resource nodes (16 wood + 8 stone + 6 iron)")
 

@@ -70,3 +70,18 @@ ArtThemeResource (core/art_theme_resource.gd -> config/medieval_art_theme.tres)
   - Tạo [core/art_theme_resource.gd](core/art_theme_resource.gd) (`class_name ArtThemeResource`) và lưu tài nguyên mặc định [config/medieval_art_theme.tres](config/medieval_art_theme.tres) chứa đầy đủ 11 nhóm `@export`.
   - Tạo `ARCHITECTURE.md` và ghi nhận thông số Baseline.
   - Chưa chỉnh sửa bất kỳ node hiển thị, shader hay logic game nào.
+
+---
+
+## 5. Theo Dõi Hiệu Năng Hệ Đại Quân (`stress_test.tscn` · Intel UHD Graphics 620)
+
+| Kịch bản đo | FPS | P95 Frame (ms) | Physics (ms) | Draw Calls | Primitives (Tris) | Nodes | Ghi chú |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `empty_arena` (0 lính) | **59.9** | 20.39 | 0.33 | 15 | 653 | 20 | Sa bàn phẳng Bước 0 |
+| `old_100` (50 vs 50 hệ cũ) | **39.3** | 38.42 | 18.32 | 1,957 | 101,116 | 1,284 | Node `Soldier` + `Enemy` cũ |
+| `old_300` (150 vs 150 hệ cũ) | **12.1** | 184.56 | 24.21 | 5,718 | 294,591 | 3,820 | Nghẽn draw call & physics |
+| `multimesh_600` (300 vs 300 Bước 1) | **60.6** | 18.46 | 0.23 | 24 | 220,079 | 29 | 6 MultiMesh + 1 bóng (+9 DC) |
+| `multimesh_1000` (500 vs 500 Bước 1) | **56.1** | 25.81 | 0.35 | 24 | 366,136 | 29 | 1.000 lính trên UHD 620 |
+| `movement_600` (300 vs 300 Bước 2) | **56.9** | 34.17 | 0.37 | 26 | 217,016 | 30 | Sim 30Hz (`3.48 ms`), nội suy 60Hz |
+| `combat_600` (300 vs 300 Bước 3) | **56.4** | 22.04 | 0.26 | 29 | 217,376 | 32 | Giáp lá cà + tên bay (`4.21 ms` sim) |
+| `siege_p99` (300 vs 300 + Banner + LOD Bước 5) | **58.9** | 20.55 | 0.28 | 31 | 215,531 | 35 | Không spike `> 33 ms`, `0` orphan node |

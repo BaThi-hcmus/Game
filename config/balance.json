@@ -21,7 +21,7 @@
     }
   },
   "army": {
-    "max_soldiers": 30,
+    "max_soldiers": 500,
     "max_level": 3,
     "upgrade_cost": {
       "2": 200,
@@ -45,7 +45,7 @@
       "cooldown": 1.0,
       "range": 1.5,
       "speed": 5.5,
-      "cost": 50,
+      "cost": 15,
       "radius": 0.4
     },
     "ARCHER": {
@@ -55,7 +55,7 @@
       "cooldown": 1.4,
       "range": 15.0,
       "speed": 5.5,
-      "cost": 70,
+      "cost": 20,
       "radius": 0.4
     },
     "CAVALRY": {
@@ -65,7 +65,7 @@
       "cooldown": 1.2,
       "range": 1.8,
       "speed": 7.0,
-      "cost": 100,
+      "cost": 30,
       "radius": 0.4
     },
     "ENEMY_MELEE": {

@@ -7,6 +7,9 @@ signal buy_ore_storage_pressed
 signal buy_miner_pressed
 signal buy_builder_pressed
 signal recruit_pressed(unit_type: int)
+signal recruit_batch_pressed(unit_type: int, count: int)
+signal squad_ghost_requested(squad_id: int)
+signal reset_formations_requested
 signal select_building_pressed(building_type: String)
 signal upgrade_town_hall_pressed
 signal toggle_edit_mode_pressed
@@ -86,6 +89,12 @@ var _gc_recruit_btn: Button
 var _gc_recruit_desc: Label
 var _gc_upgrade_btn: Button
 var _gc_upgrade_desc: Label
+var _exp_tray_panel: PanelContainer
+var _exp_tray_hbox: HBoxContainer
+var _exp_tray_sig: String = ""
+var _siege_panel: PanelContainer
+var _siege_hp_bar: ProgressBar
+var _siege_lbl: Label
 var _preview_viewports: Array[SubViewport] = []
 var _bag_preview_viewports: Array[SubViewport] = []
 static var _thumb_cache: Dictionary = {}
@@ -107,6 +116,50 @@ func _ready() -> void:
 	_info_label.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
 	stats_panel.add_child(_info_label)
 	add_child(stats_panel)
+
+	# 1b. Bottom Expedition Formation Tray (Chon Doi -> dat bong mo bay tran quanh Tuong)
+	_exp_tray_panel = PanelContainer.new()
+	_exp_tray_panel.visible = false
+	_exp_tray_panel.anchor_left = 0.5
+	_exp_tray_panel.anchor_right = 0.5
+	_exp_tray_panel.anchor_top = 1.0
+	_exp_tray_panel.anchor_bottom = 1.0
+	_exp_tray_panel.offset_left = -380
+	_exp_tray_panel.offset_right = 380
+	_exp_tray_panel.offset_top = -104
+	_exp_tray_panel.offset_bottom = -64
+	_exp_tray_panel.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.08, 0.12, 0.18, 0.90), Color(0.35, 0.72, 0.95, 0.85), 8, 5))
+	var sc_tray := ScrollContainer.new()
+	sc_tray.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_exp_tray_hbox = HBoxContainer.new()
+	_exp_tray_hbox.add_theme_constant_override("separation", 6)
+	sc_tray.add_child(_exp_tray_hbox)
+	_exp_tray_panel.add_child(sc_tray)
+	add_child(_exp_tray_panel)
+
+	# 1c. Citadel Siege Bar (Top-Center khi tien gan Hac Thanh < 230m)
+	_siege_panel = PanelContainer.new()
+	_siege_panel.visible = false
+	_siege_panel.anchor_left = 0.5
+	_siege_panel.anchor_right = 0.5
+	_siege_panel.offset_left = -240
+	_siege_panel.offset_right = 240
+	_siege_panel.offset_top = 12
+	_siege_panel.offset_bottom = 70
+	_siege_panel.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.14, 0.06, 0.07, 0.94), Color(0.88, 0.28, 0.24, 0.95), 10, 8))
+	var svb := VBoxContainer.new()
+	svb.add_theme_constant_override("separation", 4)
+	_siege_lbl = Label.new()
+	_siege_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_siege_lbl.add_theme_font_size_override("font_size", 13)
+	_siege_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.78))
+	_siege_hp_bar = ProgressBar.new()
+	_siege_hp_bar.custom_minimum_size = Vector2(440, 14)
+	_siege_hp_bar.show_percentage = false
+	svb.add_child(_siege_lbl)
+	svb.add_child(_siege_hp_bar)
+	_siege_panel.add_child(svb)
+	add_child(_siege_panel)
 
 	# 2. Clean 1-Row Quick Action Bar + Compact Settings Dropdown
 	var quick_hb := HBoxContainer.new()
@@ -397,12 +450,12 @@ func _ready() -> void:
 	tabs.custom_minimum_size = Vector2(790, 465)
 	UITheme.style_tabs(tabs)
 
-	# Tab 1: Quân lính
+	# Tab 1: Quân lính (Ho tro tuyen le +1, +10, +30 (-10%), Toi da)
 	var tab_army_sc := _make_tab_scroll("Quân lính")
 	var tab_army := tab_army_sc.get_child(0) as VBoxContainer
-	_add_btn(tab_army, "Tuyển Bộ binh — 50 Vàng", "soldier_infantry", func(): recruit_pressed.emit(CombatRules.UnitType.INFANTRY), GameCatalog.SHOP_DESCRIPTIONS["recruit_infantry"])
-	_add_btn(tab_army, "Tuyển Cung thủ — 70 Vàng", "soldier_archer", func(): recruit_pressed.emit(CombatRules.UnitType.ARCHER), GameCatalog.SHOP_DESCRIPTIONS["recruit_archer"])
-	_add_btn(tab_army, "Tuyển Kỵ binh — 100 Vàng", "soldier_cavalry", func(): recruit_pressed.emit(CombatRules.UnitType.CAVALRY), GameCatalog.SHOP_DESCRIPTIONS["recruit_cavalry"])
+	_add_recruit_batch_row(tab_army, "Bộ binh", CombatRules.UnitType.INFANTRY, 15, GameCatalog.SHOP_DESCRIPTIONS["recruit_infantry"])
+	_add_recruit_batch_row(tab_army, "Cung thủ", CombatRules.UnitType.ARCHER, 20, GameCatalog.SHOP_DESCRIPTIONS["recruit_archer"])
+	_add_recruit_batch_row(tab_army, "Kỵ binh", CombatRules.UnitType.CAVALRY, 30, GameCatalog.SHOP_DESCRIPTIONS["recruit_cavalry"])
 	var gc_rec_refs := _add_btn(tab_army, "🎖️ Chiêu mộ Đồn Trưởng — 300 Vàng, 30 Ván, 20 Đá khối", "garrison_commander", func(): commander_action_pressed.emit(), "Nhân vật chỉ huy phòng thủ nội thành (tối đa 1 người). Có thể nhận Ủy quyền tự điều quân và phát hào quang thủ thành ở C2–C3.")
 	_gc_recruit_btn = gc_rec_refs["button"]
 	_gc_recruit_desc = gc_rec_refs["desc"]
@@ -471,6 +524,7 @@ func _ready() -> void:
 	_build_bag_modal()
 
 	_refresh()
+
 
 
 func _make_tab_scroll(tab_title: String) -> ScrollContainer:
@@ -577,6 +631,7 @@ func on_gold_changed(banked: int, pending: int) -> void:
 	_refresh()
 
 
+
 func on_command_changed(cmd: int) -> void:
 	match cmd:
 		CombatRules.Command.ADVANCE:
@@ -588,19 +643,143 @@ func on_command_changed(cmd: int) -> void:
 	_refresh()
 
 
+
 func on_general_hp_changed(hp: int, max_hp: int) -> void:
 	general_hp = hp
 	general_max_hp = max_hp
 	_refresh()
 
 
-func on_army_changed(army: Army) -> void:
-	army_summary = "⚔️ %d/%d (C%d)   🏹 %d/%d (C%d)   🐴 %d/%d (C%d)" % [
-		army.standing_count(CombatRules.UnitType.INFANTRY), army.count(CombatRules.UnitType.INFANTRY), army.level_of(CombatRules.UnitType.INFANTRY),
-		army.standing_count(CombatRules.UnitType.ARCHER), army.count(CombatRules.UnitType.ARCHER), army.level_of(CombatRules.UnitType.ARCHER),
-		army.standing_count(CombatRules.UnitType.CAVALRY), army.count(CombatRules.UnitType.CAVALRY), army.level_of(CombatRules.UnitType.CAVALRY),
-	]
+
+func _add_recruit_batch_row(parent: VBoxContainer, title: String, utype: int, unit_cost: int, desc: String) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.make_card_style(Color(0.11, 0.14, 0.20, 0.96), Color(0.45, 0.58, 0.78, 0.85), 8, 8))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	card.add_child(vb)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	vb.add_child(top)
+
+	var lbl := Label.new()
+	lbl.text = "%s — %d Vàng/lính" % [title, unit_cost]
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 15)
+	top.add_child(lbl)
+
+	for spec in [[1, "+1"], [10, "+10"], [30, "+30 (-10%)"], [999, "Tối đa"]]:
+		var cnt: int = int(spec[0])
+		var b := Button.new()
+		b.text = str(spec[1])
+		b.custom_minimum_size = Vector2(76, 30)
+		UITheme.style_button(b, Color(0.24, 0.56, 0.88) if cnt >= 30 else Color(0.45, 0.58, 0.78))
+		b.pressed.connect(func(): recruit_batch_pressed.emit(utype, cnt))
+		top.add_child(b)
+
+	var d_lbl := Label.new()
+	d_lbl.text = desc
+	d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	d_lbl.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88))
+	d_lbl.add_theme_font_size_override("font_size", 12)
+	vb.add_child(d_lbl)
+	parent.add_child(card)
+
+
+func on_army_changed(army: Army, cmd_center: CommandCenter = null) -> void:
+	if cmd_center != null:
+		var exp_c := 0
+		var gar_c := 0
+		for u in army.get_units():
+			if u == null or u.is_down():
+				continue
+			var t := cmd_center.ensure_unit_task(u.id)
+			if int(t.get("pool", CommandCenter.Pool.GARRISON)) == CommandCenter.Pool.EXPEDITION:
+				exp_c += 1
+			else:
+				gar_c += 1
+		army_summary = "⚔️ Quân: %d/%d (Viễn chinh: %d · Đồn trú: %d) | Bộ %d (C%d) · Cung %d (C%d) · Kỵ %d (C%d)" % [
+			army.total(), Army.MAX_SOLDIERS, exp_c, gar_c,
+			army.count(CombatRules.UnitType.INFANTRY), army.level_of(CombatRules.UnitType.INFANTRY),
+			army.count(CombatRules.UnitType.ARCHER), army.level_of(CombatRules.UnitType.ARCHER),
+			army.count(CombatRules.UnitType.CAVALRY), army.level_of(CombatRules.UnitType.CAVALRY),
+		]
+	else:
+		army_summary = "Quân: %d/%d  |  ⚔️%d (C%d)  🏹%d (C%d)  🐴%d (C%d)" % [
+			army.total(), Army.MAX_SOLDIERS,
+			army.count(CombatRules.UnitType.INFANTRY), army.level_of(CombatRules.UnitType.INFANTRY),
+			army.count(CombatRules.UnitType.ARCHER), army.level_of(CombatRules.UnitType.ARCHER),
+			army.count(CombatRules.UnitType.CAVALRY), army.level_of(CombatRules.UnitType.CAVALRY),
+		]
 	_refresh()
+
+
+
+func update_expedition_tray(squad_infos: Array[Dictionary], active_ghost_sid: int) -> void:
+	if _exp_tray_panel == null or _exp_tray_hbox == null:
+		return
+	if squad_infos.is_empty():
+		_exp_tray_panel.visible = false
+		_exp_tray_sig = ""
+		return
+	_exp_tray_panel.visible = true
+	var sig := "%d|" % active_ghost_sid
+	for info in squad_infos:
+		sig += "%d:%d," % [int(info["cmd_sid"]), int(info["alive_count"])]
+	if sig == _exp_tray_sig:
+		return
+	_exp_tray_sig = sig
+	for ch in _exp_tray_hbox.get_children():
+		ch.queue_free()
+
+	var lbl := Label.new()
+	lbl.text = "Bày trận:"
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", Color(0.75, 0.90, 1.0))
+	_exp_tray_hbox.add_child(lbl)
+
+	for info in squad_infos:
+		var csid := int(info["cmd_sid"])
+		var ut := int(info["unit_type"])
+		var cnt := int(info["alive_count"])
+		var icon := "🏹" if ut == CombatRules.UnitType.ARCHER else ("🐴" if ut == CombatRules.UnitType.CAVALRY else "⚔️")
+		var btn := Button.new()
+		btn.text = "%s #%d (%d)" % [icon, csid, cnt]
+		btn.custom_minimum_size = Vector2(96, 28)
+		var is_sel := (csid == active_ghost_sid)
+		UITheme.style_button(btn, Color(0.18, 0.54, 0.72) if is_sel else Color(0.16, 0.24, 0.34), Color(0.45, 0.92, 1.0) if is_sel else Color(0.40, 0.60, 0.80), 12, 28.0)
+		btn.pressed.connect(func(): squad_ghost_requested.emit(csid))
+		_exp_tray_hbox.add_child(btn)
+
+	var b_rst := Button.new()
+	b_rst.text = "🔄 Mặc định"
+	b_rst.custom_minimum_size = Vector2(84, 28)
+	UITheme.style_button(b_rst, Color(0.26, 0.26, 0.30), Color(0.65, 0.70, 0.78), 12, 28.0)
+	b_rst.pressed.connect(func(): reset_formations_requested.emit())
+	_exp_tray_hbox.add_child(b_rst)
+
+
+func update_citadel_siege(visible_flag: bool, status: Dictionary) -> void:
+	if _siege_panel == null:
+		return
+	if not visible_flag or bool(status.get("conquered", false)):
+		_siege_panel.visible = false
+		return
+	_siege_panel.visible = true
+	var mh_hp := int(status.get("main_hall_hp", 0))
+	var mh_max := maxi(1, int(status.get("main_hall_max_hp", 6000)))
+	var e_alive := int(status.get("enemy_alive", 0))
+	var e_tot := int(status.get("enemy_total", 390))
+	var dst := int(status.get("destroyed_structs", 0))
+	_siege_hp_bar.max_value = float(mh_max)
+	_siege_hp_bar.value = float(mh_hp)
+	_siege_lbl.text = "🏰 HẮC THÀNH — Đại Điện: %d/%d HP · Quân địch: %d/%d · Phá: %d" % [mh_hp, mh_max, e_alive, e_tot, dst]
+
+
+func show_citadel_victory_banner(gold_reward: int) -> void:
+	if _siege_panel != null:
+		_siege_panel.visible = false
+	set_hint("🏆 CHIẾN THẮNG ĐẠI CÔNG THÀNH! Hắc Thành sụp đổ (+%d Vàng, +150 Gỗ/Đá/Quặng)!" % gold_reward)
 
 
 func _exit_tree() -> void:

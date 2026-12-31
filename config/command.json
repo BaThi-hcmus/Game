@@ -1,6 +1,6 @@
 {
-  "max_squads": 12,
-  "max_squad_size": 10,
+  "max_squads": 18,
+  "max_squad_size": 30,
   "max_posts": 6,
   "post_range_from_hall": 90,
   "detect_radius": 22.0,
@@ -39,14 +39,14 @@
   "lieutenant": {
     "cost": 150,
     "min_level": 2,
-    "aura_radius": 12.0,
+    "aura_radius": 22.0,
     "dmg_mul": 1.1,
     "speed_mul": 1.1,
     "hp_mul": 1.5,
     "max_by_hall": {
-      "1": 1,
-      "2": 2,
-      "3": 3
+      "1": 2,
+      "2": 4,
+      "3": 6
     }
   },
   "alert": {

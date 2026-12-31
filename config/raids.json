@@ -19,9 +19,9 @@
   },
   "mercy_mul": 0.6,
   "max_enemies": {
-    "base": 14,
-    "per_wave": 2,
-    "cap": 40
+    "base": 16,
+    "per_wave": 14,
+    "cap": 240
   },
   "spawn_distance": 122,
   "lose_resource_loss": 0.2,

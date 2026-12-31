@@ -31,11 +31,11 @@ func test_ac10_1_2_3_recruit_rules() -> void:
 	var eco := Economy.new(100, 0)
 	var army := Army.new()
 	assert_true(Barracks.recruit(CombatRules.UnitType.INFANTRY, eco, army), "AC10.1: Recruit infantry")
-	assert_eq(eco.banked, 50, "AC10.1: Banked is 50")
+	assert_eq(eco.banked, 85, "AC10.1: Banked is 85 (100 - 15)")
 	assert_eq(army.total(), 1, "AC10.1: Army has 1 soldier")
 
-	var eco2 := Economy.new(49, 0)
-	assert_false(Barracks.recruit(CombatRules.UnitType.INFANTRY, eco2, army), "AC10.2: Cannot recruit with 49 gold")
+	var eco2 := Economy.new(14, 0)
+	assert_false(Barracks.recruit(CombatRules.UnitType.INFANTRY, eco2, army), "AC10.2: Cannot recruit with 14 gold")
 
 	var eco3 := Economy.new(2500, 0)
 	var full_army := Army.new()
