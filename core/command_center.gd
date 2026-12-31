@@ -215,6 +215,21 @@ func register_post(pos: Vector3, rot: int = 0, building_id: int = -1, fixed_id: 
 	return pid
 
 
+func move_post(pid: int, new_pos: Vector3, new_rot: int = -1) -> bool:
+	if not posts.has(pid):
+		return false
+	posts[pid]["pos"] = new_pos
+	if new_rot >= 0:
+		posts[pid]["rot"] = new_rot
+	for sid in squads.keys():
+		var sq: Squad = squads[sid]
+		if sq != null and sq.role == Squad.Role.GARRISON and sq.order_type == Squad.OrderType.GUARD_POST and sq.post_id == pid:
+			sq.anchor_pos = new_pos
+			sq.capture_deployment_snapshot()
+	changed.emit()
+	return true
+
+
 func post_level_cfg(lvl: int) -> Dictionary:
 	var plvls: Dictionary = cfg.get("post_levels", {})
 	var k := str(clampi(lvl, 1, 3))

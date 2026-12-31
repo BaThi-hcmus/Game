@@ -51,6 +51,7 @@ var target_unit := PackedInt32Array()
 var target_struct := PackedInt32Array()
 var attacker_count := PackedInt32Array()
 var unit_level := PackedByteArray()
+var engaging_node := PackedByteArray()
 
 
 func _init(p_cap: int = MAX_CAPACITY) -> void:
@@ -95,6 +96,7 @@ func _alloc_arrays() -> void:
 	target_struct.resize(capacity)
 	attacker_count.resize(capacity)
 	unit_level.resize(capacity)
+	engaging_node.resize(capacity)
 
 
 func clear() -> void:
@@ -106,6 +108,7 @@ func clear() -> void:
 	target_unit.fill(-1)
 	target_struct.fill(-1)
 	attacker_count.fill(0)
+	engaging_node.fill(0)
 
 
 func spawn_unit(
@@ -167,8 +170,10 @@ func spawn_unit(
 	slot_idx[idx] = p_slot_idx
 	target_unit[idx] = -1
 	target_struct[idx] = -1
+	engaging_node[idx] = 0
 	attacker_count[idx] = 0
 	unit_level[idx] = clampi(p_level, 1, 3)
+	engaging_node[idx] = 0
 	return idx
 
 
@@ -182,6 +187,7 @@ func kill_unit(idx: int) -> void:
 	anim_phase[idx] = 0.0
 	target_unit[idx] = -1
 	target_struct[idx] = -1
+	engaging_node[idx] = 0
 	active_count = maxi(0, active_count - 1)
 
 

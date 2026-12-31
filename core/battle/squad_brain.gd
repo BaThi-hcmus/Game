@@ -86,17 +86,29 @@ func update_expedition_formations(
 			continue
 		var cmd := int(sq.get("command", CombatRules.Command.HOLD))
 		var off: Vector2 = sq.get("formation_offset", Vector2.ZERO)
-		var dest := Vector3(
+		var raw_dest := Vector3(
 			general_pos.x + right.x * off.x * squeeze_x + fwd.x * off.y,
 			0.0,
 			general_pos.z + right.y * off.x * squeeze_x + fwd.y * off.y
 		)
+		var dest := _sanitize_citadel_dest(raw_dest, general_pos)
 		var cur_anc: Vector3 = sq["anchor"]
 		var cur_tgt: Vector3 = sq.get("target_pos", cur_anc)
 		var dist_to_dest := cur_anc.distance_to(dest)
-		if dist_to_dest > 22.0 or (absf(cur_anc.z - RIVER_Z) > 12.0 and absf(dest.z - RIVER_Z) > 12.0 and ((cur_anc.z - RIVER_Z) * (dest.z - RIVER_Z) < 0.0)):
-			if cur_tgt.distance_squared_to(dest) > 9.0:
+		var crosses_barrier := _route_crosses_barrier(cur_anc, dest, base_grid)
+		var cur_wps: Array = sq.get("waypoints", [])
+		var cur_wpi: int = int(sq.get("wp_idx", 0))
+		var traversing_multi_wp := (cur_wps.size() > 1 and cur_wpi < cur_wps.size() - 1)
+		if crosses_barrier or dist_to_dest > 24.0:
+			if traversing_multi_wp and not _route_crosses_barrier(cur_tgt, dest, base_grid):
+				# Doi dang leo doc / qua cong / qua cau: chi cap nhat diem dich cuoi cung de KHONG bi giat lui ve dau doc!
+				cur_wps[cur_wps.size() - 1] = dest
+				sq["target_pos"] = dest
+			elif cur_tgt.distance_squared_to(dest) > 6.25 or not traversing_multi_wp:
 				set_squad_destination(int(sid), dest, base_grid)
+		elif traversing_multi_wp:
+			cur_wps[cur_wps.size() - 1] = dest
+			sq["target_pos"] = dest
 		else:
 			sq["target_pos"] = dest
 			var wps: Array[Vector3] = [dest]
@@ -105,6 +117,78 @@ func update_expedition_formations(
 		# Khi gan dung vi tri hoac giu vi tri, xoay huong Doi theo huong Tuong
 		if dist_to_dest < 2.2 or cmd == CombatRules.Command.HOLD:
 			sq["yaw"] = smoothed_formation_yaw
+
+
+static func _sanitize_citadel_dest(dest: Vector3, ref_pos: Vector3) -> Vector3:
+	if dest.x < 235.0 or dest.x > 640.0 or dest.z < -420.0 or dest.z > -90.0:
+		return dest
+	var out := dest
+	# 1. Khong dat muc tieu doi hinh roi vao giua Ho trung tam Hac Thanh
+	var ldx := out.x - CITADEL_LAKE.x
+	var ldz := out.z - CITADEL_LAKE.y
+	var ld2 := ldx * ldx + ldz * ldz
+	var safe_lr := CITADEL_LAKE_R + 1.5
+	if ld2 < safe_lr * safe_lr:
+		if ld2 > 0.0001:
+			var ld := sqrt(ld2)
+			out.x = CITADEL_LAKE.x + (ldx / ld) * safe_lr
+			out.z = CITADEL_LAKE.y + (ldz / ld) * safe_lr
+		else:
+			out.x = CITADEL_LAKE.x + safe_lr
+
+	# 2. Giu cung phia tuong Hac Thanh voi Tuong (tranh ep linh dung xuyen qua tuong da 18 canh)
+	var ref_w := _citadel_wall_norm(ref_pos.x, ref_pos.z)
+	var dst_w := _citadel_wall_norm(out.x, out.z)
+	var in_gate := (out.z > -180.0 and out.z < -156.0 and absf(out.x - 430.0) <= CITADEL_GATE_HALF_W - 0.6)
+	if not in_gate and dst_w > 0.001:
+		if ref_w < 0.99 and dst_w >= 0.95:
+			var sc_in := 0.93 / dst_w
+			out.x = CitadelTerrain.CENTER.x + (out.x - CitadelTerrain.CENTER.x) * sc_in
+			out.z = CitadelTerrain.CENTER.y + (out.z - CitadelTerrain.CENTER.y) * sc_in
+		elif ref_w >= 0.99 and dst_w <= 1.05:
+			var sc_out := 1.06 / dst_w
+			out.x = CitadelTerrain.CENTER.x + (out.x - CitadelTerrain.CENTER.x) * sc_out
+			out.z = CitadelTerrain.CENTER.y + (out.z - CitadelTerrain.CENTER.y) * sc_out
+
+	# 3. Khong dat muc tieu nam lung chung tren suon vach da (ngoai long duong doc 24m)
+	var n_en := _citadel_norm(out.x, out.z)
+	if n_en > 0.98 and n_en < 1.15:
+		var rc := CitadelTerrain.ramp_closest(Vector2(out.x, out.z))
+		if rc.x > CitadelTerrain.RAMP_HALF_W - 1.2:
+			var ref_en := _citadel_norm(ref_pos.x, ref_pos.z)
+			var target_en := 0.96 if ref_en <= 1.02 else 1.16
+			var sc_c := target_en / maxf(0.001, n_en)
+			out.x = CitadelTerrain.CENTER.x + (out.x - CitadelTerrain.CENTER.x) * sc_c
+			out.z = CitadelTerrain.CENTER.y + (out.z - CitadelTerrain.CENTER.y) * sc_c
+	return out
+
+
+static func _route_crosses_barrier(a: Vector3, b: Vector3, base_grid: BaseGrid = null) -> bool:
+	# 1. Vuot song ngang z = -30
+	if a.x < 235.0 and b.x < 235.0:
+		if (a.z > RIVER_Z + 3.0 and b.z < RIVER_Z - 3.0) or (a.z < RIVER_Z - 3.0 and b.z > RIVER_Z + 3.0):
+			return true
+	# 2. Vuot vach da cao nguyen Hac Thanh (ra hoac vao)
+	var a_cit := _citadel_norm(a.x, a.z)
+	var b_cit := _citadel_norm(b.x, b.z)
+	if (a_cit > 1.02 and b_cit <= 1.02) or (a_cit <= 1.02 and b_cit > 1.02):
+		return true
+	# 3. Vuot tuong da 18 canh Hac Thanh (ra hoac vao ngoai hanh lang cong Nam)
+	var a_w := _citadel_wall_norm(a.x, a.z)
+	var b_w := _citadel_wall_norm(b.x, b.z)
+	if (a_w >= 1.0 and b_w < 1.0) or (a_w < 1.0 and b_w >= 1.0):
+		var both_in_gate := (absf(a.x - 430.0) <= 5.0 and absf(b.x - 430.0) <= 5.0 and a.z > -182.0 and b.z > -182.0)
+		if not both_in_gate:
+			return true
+	# 4. Cat ngang ho trung tam Hac Thanh
+	if a_cit <= 1.05 and b_cit <= 1.05:
+		if _segment_hits_circle(Vector2(a.x, a.z), Vector2(b.x, b.z), CITADEL_LAKE, CITADEL_LAKE_R + 2.0):
+			return true
+	# 5. Cat ngang tuong thanh nguoi choi
+	if base_grid != null and a.x < 120.0 and b.x < 120.0:
+		if base_grid.has_wall_on_segment(a, b):
+			return true
+	return false
 
 
 static func bottleneck_squeeze_at(pos: Vector3) -> float:
@@ -142,18 +226,65 @@ static func compute_route(from_pos: Vector3, to_pos: Vector3, base_grid: BaseGri
 			wps.append(Vector3(bridge.x, 0.0, bridge.z + side_out))
 			cur = wps[wps.size() - 1]
 
-	# 2. Tu ngoai dong bang leo doc Hac Thanh -> Cong Nam -> Bo ho -> Dai dien
+	# 2. Leo len hoac rut xuong doc Hac Thanh & di qua Cong Nam (ho tro CA 2 CHIEU!)
 	var from_cit := _citadel_norm(cur.x, cur.z)
 	var to_cit := _citadel_norm(to_pos.x, to_pos.z)
+	var n_rp := CitadelTerrain.RAMP_POINTS.size()
 	if from_cit > 1.02 and to_cit <= 1.02:
-		# Di toi chan doc phia Dong (615, -118) roi leo nguoc theo RAMP_POINTS vao cong Nam
-		for ri in range(CitadelTerrain.RAMP_POINTS.size() - 1, -1, -1):
+		# Tim diem doc gan nhat de neu Doi DA O GIUA DOC thi tiep tuc leo len chu KHONG quay nguoc ve chan doc (615, -118)!
+		var start_ri := n_rp - 1
+		var rc_up := CitadelTerrain.ramp_closest(Vector2(cur.x, cur.z))
+		if rc_up.x <= CitadelTerrain.RAMP_HALF_W + 10.0:
+			var best_ri := n_rp - 1
+			var best_d2 := INF
+			for ri_chk in range(n_rp):
+				var p_chk: Vector2 = CitadelTerrain.RAMP_POINTS[ri_chk]
+				var d2_chk := Vector2(cur.x, cur.z).distance_squared_to(p_chk)
+				if d2_chk < best_d2:
+					best_d2 = d2_chk
+					best_ri = ri_chk
+			start_ri = maxi(0, best_ri - 1)
+		for ri in range(start_ri, -1, -1):
 			var rp: Vector2 = CitadelTerrain.RAMP_POINTS[ri]
 			wps.append(Vector3(rp.x, 0.0, rp.y))
-		wps.append(Vector3(430.0, 0.0, -178.0))
-		cur = Vector3(430.0, 0.0, -178.0)
+		cur = Vector3(CitadelTerrain.RAMP_POINTS[0].x, 0.0, CitadelTerrain.RAMP_POINTS[0].y)
 
-	# 3. Neu ben trong thanh dich can di qua ho trung tam (430, -242)
+	# 2b. Qua cong Nam Hac Thanh (vao hoac ra khoi vanh tuong 18 canh)
+	var cur_w := _citadel_wall_norm(cur.x, cur.z)
+	var to_w := _citadel_wall_norm(to_pos.x, to_pos.z)
+	if cur_w >= 1.0 and to_w < 1.0:
+		wps.append(Vector3(430.0, 0.0, -163.0))
+		wps.append(Vector3(430.0, 0.0, -176.0))
+		cur = Vector3(430.0, 0.0, -176.0)
+	elif cur_w < 1.0 and to_w >= 1.0:
+		# Neu ben trong thanh can vong qua ho trung tam truoc khi ra cong Nam
+		if _segment_hits_circle(Vector2(cur.x, cur.z), Vector2(430.0, -176.0), CITADEL_LAKE, CITADEL_LAKE_R + 3.0):
+			var exit_side_x := 404.0 if cur.x <= CITADEL_LAKE.x else 456.0
+			wps.append(Vector3(exit_side_x, 0.0, CITADEL_LAKE.y))
+		wps.append(Vector3(430.0, 0.0, -176.0))
+		wps.append(Vector3(430.0, 0.0, -163.0))
+		cur = Vector3(430.0, 0.0, -163.0)
+
+	# 2c. Rut quan tu tren cao nguyen Hac Thanh xuong dong bang theo RAMP_POINTS (0 -> n_rp-1)
+	if _citadel_norm(cur.x, cur.z) <= 1.02 and to_cit > 1.02:
+		var start_down := 0
+		var rc_dn := CitadelTerrain.ramp_closest(Vector2(cur.x, cur.z))
+		if rc_dn.x <= CitadelTerrain.RAMP_HALF_W + 10.0:
+			var best_dn := 0
+			var best_dn_d2 := INF
+			for ri_d in range(n_rp):
+				var p_d: Vector2 = CitadelTerrain.RAMP_POINTS[ri_d]
+				var d2_d := Vector2(cur.x, cur.z).distance_squared_to(p_d)
+				if d2_d < best_dn_d2:
+					best_dn_d2 = d2_d
+					best_dn = ri_d
+			start_down = mini(n_rp - 1, best_dn + 1)
+		for ri in range(start_down, n_rp):
+			var rp_dn: Vector2 = CitadelTerrain.RAMP_POINTS[ri]
+			wps.append(Vector3(rp_dn.x, 0.0, rp_dn.y))
+		cur = Vector3(CitadelTerrain.RAMP_POINTS[n_rp - 1].x, 0.0, CitadelTerrain.RAMP_POINTS[n_rp - 1].y)
+
+	# 3. Neu cung ben trong thanh dich can di qua ho trung tam (430, -242)
 	if _citadel_norm(cur.x, cur.z) <= 1.02 and to_cit <= 1.02:
 		if _segment_hits_circle(Vector2(cur.x, cur.z), Vector2(to_pos.x, to_pos.z), CITADEL_LAKE, CITADEL_LAKE_R + 3.0):
 			var side_x := 404.0 if cur.x <= CITADEL_LAKE.x else 456.0
@@ -201,7 +332,13 @@ func step_movement(
 				sq["wp_idx"] = wp_idx + 1
 			else:
 				var inv := 1.0 / dist
-				sq["anchor"] = Vector3(anc.x + dx * inv * step_d, 0.0, anc.z + dz * inv * step_d)
+				var next_ax := anc.x + dx * inv * step_d
+				var next_az := anc.z + dz * inv * step_d
+				if enforce_citadel_bounds and next_ax > 255.0 and next_ax < 610.0 and next_az > -360.0 and next_az < -105.0:
+					var cl_a := _enforce_static_bounds(next_ax, next_az, anc.x, anc.z)
+					next_ax = cl_a.x
+					next_az = cl_a.y
+				sq["anchor"] = Vector3(next_ax, 0.0, next_az)
 				sq["yaw"] = atan2(dx, -dz)
 
 		var a_now: Vector3 = sq["anchor"]
@@ -229,6 +366,7 @@ func step_movement(
 	var anim_arr := store.anim_state
 	var tgt_u := store.target_unit
 	var tgt_s := store.target_struct
+	var eng_arr := store.engaging_node
 	var hp_arr := store.hp
 	var mhp_arr := store.max_hp
 	var hf_arr := store.hit_flash
@@ -317,7 +455,7 @@ func step_movement(
 		acc_cy += py
 		acc_cz += pz
 
-		if tgt_u[i] >= 0 or tgt_s[i] >= 0:
+		if tgt_u[i] >= 0 or tgt_s[i] >= 0 or eng_arr[i] != 0:
 			continue
 
 		var s_idx := slot_arr[i]
@@ -430,27 +568,36 @@ static func _enforce_static_bounds(nx: float, nz: float, prev_px: float, prev_pz
 		nx = CITADEL_LAKE.x + (ldx / ld) * CITADEL_LAKE_R
 		nz = CITADEL_LAKE.y + (ldz / ld) * CITADEL_LAKE_R
 
-	# 2. Vanh tuong 18 canh thanh dich (tru cong Nam rong 12m tai x=430, z~-168)
+	# 2. Vanh tuong 18 canh thanh dich (tru cong Nam rong 11.2m tai x=430, z~-168) -> day truot doc tuong, KHONG ket cung
 	var wx_n := (nx - CitadelTerrain.CENTER.x) / CITADEL_WALL_RX
 	var wz_n := (nz - CitadelTerrain.CENTER.y) / CITADEL_WALL_RZ
 	var w_len := sqrt(wx_n * wx_n + wz_n * wz_n)
-	if w_len > 0.97 and w_len < 1.03:
-		var in_south_gate := (nz > -182.0 and absf(nx - 430.0) <= CITADEL_GATE_HALF_W)
-		if not in_south_gate:
-			return Vector2(prev_px, prev_pz)
+	if w_len > 0.965 and w_len < 1.035:
+		var in_south_gate := (nz > -182.0 and nz < -154.0 and absf(nx - 430.0) <= CITADEL_GATE_HALF_W)
+		if not in_south_gate and w_len > 0.0001:
+			var prev_w := _citadel_wall_norm(prev_px, prev_pz)
+			var push_w := 1.036 if prev_w >= 1.0 else 0.964
+			nx = CitadelTerrain.CENTER.x + (wx_n / w_len) * CITADEL_WALL_RX * push_w
+			nz = CitadelTerrain.CENTER.y + (wz_n / w_len) * CITADEL_WALL_RZ * push_w
 
-	# 3. Chan leo vach da cao nguyen (chi duoc di tren duong doc RAMP_POINTS)
+	# 3. Chan leo vach da cao nguyen (chi duoc di tren duong doc RAMP_POINTS) -> day truot doc chan/mep vach da
 	var p_en := _citadel_norm(prev_px, prev_pz)
 	var n_en := _citadel_norm(nx, nz)
-	var on_cliff := (n_en > 1.0 and n_en < 1.13)
-	if on_cliff:
+	if n_en > 0.995 and n_en < 1.135:
 		var rc := CitadelTerrain.ramp_closest(Vector2(nx, nz))
-		if rc.x > CitadelTerrain.RAMP_HALF_W - 0.5:
-			# Khong cho bang ngang qua vach da neu khong nam trong long duong doc
-			if (p_en <= 1.0 and n_en > 1.0) or (p_en >= 1.13 and n_en < 1.13):
-				return Vector2(prev_px, prev_pz)
+		if rc.x > CitadelTerrain.RAMP_HALF_W - 0.5 and n_en > 0.0001:
+			var push_en := 0.994 if p_en <= 1.03 else 1.136
+			var sc_en := push_en / n_en
+			nx = CitadelTerrain.CENTER.x + (nx - CitadelTerrain.CENTER.x) * sc_en
+			nz = CitadelTerrain.CENTER.y + (nz - CitadelTerrain.CENTER.y) * sc_en
 
 	return Vector2(nx, nz)
+
+
+static func _citadel_wall_norm(x: float, z: float) -> float:
+	var wx := (x - CitadelTerrain.CENTER.x) / CITADEL_WALL_RX
+	var wz := (z - CitadelTerrain.CENTER.y) / CITADEL_WALL_RZ
+	return sqrt(wx * wx + wz * wz)
 
 
 static func _citadel_norm(x: float, z: float) -> float:

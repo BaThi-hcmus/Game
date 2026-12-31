@@ -36,7 +36,11 @@ var _raid_squad_ids: Array[int] = []
 var _citadel_ref: EnemyCitadel = null
 var _query_buf := PackedInt32Array()
 var _slot_uid := PackedInt32Array()
+var _node_visit_stamp := PackedInt32Array()
+var _node_stamp_counter: int = 1
+var _unit_by_uid: Dictionary = {}
 var _raid_bldg_atk_timer: float = 0.0
+var _had_node_enemies_in_step: bool = false
 
 
 func _init() -> void:
@@ -48,6 +52,8 @@ func _init() -> void:
 	_query_buf.resize(64)
 	_slot_uid.resize(1200)
 	_slot_uid.fill(-1)
+	_node_visit_stamp.resize(1200)
+	_node_visit_stamp.fill(0)
 
 	army_renderer = ArmyRenderer.new()
 	add_child(army_renderer)
@@ -91,6 +97,8 @@ func sync_player_army(army: Army, cmd_center: CommandCenter, general_pos: Vector
 			var old_bkey := str(sq_old.get("bkey", ""))
 			if old_bkey != "" and not prev_sq_anchor.has(old_bkey):
 				prev_sq_anchor[old_bkey] = sq_old.get("anchor", camp_center)
+	# Flush live HP / death back to UnitState BEFORE clearing slots so dead units NEVER resurrect on re-sync!
+	_sync_player_unit_hp_to_army()
 	for i in range(store.high_water):
 		if store.alive[i] == 1 and store.faction[i] == FACTION_PLAYER:
 			var uid_old := _slot_uid[i]
@@ -101,6 +109,9 @@ func sync_player_army(army: Army, cmd_center: CommandCenter, general_pos: Vector
 			_slot_uid[i] = -1
 			store.kill_unit(i)
 			store.recycle_dead_unit(i)
+		elif _slot_uid[i] > 0:
+			_slot_uid[i] = -1
+	_unit_by_uid.clear()
 	for sid in _player_squad_ids:
 		brain.squads.erase(sid)
 	_player_squad_ids.clear()
@@ -183,13 +194,19 @@ func sync_player_army(army: Army, cmd_center: CommandCenter, general_pos: Vector
 
 		var home_anchor: Vector3 = general_pos if is_exp else (camp_center + Vector3(0.0, 0.0, 5.0))
 		var is_post_squad := false
+		var post_det_r := 0.0
+		var post_leash_r := 0.0
 		if not is_exp and cmd_sq != null:
 			if cmd_sq.order_type == Squad.OrderType.GUARD_POST and cmd_sq.post_id > 0 and cmd_center != null and cmd_center.posts.has(cmd_sq.post_id):
 				home_anchor = cmd_center.posts[cmd_sq.post_id]["pos"]
 				is_post_squad = true
+				post_det_r = cmd_center.post_detect_radius(cmd_sq.post_id)
+				post_leash_r = cmd_center.post_leash_radius(cmd_sq.post_id)
 			elif cmd_sq.order_type == Squad.OrderType.LINE_FORMATION or cmd_sq.order_type == Squad.OrderType.POINT_GUARD:
 				home_anchor = cmd_sq.anchor_pos
 				is_post_squad = true
+				post_det_r = 22.0
+				post_leash_r = 28.0
 
 		# Quy tac hien thi quan phong thu (Pool.GARRISON + Pool.GUARD_SQUAD):
 		# - Doi o Tram gac (is_post_squad): LUON HIEN THI & di chuyen ra Tram gac
@@ -252,6 +269,8 @@ func sync_player_army(army: Army, cmd_center: CommandCenter, general_pos: Vector
 			sq_dict["bkey"] = bkey
 			sq_dict["cmd_squad_id"] = c_sid
 			sq_dict["is_post_squad"] = is_post_squad
+			sq_dict["guard_detect_r"] = post_det_r if resp_aid < 0 else 0.0
+			sq_dict["guard_leash_r"] = post_leash_r if resp_aid < 0 else 0.0
 			sq_dict["home_anchor"] = home_anchor
 			sq_dict["resp_alert_id"] = resp_aid
 			sq_dict["resp_pos"] = resp_pos
@@ -283,6 +302,7 @@ func sync_player_army(army: Army, cmd_center: CommandCenter, general_pos: Vector
 				var slot_id := store.spawn_unit(FACTION_PLAYER, utype, sid, slot_i, px, py, pz, uyaw, u.level, uhp, 10, rng, spd, cd)
 				if slot_id >= 0 and slot_id < _slot_uid.size():
 					_slot_uid[slot_id] = u.id
+					_unit_by_uid[u.id] = u
 				if not is_exp:
 					garrison_spawned += 1
 			if not is_exp and spawn_anchor.distance_squared_to(dest_anchor) > 2.25:
@@ -359,7 +379,7 @@ func spawn_citadel_garrison(citadel: EnemyCitadel) -> int:
 	return total_spawned
 
 
-func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3, sfx_mgr: Node = null, general_yaw: float = PI, general_moving: bool = true, threat_pos: Vector3 = Vector3(99999.0, 0.0, 99999.0), alert_system: AlertSystem = null) -> void:
+func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3, sfx_mgr: Node = null, general_yaw: float = PI, general_moving: bool = true, threat_pos: Vector3 = Vector3(99999.0, 0.0, 99999.0), alert_system: AlertSystem = null, enemy_nodes: Array = []) -> void:
 	_last_general_pos = general_pos
 	_last_camp_center = camp_center
 	var has_threat := threat_pos.x < 90000.0
@@ -371,11 +391,15 @@ func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3
 		var is_exp := (pool == CommandCenter.Pool.EXPEDITION)
 		if is_exp:
 			sq["command"] = command
-			if command == CombatRules.Command.RETREAT:
-				var cur_ret: Vector3 = sq.get("target_pos", general_pos)
-				if cur_ret.distance_squared_to(general_pos) > 9.0:
-					brain.set_squad_destination(sid, general_pos, _base_grid)
 		else:
+			if bool(sq.get("is_post_squad", false)) and _last_cmd_center != null:
+				var csid_p := int(sq.get("cmd_squad_id", -1))
+				if csid_p > 0 and _last_cmd_center.squads.has(csid_p):
+					var csq_p: Squad = _last_cmd_center.squads[csid_p]
+					if csq_p.order_type == Squad.OrderType.GUARD_POST and csq_p.post_id > 0 and _last_cmd_center.posts.has(csq_p.post_id):
+						sq["home_anchor"] = _last_cmd_center.posts[csq_p.post_id]["pos"]
+						sq["guard_detect_r"] = _last_cmd_center.post_detect_radius(csq_p.post_id) if int(sq.get("resp_alert_id", -1)) < 0 else 0.0
+						sq["guard_leash_r"] = _last_cmd_center.post_leash_radius(csq_p.post_id) if int(sq.get("resp_alert_id", -1)) < 0 else 0.0
 			var resp_aid := int(sq.get("resp_alert_id", -1))
 			var home_anc: Vector3 = sq.get("home_anchor", camp_center)
 			var desired: Vector3 = home_anc
@@ -403,8 +427,7 @@ func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3
 			if cur_tgt.distance_squared_to(desired) > 4.0:
 				brain.set_squad_destination(sid, desired, _base_grid)
 
-	if command != CombatRules.Command.RETREAT:
-		brain.update_expedition_formations(delta, general_pos, general_yaw, _base_grid, general_moving)
+	brain.update_expedition_formations(delta, general_pos, general_yaw, _base_grid, general_moving)
 
 	_sfx_window_t += delta
 	if _sfx_window_t >= 0.18:
@@ -415,6 +438,13 @@ func step(delta: float, command: int, general_pos: Vector3, camp_center: Vector3
 	while _accum >= SIM_DT:
 		_accum -= SIM_DT
 		sim.step(SIM_DT, true)
+		if not enemy_nodes.is_empty():
+			_had_node_enemies_in_step = true
+			step_node_enemies_combat(SIM_DT, enemy_nodes)
+		elif _had_node_enemies_in_step:
+			_had_node_enemies_in_step = false
+			store.engaging_node.fill(0)
+		_sync_player_unit_hp_to_army()
 		if _citadel_ref != null and is_instance_valid(_citadel_ref):
 			for ev in sim.struct_dmg_events:
 				_citadel_ref.take_damage(int(ev["id"]), int(ev["dmg"]))
@@ -491,7 +521,27 @@ func apply_external_aoe_damage(center: Vector3, radius: float, dmg: int, target_
 			hits += 1
 			if store.hp[idx] <= 0:
 				store.kill_unit(idx)
+	if target_faction == FACTION_PLAYER:
+		_sync_player_unit_hp_to_army()
 	return hits
+
+
+func _sync_player_unit_hp_to_army() -> void:
+	if _unit_by_uid.is_empty():
+		return
+	for i in range(store.high_water):
+		var uid := _slot_uid[i]
+		if uid <= 0:
+			continue
+		var u: UnitState = _unit_by_uid.get(uid)
+		if u == null:
+			_slot_uid[i] = -1
+			continue
+		if store.alive[i] == 0 or store.hp[i] <= 0:
+			u.hp = 0
+			_slot_uid[i] = -1
+		else:
+			u.hp = mini(u.max_hp, store.hp[i])
 
 
 func count_alive(p_faction: int) -> int:
@@ -622,7 +672,7 @@ func get_active_raid_clusters() -> Array[Dictionary]:
 			cpos = sq.get("anchor", Vector3.ZERO)
 		var ut := int(sq.get("unit_type", CombatRules.UnitType.INFANTRY))
 		clusters.append({
-			"id": -2000 - int(sid),
+			"id": - 2000 - int(sid),
 			"brain_sid": int(sid),
 			"position": cpos,
 			"radius": 1.6,
@@ -657,8 +707,14 @@ func ally_power_near(pos: Vector3, radius: float = 28.0) -> float:
 
 
 func step_node_enemies_combat(dt: float, enemy_nodes: Array) -> void:
+	var prev_eng := store.engaging_node.duplicate()
+	store.engaging_node.fill(0)
 	if enemy_nodes.is_empty():
 		return
+
+	var live_enemies: Array[Enemy] = []
+	var live_pos: Array[Vector3] = []
+	var live_att_cnt := PackedInt32Array()
 	for e_var in enemy_nodes:
 		if not is_instance_valid(e_var):
 			continue
@@ -666,45 +722,171 @@ func step_node_enemies_combat(dt: float, enemy_nodes: Array) -> void:
 		if e == null or e.unit_state.is_down():
 			continue
 		var ep: Vector3 = e.global_position if e.is_inside_tree() else e.position
-		var cnt := grid.query_into(ep.x, ep.z, 15.5, _query_buf, 28)
-		for k in range(cnt):
+		live_enemies.append(e)
+		live_pos.append(ep)
+	var m_cnt := live_enemies.size()
+	if m_cnt == 0:
+		return
+	live_att_cnt.resize(m_cnt)
+	live_att_cnt.fill(0)
+
+	_node_stamp_counter += 1
+	var stamp := _node_stamp_counter
+	var candidate_units := PackedInt32Array()
+	for ei in range(m_cnt):
+		var ep_q: Vector3 = live_pos[ei]
+		var qcnt := grid.query_into(ep_q.x, ep_q.z, 16.5, _query_buf, 40)
+		for k in range(qcnt):
 			var idx := _query_buf[k]
-			if store.alive[idx] == 0 or store.faction[idx] != FACTION_PLAYER:
+			if _node_visit_stamp[idx] == stamp:
 				continue
-			var cur_t := store.target_unit[idx]
-			if cur_t >= 0 and store.alive[cur_t] == 1:
+			_node_visit_stamp[idx] = stamp
+			if store.alive[idx] == 1 and store.faction[idx] == FACTION_PLAYER:
+				candidate_units.append(idx)
+
+	if candidate_units.is_empty():
+		return
+
+	var cell_head := grid.cell_head
+	var unit_next := grid.unit_next
+	var gw := SpatialGrid.GRID_W
+	var gh := SpatialGrid.GRID_H
+	var x_min := SpatialGrid.X_MIN
+	var z_min := SpatialGrid.Z_MIN
+	var inv_cell := SpatialGrid.INV_CELL
+
+	# Moi linh chi xu ly TOI DA 1 LAN / tick voi toc do chay binh thuong (1x move_speed) + tach hang xom mem -> TUYET DOI KHONG DICH CHUYEN TUC THOI!
+	for u_i in range(candidate_units.size()):
+		var idx := candidate_units[u_i]
+		if store.alive[idx] == 0:
+			continue
+		var cur_t := store.target_unit[idx]
+		if cur_t >= 0 and store.alive[cur_t] == 1:
+			continue
+
+		var sq_idx := store.squad_id[idx]
+		var sq_d: Dictionary = brain.squads.get(sq_idx, {})
+		var sq_cmd := int(sq_d.get("command", CombatRules.Command.ADVANCE))
+		if sq_cmd == CombatRules.Command.RETREAT:
+			continue
+		var is_exp := int(sq_d.get("pool", CommandCenter.Pool.EXPEDITION)) == CommandCenter.Pool.EXPEDITION
+		var exp_hold := is_exp and sq_cmd == CombatRules.Command.HOLD
+		if is_exp and not sq_d.is_empty():
+			var anc_v: Vector3 = sq_d.get("anchor", Vector3.ZERO)
+			var adx := store.pos_x[idx] - anc_v.x
+			var adz := store.pos_z[idx] - anc_v.z
+			if adx * adx + adz * adz > 1024.0:
 				continue
-			var dx := ep.x - store.pos_x[idx]
-			var dz := ep.z - store.pos_z[idx]
-			var d2 := dx * dx + dz * dz
-			var dist := sqrt(d2)
-			var ut := store.unit_type[idx]
-			var eff_r := store.atk_range[idx] + e.body_radius + 0.5
-			if dist <= eff_r:
+
+		var ut := store.unit_type[idx]
+		var px := store.pos_x[idx]
+		var pz := store.pos_z[idx]
+		var max_r := (store.atk_range[idx] + 1.0) if exp_hold else (16.0 if ut == CombatRules.UnitType.ARCHER else 14.5)
+		var max_r2 := max_r * max_r
+
+		var best_ei := -1
+		var best_d2 := INF
+		var fb_ei := -1
+		var fb_d2 := INF
+		for ei in range(m_cnt):
+			var e_cand: Enemy = live_enemies[ei]
+			if e_cand.unit_state.is_down():
+				continue
+			var ep_c: Vector3 = live_pos[ei]
+			var ddx := ep_c.x - px
+			var ddz := ep_c.z - pz
+			var d2 := ddx * ddx + ddz * ddz
+			if d2 > max_r2:
+				continue
+			if live_att_cnt[ei] < 3:
+				if d2 < best_d2:
+					best_d2 = d2
+					best_ei = ei
+			elif d2 < fb_d2:
+				fb_d2 = d2
+				fb_ei = ei
+
+		var chosen_ei := best_ei if best_ei >= 0 else fb_ei
+		if chosen_ei < 0:
+			continue
+		live_att_cnt[chosen_ei] += 1
+
+		var e_tgt: Enemy = live_enemies[chosen_ei]
+		var ep_t: Vector3 = live_pos[chosen_ei]
+		var dx := ep_t.x - px
+		var dz := ep_t.z - pz
+		var dist := sqrt(dx * dx + dz * dz)
+		var eff_r := store.atk_range[idx] + e_tgt.body_radius + 0.45
+
+		if dist <= eff_r:
+			store.engaging_node[idx] = 1
+			store.yaw[idx] = atan2(dx, -dz)
+			if store.cd_rem[idx] <= 0.0:
+				store.cd_rem[idx] = store.cooldown[idx]
+				store.anim_state[idx] = UnitStore.AnimState.ATTACK
+				store.anim_phase[idx] = 0.0
+				var lut_i := clampi(ut - 1, 0, 2) * 12 + (maxi(1, store.unit_level[idx]) - 1) * 4 + clampi(e_tgt.unit_state.type, 0, 3)
+				var dmg := maxi(6, sim.dmg_lut[lut_i])
+				if ut == CombatRules.UnitType.ARCHER:
+					sim._spawn_arrow(px, store.pos_y[idx] + 1.25, pz, ep_t.x, ep_t.y + 0.9, ep_t.z, -1, 0, dist)
+					sim.frame_arrow_shots += 1
+				else:
+					sim.frame_melee_hits += 1
+				e_tgt.take_damage(dmg)
+				CombatFX.update_overhead_hp(e_tgt, e_tgt.unit_state.hp, e_tgt.unit_state.max_hp)
+				if e_tgt.unit_state.is_down():
+					e_tgt.visible = false
+			elif store.anim_state[idx] == UnitStore.AnimState.ATTACK:
+				store.anim_phase[idx] = minf(1.0, store.anim_phase[idx] + dt * 3.2)
+				if store.anim_phase[idx] >= 0.98:
+					store.anim_state[idx] = UnitStore.AnimState.IDLE
+		elif not exp_hold and ut != CombatRules.UnitType.ARCHER and dist > 0.05:
+			store.engaging_node[idx] = 1
+			if prev_eng[idx] == 0:
 				store.yaw[idx] = atan2(dx, -dz)
-				if store.cd_rem[idx] <= 0.0:
-					store.cd_rem[idx] = store.cooldown[idx]
-					store.anim_state[idx] = UnitStore.AnimState.ATTACK
-					store.anim_phase[idx] = 0.0
-					var lut_i := clampi(ut - 1, 0, 2) * 12 + (maxi(1, store.unit_level[idx]) - 1) * 4 + clampi(e.unit_state.type, 0, 3)
-					var dmg := maxi(6, sim.dmg_lut[lut_i])
-					if ut == CombatRules.UnitType.ARCHER:
-						sim._spawn_arrow(store.pos_x[idx], store.pos_y[idx] + 1.25, store.pos_z[idx], ep.x, ep.y + 0.9, ep.z, -1, 0, dist)
-					e.take_damage(dmg)
-					CombatFX.update_overhead_hp(e, e.unit_state.hp, e.unit_state.max_hp)
-					if e.unit_state.is_down():
-						e.visible = false
-						break
-			elif ut != CombatRules.UnitType.ARCHER and dist <= 13.5 and dist > 0.05:
-				var step_d := minf(dist - (e.body_radius + 0.75), store.move_speed[idx] * dt)
-				if step_d > 0.0:
-					var inv := 1.0 / dist
-					store.pos_x[idx] += dx * inv * step_d
-					store.pos_z[idx] += dz * inv * step_d
-					if _tgen != null:
-						store.pos_y[idx] = _tgen.walkable_height_at(store.pos_x[idx], store.pos_z[idx])
-					store.yaw[idx] = atan2(dx, -dz)
-					store.anim_state[idx] = UnitStore.AnimState.RUN
+				store.anim_state[idx] = UnitStore.AnimState.RUN
+				continue
+			var spd := store.move_speed[idx]
+			var step_d := minf(maxf(0.0, dist - (e_tgt.body_radius + 0.85)), spd * dt)
+			var vx := (dx / dist) * (step_d / maxf(0.001, dt))
+			var vz := (dz / dist) * (step_d / maxf(0.001, dt))
+
+			# Tach mem voi cac linh xung quanh de vay quanh quai tu nhien, khong chong khit len nhau
+			var cx := clampi(int((px - x_min) * inv_cell), 0, gw - 1)
+			var cz := clampi(int((pz - z_min) * inv_cell), 0, gh - 1)
+			var j := cell_head[cz * gw + cx]
+			var sep_x := 0.0
+			var sep_z := 0.0
+			var checked := 0
+			while j >= 0 and checked < 6:
+				if j != idx:
+					var sdx := px - store.pos_x[j]
+					var sdz := pz - store.pos_z[j]
+					var sd2 := sdx * sdx + sdz * sdz
+					if sd2 > 0.0001 and sd2 < 1.15:
+						var sd := sqrt(sd2)
+						var push := (1.08 - sd) * 3.2
+						sep_x += (sdx / sd) * push
+						sep_z += (sdz / sd) * push
+					checked += 1
+				j = unit_next[j]
+
+			var total_vx := vx + sep_x
+			var total_vz := vz + sep_z
+			var v_len2 := total_vx * total_vx + total_vz * total_vz
+			var max_spd := spd * 1.15
+			if v_len2 > max_spd * max_spd:
+				var sc_v := max_spd / sqrt(v_len2)
+				total_vx *= sc_v
+				total_vz *= sc_v
+			var nx := px + total_vx * dt
+			var nz := pz + total_vz * dt
+			store.pos_x[idx] = nx
+			store.pos_z[idx] = nz
+			if _tgen != null:
+				store.pos_y[idx] = _tgen.walkable_height_at(nx, nz)
+			store.yaw[idx] = atan2(dx, -dz)
+			store.anim_state[idx] = UnitStore.AnimState.RUN
 
 
 func step_raid_building_attacks(dt: float, target_bldgs: Array, attack_cb: Callable, camp_center: Vector3) -> void:

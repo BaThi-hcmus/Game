@@ -831,7 +831,6 @@ func _physics_process(delta: float) -> void:
 				battle_bridge.set_garrison_mobilized(false)
 		var gen_yaw := atan2(general.move_heading.x, -general.move_heading.z) if general.move_heading.length_squared() > 0.01 else atan2(general.facing.x, -general.facing.z)
 		var gen_moving := general.velocity.length_squared() > 0.25
-		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER, sfx, gen_yaw, gen_moving, threat_pos, alert_system)
 		var active_node_enemies: Array = []
 		for re_n in _raiders:
 			if is_instance_valid(re_n) and not re_n.unit_state.is_down():
@@ -841,8 +840,7 @@ func _physics_process(delta: float) -> void:
 				for ce_n in camp_n.enemies:
 					if is_instance_valid(ce_n) and not ce_n.unit_state.is_down():
 						active_node_enemies.append(ce_n)
-		if not active_node_enemies.is_empty():
-			battle_bridge.step_node_enemies_combat(delta, active_node_enemies)
+		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER, sfx, gen_yaw, gen_moving, threat_pos, alert_system, active_node_enemies)
 		if raid_director.state == RaidDirector.State.ACTIVE:
 			if _raid_bldgs_dirty:
 				_rebuild_cached_raid_target_bldgs()
@@ -977,7 +975,7 @@ func _gather_player_dicts() -> Array:
 		for mk_p in battle_bridge.get_map_squad_markers():
 			if int(mk_p["faction"]) == WorldBattleBridge.FACTION_PLAYER:
 				arr.append({
-					"id": -1000 - int(mk_p["brain_sid"]),
+					"id": - 1000 - int(mk_p["brain_sid"]),
 					"position": mk_p["pos"],
 					"radius": 1.1,
 					"hp": maxi(1, int(mk_p["count"]) * 40),
@@ -1208,13 +1206,19 @@ func _clamp_characters_above_terrain() -> void:
 
 
 func _on_battle_ended() -> void:
-	if general != null:
-		general.unit_state.restore()
-		if hud != null:
-			hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
-	_revive_all_soldiers(false)
+	# KHONG hoi sinh linh giua duong vien chinh khi vua roi khoi giao tranh!
+	# Linh chi duoc hoi sinh khi Chi huy thuc su ve toi ben trong Tuong Thanh (check_camp_entry) hoac ket thuc dot Tap kich.
 	for camp in _camps:
 		camp.on_battle_ended()
+
+
+func _is_inside_city_stronghold(pos: Vector3) -> bool:
+	if construction != null and construction.grid != null:
+		var wb := construction.grid._wall_box_bounds()
+		if not wb.is_empty() and (wb[1] - wb[0]) >= 8 and (wb[3] - wb[2]) >= 8:
+			var gc := BaseGrid.world_to_cell(pos)
+			return gc.x >= (wb[0] + 2) and gc.x <= (wb[1] - 2) and gc.y >= (wb[2] + 2) and gc.y <= (wb[3] - 2)
+	return CityZone.contains(pos)
 
 
 func _on_returned_to_camp() -> void:
@@ -1254,22 +1258,38 @@ func _on_victory() -> void:
 
 
 func check_camp_entry(general_pos: Vector3) -> void:
-	var in_camp := CityZone.contains(general_pos) or territory_system.is_world_owned(general_pos)
+	var in_camp := _is_inside_city_stronghold(general_pos)
+	var raid_ongoing := (
+		raid_director.state == RaidDirector.State.ACTIVE
+		or not _raiders.is_empty()
+		or not alert_system.alerts.is_empty()
+		or (use_mass_battle and battle_bridge != null and battle_bridge.has_active_raid_units())
+	)
 	if in_camp and not was_in_camp:
+		if general != null and not general.unit_state.is_down():
+			general.unit_state.restore()
+			if hud != null:
+				hud.on_general_hp_changed(general.unit_state.hp, general.unit_state.max_hp)
 		stockpile.bank_pending()
 		_revive_all_soldiers(false)
-		if not battle_tracker.in_battle():
+		if expedition != null and not battle_tracker.in_battle():
 			expedition.return_to_camp()
-	elif in_camp and raid_director.state != RaidDirector.State.ACTIVE and not battle_tracker.in_battle():
-		if economy.pending > 0 or not expedition._session_chests.is_empty():
+	elif in_camp and not raid_ongoing and not battle_tracker.in_battle():
+		if economy.pending > 0 or (expedition != null and not expedition._session_chests.is_empty()):
 			stockpile.bank_pending()
-			expedition.return_to_camp()
-		# Guarantee any downed/hidden/lost soldiers revive even if General was already standing inside the Stronghold!
+			if expedition != null:
+				expedition.return_to_camp()
+		# Chi hoi phuc linh khi trong thanh dang HOAN TOAN BINH YEN (khong co tap kich / bao dong)!
 		var need_revive := false
-		for s in _soldier_nodes:
-			if not s.visible or s.unit_state.is_down() or s.global_position.y < _ground_y(s.global_position.x, s.global_position.z) - 0.35:
+		for u_chk in army.get_units():
+			if u_chk != null and u_chk.is_down():
 				need_revive = true
 				break
+		if not need_revive:
+			for s in _soldier_nodes:
+				if not s.visible or s.unit_state.is_down() or s.global_position.y < _ground_y(s.global_position.x, s.global_position.z) - 0.35:
+					need_revive = true
+					break
 		if need_revive:
 			economy.bank_pending()
 			stockpile.bank_pending()
@@ -3225,8 +3245,7 @@ func _confirm_move_building() -> void:
 			if hud != null: hud.set_hint("Không thể đặt Trạm gác trên mặt sông!")
 			return
 		var new_p := Vector3(roundf(hw.x), _ground_y(hw.x, hw.z), roundf(hw.z))
-		command_center.posts[_moving_outpost_pid]["pos"] = new_p
-		command_center.posts[_moving_outpost_pid]["rot"] = _placing_rot
+		command_center.move_post(_moving_outpost_pid, new_p, _placing_rot)
 		if _outpost_post_nodes.has(_moving_outpost_pid) and is_instance_valid(_outpost_post_nodes[_moving_outpost_pid]):
 			_outpost_post_nodes[_moving_outpost_pid].position = new_p
 			_outpost_post_nodes[_moving_outpost_pid].rotation_degrees.y = float(_placing_rot)
@@ -3254,8 +3273,7 @@ func _confirm_move_building() -> void:
 		elif b["type"] == "guard_post":
 			for pid in command_center.posts.keys():
 				if int(command_center.posts[pid].get("building_id", -1)) == _moving_bid:
-					command_center.posts[pid]["pos"] = wpos
-					command_center.posts[pid]["rot"] = _placing_rot
+					command_center.move_post(int(pid), wpos, _placing_rot)
 		for wt in _watchtowers:
 			if wt.get("id", -1) == _moving_bid: wt["pos"] = wpos
 		if _workshop_workers.has(_moving_bid):

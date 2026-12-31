@@ -148,6 +148,8 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 	var tgt_u := store.target_unit
 	var tgt_s := store.target_struct
 	var att_cnt := store.attacker_count
+	var sid_arr := store.squad_id
+	var sq_map := brain.squads
 
 	var has_qcache := (tgen != null and tgen._cache_ready)
 	var qcache := tgen._quant_cache if has_qcache else PackedFloat32Array()
@@ -159,6 +161,16 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 
 	var phase_slot := tick_count % 6
 	var has_structs := not structs.is_empty()
+	var check_elev := (tgen != null)
+
+	var last_sid := -999
+	var sq_cmd := CombatRules.Command.ADVANCE
+	var sq_is_exp := false
+	var sq_ax := 0.0
+	var sq_az := 0.0
+	var sq_has_anc := false
+	var sq_det_r := 0.0
+	var sq_leash_r := 0.0
 
 	for i in range(n):
 		if al[i] == 0:
@@ -167,10 +179,55 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 		if cd_rem[i] > 0.0:
 			cd_rem[i] = maxf(0.0, cd_rem[i] - dt)
 
+		var sid := sid_arr[i]
+		if sid != last_sid:
+			last_sid = sid
+			var sq_d: Dictionary = sq_map.get(sid, {})
+			if sq_d.is_empty():
+				sq_cmd = CombatRules.Command.ADVANCE
+				sq_is_exp = false
+				sq_has_anc = false
+				sq_det_r = 0.0
+				sq_leash_r = 0.0
+			else:
+				sq_cmd = int(sq_d.get("command", CombatRules.Command.ADVANCE))
+				sq_is_exp = (int(sq_d.get("pool", CommandCenter.Pool.EXPEDITION)) == CommandCenter.Pool.EXPEDITION) and (int(sq_d.get("faction", 0)) == 0)
+				var anc_v: Vector3 = sq_d.get("anchor", Vector3.ZERO)
+				sq_ax = anc_v.x
+				sq_az = anc_v.z
+				sq_has_anc = true
+				sq_det_r = float(sq_d.get("guard_detect_r", 0.0))
+				sq_leash_r = float(sq_d.get("guard_leash_r", 0.0))
+
+		# Lenh RUT LUI [3]: lap tuc bo moi muc tieu (linh & cong trinh) de rut theo Doi hinh / Tuong!
+		if sq_cmd == CombatRules.Command.RETREAT:
+			var old_t := tgt_u[i]
+			if old_t >= 0:
+				att_cnt[old_t] = maxi(0, att_cnt[old_t] - 1)
+				tgt_u[i] = -1
+			tgt_s[i] = -1
+			continue
+
 		var my_fac := fac_arr[i]
 		var my_type := ut_arr[i]
 		var px := px_arr[i]
+		var py := py_arr[i]
 		var pz := pz_arr[i]
+		var exp_hold := sq_is_exp and sq_cmd == CombatRules.Command.HOLD
+		if exp_hold:
+			tgt_s[i] = -1
+
+		# Neu linh Vien Chinh bi tut qua xa (>32m) so voi Doi hinh cua Tuong, bo muc tieu de tap hop lai
+		if sq_is_exp and sq_has_anc:
+			var adx := px - sq_ax
+			var adz := pz - sq_az
+			if adx * adx + adz * adz > 1024.0:
+				var far_t := tgt_u[i]
+				if far_t >= 0:
+					att_cnt[far_t] = maxi(0, att_cnt[far_t] - 1)
+					tgt_u[i] = -1
+				tgt_s[i] = -1
+				continue
 
 		# 1. Chia pha tim muc tieu (5 Hz)
 		var cur_t := tgt_u[i]
@@ -183,15 +240,31 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 			if not need_retarget:
 				var dx_c := px_arr[cur_t] - px
 				var dz_c := pz_arr[cur_t] - pz
-				var leash := 28.0 if my_type == CombatRules.UnitType.ARCHER else 24.0
-				if dx_c * dx_c + dz_c * dz_c > leash * leash:
+				var dy_c := absf(py_arr[cur_t] - py) if check_elev else 0.0
+				var leash := (rng_arr[i] + 1.0) if exp_hold else (maxf(sq_leash_r, 28.0 if my_type == CombatRules.UnitType.ARCHER else 20.0))
+				if dx_c * dx_c + dz_c * dz_c > leash * leash or dy_c > 6.5:
 					att_cnt[cur_t] = maxi(0, att_cnt[cur_t] - 1)
 					tgt_u[i] = -1
 					cur_t = -1
 					need_retarget = true
+				elif sq_leash_r > 0.0 and sq_has_anc:
+					var pdx := px - sq_ax
+					var pdz := pz - sq_az
+					if pdx * pdx + pdz * pdz > sq_leash_r * sq_leash_r:
+						att_cnt[cur_t] = maxi(0, att_cnt[cur_t] - 1)
+						tgt_u[i] = -1
+						cur_t = -1
+						need_retarget = false
 
 			if need_retarget:
-				var search_r := 18.0 if my_type == CombatRules.UnitType.ARCHER else 12.0
+				var base_sr := 18.0 if my_type == CombatRules.UnitType.ARCHER else 12.0
+				var search_r := (rng_arr[i] + 0.8) if exp_hold else maxf(base_sr, sq_det_r)
+				var my_in_cit_wall := false
+				var check_cit_barrier := enforce_citadel_bounds and px > 290.0 and px < 570.0 and pz > -380.0 and pz < -130.0
+				var near_south_gate := false
+				if check_cit_barrier:
+					my_in_cit_wall = SquadBrain._citadel_wall_norm(px, pz) < 1.0
+					near_south_gate = (absf(px - 430.0) <= 9.0 and pz > -182.0 and pz < -154.0)
 				var cnt := grid.query_enemy_into(px, pz, search_r, my_fac, fac_arr, al, _scan_buf, 16)
 				var best_j := -1
 				var best_d2 := INF
@@ -199,11 +272,16 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 				var fallback_d2 := INF
 				for k in range(cnt):
 					var j := _scan_buf[k]
+					if check_elev and absf(py_arr[j] - py) > 5.8:
+						continue
 					var ddx := px_arr[j] - px
 					var ddz := pz_arr[j] - pz
 					var d2 := ddx * ddx + ddz * ddz
 					if d2 > search_r * search_r:
 						continue
+					if check_cit_barrier and not near_south_gate and my_type != CombatRules.UnitType.ARCHER:
+						if (SquadBrain._citadel_wall_norm(px_arr[j], pz_arr[j]) < 1.0) != my_in_cit_wall:
+							continue
 					if att_cnt[j] < MAX_ATTACKERS_PER_UNIT:
 						if d2 < best_d2:
 							best_d2 = d2
@@ -217,17 +295,24 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 					tgt_s[i] = -1
 					att_cnt[chosen] += 1
 					cur_t = chosen
-				elif has_structs:
+				elif has_structs and not exp_hold:
 					var best_s := -1
 					var best_sd := INF
 					for si in range(structs.size()):
 						var st: Dictionary = structs[si]
 						if not bool(st["alive"]) or int(st["faction"]) == my_fac:
 							continue
-						var sdx := float(st["x"]) - px
-						var sdz := float(st["z"]) - pz
+						if check_elev and absf(float(st.get("y", py)) - py) > 6.5:
+							continue
+						var st_x := float(st["x"])
+						var st_z := float(st["z"])
+						if check_cit_barrier and not near_south_gate and my_type != CombatRules.UnitType.ARCHER:
+							if (SquadBrain._citadel_wall_norm(st_x, st_z) < 1.0) != my_in_cit_wall:
+								continue
+						var sdx := st_x - px
+						var sdz := st_z - pz
 						var sd := sqrt(sdx * sdx + sdz * sdz) - float(st["radius"])
-						if sd <= 24.0 and sd < best_sd:
+						if sd <= 22.0 and sd < best_sd:
 							best_sd = sd
 							best_s = si
 					tgt_s[i] = best_s
@@ -265,6 +350,10 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 						if ph_arr[i] >= 0.98:
 							anim_arr[i] = UnitStore.AnimState.IDLE
 			else:
+				if exp_hold:
+					att_cnt[cur_t] = maxi(0, att_cnt[cur_t] - 1)
+					tgt_u[i] = -1
+					continue
 				var d := sqrt(d2)
 				var spd := spd_arr[i]
 				var nx := px + (dx / d) * spd * dt
@@ -318,13 +407,19 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 				var spd := spd_arr[i]
 				var nx := px + (dx / d) * spd * dt
 				var nz := pz + (dz / d) * spd * dt
+				if enforce_citadel_bounds and nx > 255.0 and nx < 610.0 and nz > -360.0 and nz < -105.0:
+					var cl_s := SquadBrain._enforce_static_bounds(nx, nz, px, pz)
+					nx = cl_s.x
+					nz = cl_s.y
 				px_arr[i] = nx
 				pz_arr[i] = nz
-				if has_qcache:
+				if has_qcache and (nx < -3.0 or nx > 197.0 or nz < -49.0 or nz > -17.0):
 					var t_ix := int(nx + 0.5) - cache_x_min
 					var t_iz := int(nz + 0.5) - cache_z_min
 					if t_ix >= 0 and t_ix <= cache_w_max and t_iz >= 0 and t_iz <= cache_h_max:
 						py_arr[i] = qcache[t_iz * cache_w + t_ix]
+				elif tgen != null:
+					py_arr[i] = tgen.walkable_height_at(nx, nz)
 				yaw_arr[i] = atan2(dx, -dz)
 				anim_arr[i] = UnitStore.AnimState.RUN
 
