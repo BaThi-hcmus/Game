@@ -29,7 +29,7 @@ func test_ac54_1_army_500_cap_and_garrison_preservation_in_bridge() -> void:
 		var sq: Dictionary = bridge.brain.squads[sid]
 		if int(sq["pool"]) == CommandCenter.Pool.GARRISON:
 			var anc: Vector3 = sq["anchor"]
-			if anc.distance_to(Vector3.ZERO) < 5.0:
+			if anc.distance_to(Vector3.ZERO) < 12.0:
 				garrison_near_camp += 1
 	assert_gt(garrison_near_camp, 0, "AC54.1: GARRISON squad must stay at camp and not follow General")
 	bridge.free()

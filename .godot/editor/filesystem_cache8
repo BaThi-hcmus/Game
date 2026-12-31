@@ -1,6 +1,6 @@
 ea4bc82a6ad023ab7ee23ee620429895
 ::res://::1798626481
-ARCHITECTURE.md::TextFile::-1::1798638461::0::1::::<><>::
+ARCHITECTURE.md::TextFile::-1::1798639092::0::1::::<><>::
 CONVENTIONS.md::TextFile::-1::1797948270::0::1::::<><>::
 icon.svg::CompressedTexture2D::3189684324910652417::1797949240::1797949255::1::::<><>::
 README.md::TextFile::-1::1797948179::0::1::::<><>::
@@ -335,8 +335,8 @@ medieval_wood.png::CompressedTexture2D::2995811351492089440::1798626481::1798637
 sand.png::CompressedTexture2D::8724900727136936508::1797993955::1797993961::1::::<><>::
 stone.png::CompressedTexture2D::4408213262963418213::1797993955::1797993961::1::::<><>::
 ::res://config/::1798626481
-balance.json::JSON::-1::1797952942::0::1::::<><>::
-command.json::JSON::-1::1798182258::0::1::::<><>::
+balance.json::JSON::-1::1798643155::0::1::::<><>::
+command.json::JSON::-1::1798643252::0::1::::<><>::
 enemy_citadel.json::JSON::-1::1798634568::0::1::::<><>::
 garrison.json::JSON::-1::1798177816::0::1::::<><>::
 medieval_art_theme.tres::Resource/ArtThemeResource::-1::1798626481::0::1::::<><>::res://core/art_theme_resource.gd
@@ -352,7 +352,7 @@ account_manager.gd::GDScript::-1::1797998632::0::1::::AccountManager<>RefCounted
 alert_system.gd::GDScript::-1::1798182843::0::1::::AlertSystem<>RefCounted<>::
 army.gd::GDScript::-1::1798638864::0::1::::Army<>RefCounted<>::
 art_theme_resource.gd::GDScript::-1::1798626481::0::1::::ArtThemeResource<>Resource<>::
-barracks.gd::GDScript::-1::1797948919::0::1::::Barracks<>RefCounted<>::
+barracks.gd::GDScript::-1::1798643156::0::1::::Barracks<>RefCounted<>::
 base_grid.gd::GDScript::-1::1798626481::0::1::::BaseGrid<>RefCounted<>::
 battle_tracker.gd::GDScript::-1::1797948739::0::1::::BattleTracker<>RefCounted<>::
 building_inventory.gd::GDScript::-1::1798041453::0::1::::BuildingInventory<>RefCounted<>::
@@ -360,7 +360,7 @@ citadel_terrain.gd::GDScript::-1::1798634568::0::1::::CitadelTerrain<>RefCounted
 city_zone.gd::GDScript::-1::1797990399::0::1::::CityZone<>RefCounted<>::
 civilian_shelter_system.gd::GDScript::-1::1798033066::0::1::::CivilianShelterSystem<>RefCounted<>::
 combat_rules.gd::GDScript::-1::1798626481::0::1::::CombatRules<>RefCounted<>::
-command_center.gd::GDScript::-1::1798626481::0::1::::CommandCenter<>RefCounted<>::
+command_center.gd::GDScript::-1::1798643253::0::1::::CommandCenter<>RefCounted<>::
 construction.gd::GDScript::-1::1798626481::0::1::::Construction<>RefCounted<>::
 crocodile_ai.gd::GDScript::-1::1798626481::0::1::::CrocodileAI<>RefCounted<>::
 day_night.gd::GDScript::-1::1797990413::0::1::::DayNight<>RefCounted<>::
@@ -379,7 +379,7 @@ repair_system.gd::GDScript::-1::1798285178::0::1::::RepairSystem<>RefCounted<>::
 resource_layout.gd::GDScript::-1::1798285179::0::1::::ResourceLayout<>RefCounted<>::
 save_data.gd::GDScript::-1::1798626481::0::1::::SaveData<>RefCounted<>::
 scatter.gd::GDScript::-1::1797990413::0::1::::Scatter<>RefCounted<>::
-squad.gd::GDScript::-1::1798179882::0::1::::Squad<>RefCounted<>::
+squad.gd::GDScript::-1::1798643287::0::1::::Squad<>RefCounted<>::
 stockpile.gd::GDScript::-1::1798128966::0::1::::Stockpile<>RefCounted<>::
 swamp_audio_state.gd::GDScript::-1::1798626481::0::1::::SwampAudioState<>RefCounted<>::
 swamp_stage_state.gd::GDScript::-1::1798626481::0::1::::SwampStageState<>RefCounted<>::
@@ -395,7 +395,7 @@ workshop.gd::GDScript::-1::1797953535::0::1::::Workshop<>RefCounted<>::
 ::res://core/battle/::1798638371
 battle_sim.gd::GDScript::-1::1798638420::0::1::::BattleSim<>RefCounted<>::
 spatial_grid.gd::GDScript::-1::1798637896::0::1::::SpatialGrid<>RefCounted<>::
-squad_brain.gd::GDScript::-1::1798638159::0::1::::SquadBrain<>RefCounted<>::
+squad_brain.gd::GDScript::-1::1798643287::0::1::::SquadBrain<>RefCounted<>::
 unit_store.gd::GDScript::-1::1798637719::0::1::::UnitStore<>RefCounted<>::
 ::res://docs/::1798626481
 account-save-spec.md::TextFile::-1::1797998632::0::1::::<><>::
@@ -648,14 +648,15 @@ stereo_color-war-drum-484498.mp3::AudioStreamMP3::1449707324572798829::179802933
 ::res://scenes/::1798636845
 art_test.gd::GDScript::-1::1798626481::0::1::::<>Node3D<>::
 art_test.tscn::PackedScene::-1::1798626481::0::1::::<><>::res://scenes/art_test.gd<>res://scenes/general/general.tscn
-::res://scenes/battle/::1798638902
+::res://scenes/battle/::1798643287
 army_renderer.gd::GDScript::-1::1798638902::0::1::::ArmyRenderer<>Node3D<>::
 projectile_multimesh.gd::GDScript::-1::1798638371::0::1::::ProjectileMultiMesh<>MultiMeshInstance3D<>::
-squad_banner_hud.gd::GDScript::-1::1798638902::0::1::::SquadBannerHud<>Node3D<>::
+squad_banner_hud.gd::GDScript::-1::1798639023::0::1::::SquadBannerHud<>Node3D<>::
+squad_formation_ghost.gd::GDScript::-1::1798643287::0::1::::SquadFormationGhost<>Node3D<>::
 stress_test.gd::GDScript::-1::1798638911::0::1::::<>Node3D<>::
 stress_test.tscn::PackedScene::-1::1798636845::0::1::::<><>::res://scenes/battle/stress_test.gd
 unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::UnitMeshBaker<>RefCounted<>::
-world_battle_bridge.gd::GDScript::-1::1798638902::0::1::::WorldBattleBridge<>Node3D<>::
+world_battle_bridge.gd::GDScript::-1::1798643306::0::1::::WorldBattleBridge<>Node3D<>::
 ::res://scenes/camp/::1797948270
 ::res://scenes/enemies/::1798626481
 enemy.gd::GDScript::-1::1798285180::0::1::::Enemy<>CharacterBody3D<>::
@@ -672,7 +673,7 @@ medieval_material_library.gd::GDScript::-1::1798626481::0::1::::MedievalMaterial
 night_fire_manager.gd::GDScript::-1::1798626481::0::1::::NightFireManager<>Node3D<>::
 prop_scatter_manager.gd::GDScript::-1::1798626481::0::1::::PropScatterManager<>Node3D<>::
 terrain_view.gd::GDScript::-1::1798634569::0::1::::TerrainView<>Node3D<>::
-world.gd::GDScript::-1::1798638911::0::1::::World<>Node3D<>::
+world.gd::GDScript::-1::1798643359::0::1::::World<>Node3D<>::
 world.tscn::PackedScene::-1::1798119979::0::1::::<><>::res://scenes/map/world.gd<>res://scenes/general/general.tscn<>res://scenes/ui/hud.gd
 ::res://scenes/soldiers/::1798626481
 army_controller.gd::GDScript::-1::1797948696::0::1::::ArmyController<>Node<>::
@@ -688,11 +689,11 @@ swamp_stage.tscn::PackedScene::-1::1798626481::0::1::::<><>::res://scenes/stages
 auth_overlay.gd::GDScript::-1::1797999220::0::1::::AuthOverlay<>CanvasLayer<>::
 combat_fx.gd::GDScript::-1::1798626481::0::1::::CombatFX<>Node<>::
 dialogue_panel.gd::GDScript::-1::1798626481::0::1::::DialoguePanel<>PanelContainer<>::
-hud.gd::GDScript::-1::1798626481::0::1::::HUD<>Control<>::
+hud.gd::GDScript::-1::1798643368::0::1::::HUD<>Control<>::
 pause_menu.gd::GDScript::-1::1797948947::0::1::::PauseMenu<>Control<>::
 sound_fx.gd::GDScript::-1::1798626481::0::1::::SoundFX<>Node<>::
 strategic_map.gd::GDScript::-1::1798626481::0::1::::StrategicMap<>Control<>::
-tactical_hud.gd::GDScript::-1::1798626481::0::1::::TacticalHUD<>Control<>::
+tactical_hud.gd::GDScript::-1::1798643254::0::1::::TacticalHUD<>Control<>::
 ui_theme.gd::GDScript::-1::1798012102::0::1::::UITheme<>RefCounted<>::
 ::res://specs/::1798626481
 01-combat-and-units.md::TextFile::-1::1798626481::0::1::::<><>::
@@ -719,10 +720,10 @@ test_m2_general.gd::GDScript::-1::1798216117::0::1::::<>GutTest<>::
 test_m3_soldiers.gd::GDScript::-1::1797948696::0::1::::<>GutTest<>::
 test_m4_battle.gd::GDScript::-1::1797948739::0::1::::<>GutTest<>::
 test_m54_world_battle_bridge.gd::GDScript::-1::1798638635::0::1::::<>GutTest<>::
-::res://tests/unit/::1798638911
+::res://tests/unit/::1798643324
 test_m0_sample.gd::GDScript::-1::1797948270::0::1::::<>GutTest<>::
 test_m1_combat.gd::GDScript::-1::1797948511::0::1::::<>GutTest<>::
-test_m5_economy.gd::GDScript::-1::1798285183::0::1::::<>GutTest<>::
+test_m5_economy.gd::GDScript::-1::1798643159::0::1::::<>GutTest<>::
 test_m6_save_pause.gd::GDScript::-1::1797948947::0::1::::<>GutTest<>::
 test_m7_victory.gd::GDScript::-1::1797949026::0::1::::<>GutTest<>::
 test_m8_resources.gd::GDScript::-1::1797953431::0::1::::<>GutTest<>::
@@ -759,3 +760,6 @@ test_m51_unit_mesh_baker.gd::GDScript::-1::1798637425::0::1::::<>GutTest<>::
 test_m52_battle_movement.gd::GDScript::-1::1798638159::0::1::::<>GutTest<>::
 test_m53_battle_combat.gd::GDScript::-1::1798638420::0::1::::<>GutTest<>::
 test_m55_battle_lod_and_fx.gd::GDScript::-1::1798638911::0::1::::<>GutTest<>::
+test_m56_batch_recruit_and_garrison_cap.gd::GDScript::-1::1798643091::0::1::::<>GutTest<>::
+test_m57_command_center_30_scale.gd::GDScript::-1::1798643226::0::1::::<>GutTest<>::
+test_m58_relative_formation_march.gd::GDScript::-1::1798643324::0::1::::<>GutTest<>::

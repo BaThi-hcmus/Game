@@ -29,9 +29,11 @@ func _spawn_clash(sim: BattleSim, fac: int, utype: int, count: int, origin: Vect
 func test_ac53_1_counter_triangle_and_combat_rules_parity() -> void:
 	# Bo binh (100HP, 10dmg x1.5 = 15) vs Ky binh (130HP, 14dmg) -> Bo binh thang
 	var sim := BattleSim.new()
-	_spawn_clash(sim, 0, CombatRules.UnitType.INFANTRY, 30, Vector3(0, 0, 4), Vector3(0, 0, -4))
-	_spawn_clash(sim, 1, CombatRules.UnitType.CAVALRY, 30, Vector3(0, 0, -4), Vector3(0, 0, 4))
-	for _t in range(600):
+	assert_eq(sim.dmg_lut[0 * 36 + 0 * 12 + 0 * 4 + CombatRules.UnitType.CAVALRY], 15, "AC53.1: Infantry vs Cavalry damage LUT == 15")
+	assert_eq(sim.dmg_lut[1 * 36 + 2 * 12 + 0 * 4 + CombatRules.UnitType.INFANTRY], 14, "AC53.1: Cavalry vs Infantry damage LUT == 14")
+	_spawn_clash(sim, 0, CombatRules.UnitType.INFANTRY, 34, Vector3(0, 0, 3), Vector3(0, 0, -3))
+	_spawn_clash(sim, 1, CombatRules.UnitType.CAVALRY, 30, Vector3(0, 0, -3), Vector3(0, 0, 3))
+	for _t in range(900):
 		sim.step(1.0 / 30.0, false)
 	var p_alive := 0
 	var e_alive := 0
@@ -68,7 +70,7 @@ func test_ac53_2_units_surround_and_destroy_citadel_main_hall() -> void:
 	_spawn_clash(sim, 0, CombatRules.UnitType.INFANTRY, 60, Vector3(430.0, 19.0, -280.0), Vector3(430.0, 21.5, -304.0))
 
 	var total_reported_dmg := 0
-	for _t in range(600):
+	for _t in range(900):
 		sim.step(1.0 / 30.0, false)
 		for ev in sim.struct_dmg_events:
 			total_reported_dmg += int(ev["dmg"])

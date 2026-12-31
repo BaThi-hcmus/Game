@@ -99,6 +99,11 @@ var _night_fires: NightFireManager = null
 var _enemy_citadel: EnemyCitadel = null
 var use_mass_battle: bool = true
 var battle_bridge: WorldBattleBridge = null
+var _formation_ghost: SquadFormationGhost = null
+var _placing_formation_sid: int = -1
+var _placing_formation_cols: int = 6
+var _garrison_calm_timer: float = 6.0
+var _mass_battle_army_dirty: bool = false
 var _camp_zone_ring_node: Node3D = null
 var art_theme: ArtThemeResource = null
 static var _shared_mat_lib: MedievalMaterialLibrary = null
@@ -181,6 +186,7 @@ func _ready() -> void:
 	repair_system.material_shortage.connect(_on_repair_material_shortage)
 	alert_system.alert_created.connect(_on_alert_created)
 	alert_system.alert_resolved.connect(_on_alert_resolved)
+	command_center.changed.connect(_mark_mass_battle_army_dirty)
 	garrison_commander.troops_dispatched.connect(_on_commander_dispatched)
 	garrison_commander.sos_requested.connect(_on_commander_sos_requested)
 	garrison_commander.commander_downed.connect(_on_commander_downed)
@@ -194,13 +200,17 @@ func _ready() -> void:
 	if hud != null:
 		economy.gold_changed.connect(hud.on_gold_changed)
 		army_controller.command_changed.connect(hud.on_command_changed)
-		army.army_changed.connect(func(): hud.on_army_changed(army))
+		army.army_changed.connect(func(): hud.on_army_changed(army, command_center))
+		command_center.changed.connect(func(): hud.on_army_changed(army, command_center))
 		hud.buy_sawmill_pressed.connect(_on_buy_sawmill)
 		hud.buy_woodcutter_pressed.connect(_on_buy_woodcutter)
 		hud.buy_ore_storage_pressed.connect(_on_buy_ore_storage)
 		hud.buy_miner_pressed.connect(_on_buy_miner)
 		hud.buy_builder_pressed.connect(_on_buy_builder)
 		hud.recruit_pressed.connect(_on_recruit_pressed)
+		hud.recruit_batch_pressed.connect(_on_recruit_batch_pressed)
+		hud.squad_ghost_requested.connect(_on_squad_ghost_requested)
+		hud.reset_formations_requested.connect(_on_reset_formations_requested)
 		hud.select_building_pressed.connect(_on_select_building)
 		hud.upgrade_town_hall_pressed.connect(_on_upgrade_town_hall)
 		hud.toggle_edit_mode_pressed.connect(_on_toggle_edit_mode)
@@ -242,6 +252,8 @@ func _ready() -> void:
 		hud.graphics_preset_changed.connect(apply_graphics_preset)
 		tactical_hud.create_squad_by_counts_requested.connect(_on_create_squad_by_counts_requested)
 		tactical_hud.edit_squad_counts_requested.connect(_on_edit_squad_counts_requested)
+		tactical_hud.create_pure_squad_requested.connect(_on_create_pure_squad_requested)
+		tactical_hud.set_all_squads_role_requested.connect(_on_set_all_squads_role_requested)
 		tactical_hud.auto_group_reserve_requested.connect(_on_auto_group_reserve_requested)
 		tactical_hud.set_squad_role_requested.connect(_on_set_squad_role_requested)
 		tactical_hud.toggle_commander_delegation_requested.connect(_on_toggle_commander_delegation)
@@ -258,6 +270,8 @@ func _ready() -> void:
 		tactical_hud.sos_retreat_to_camp_requested.connect(_on_sos_retreat_to_camp)
 		strategic_map.assign_post_requested.connect(_on_assign_squad_post_requested)
 		strategic_map.deploy_reserve_post_requested.connect(_on_deploy_reserve_post_requested)
+		strategic_map.detach_squad_to_requested.connect(_on_detach_squad_to_requested)
+		strategic_map.reattach_all_squads_requested.connect(_on_reattach_all_squads_requested)
 		strategic_map.recall_all_to_camp_requested.connect(_on_recall_all_garrison_requested)
 		strategic_map.restore_previous_deployments_requested.connect(_on_restore_previous_deployments_requested)
 		building_inventory.inventory_changed.connect(func():
@@ -373,6 +387,10 @@ func _spawn_environment_models() -> void:
 
 
 func _spawn_initial_army() -> void:
+	if use_mass_battle:
+		army.recruit_batch(CombatRules.UnitType.INFANTRY, 5)
+		army.recruit_batch(CombatRules.UnitType.ARCHER, 3)
+		return
 	for i in range(5):
 		_create_soldier(army.add_unit(CombatRules.UnitType.INFANTRY))
 	for i in range(3):
@@ -538,7 +556,7 @@ func _physics_process(delta: float) -> void:
 			hud.toggle_shop()
 	elif Input.is_action_just_pressed("interact"):
 		_try_open_nearby_chest()
-	elif Input.is_action_just_released("attack") and get_viewport().gui_get_hovered_control() == null and not general.was_camera_drag and _placing_type == "" and not _edit_mode and not _territory_mode:
+	elif Input.is_action_just_released("attack") and get_viewport().gui_get_hovered_control() == null and not general.was_camera_drag and _placing_type == "" and not _edit_mode and not _territory_mode and _placing_formation_sid < 0:
 		CombatFX.play_anim(general, "attack", true)
 		CombatFX.spawn_melee_slash(self, general)
 		var allow_dam_gen := army_controller.current_command == CombatRules.Command.ADVANCE
@@ -558,6 +576,8 @@ func _physics_process(delta: float) -> void:
 					sfx.play_3d("monster_die", hit_e.global_position, 140)
 			elif _swamp_region != null and _swamp_region.has_target(hit_id_atk, allow_dam_gen):
 				_swamp_region.apply_hit(hit_id_atk, General.BASE_DAMAGE, general.global_position, 0)
+	elif Input.is_action_just_pressed("attack") and get_viewport().gui_get_hovered_control() == null and _placing_formation_sid > 0:
+		_confirm_place_formation_ghost()
 	elif Input.is_action_just_pressed("attack") and get_viewport().gui_get_hovered_control() == null and (_territory_mode or _placing_type != "" or _edit_mode):
 		if _territory_mode:
 			_try_purchase_hovered_plot()
@@ -595,6 +615,8 @@ func _physics_process(delta: float) -> void:
 			_cancel_move_building()
 		elif _edit_mode:
 			_on_toggle_edit_mode()
+		elif _placing_formation_sid > 0:
+			_cancel_place_formation_ghost()
 	elif _edit_mode and (_selected_bid > 0 or _selected_outpost_pid > 0):
 		if _just_pressed_key(KEY_A): _on_edit_select_all_same()
 		elif _just_pressed_key(KEY_G): _on_edit_resize_gate()
@@ -604,7 +626,11 @@ func _physics_process(delta: float) -> void:
 		elif _just_pressed_key(KEY_X) or _just_pressed_key(KEY_DELETE): _on_edit_delete()
 
 	if _just_pressed_key(KEY_R):
-		if _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
+		if _placing_formation_sid > 0:
+			_placing_formation_cols = 10 if _placing_formation_cols == 6 else (3 if _placing_formation_cols == 10 else 6)
+			if hud != null:
+				hud.set_hint("Đang bày trận Đội #%d (%d cột) · Click trái để đặt · Chuột phải/ESC hủy" % [_placing_formation_sid, _placing_formation_cols])
+		elif _placing_type != "" or _moving_bid > 0 or _moving_outpost_pid > 0:
 			var cur_bt := _placing_type
 			if cur_bt == "" and _moving_bid > 0 and construction.buildings.has(_moving_bid):
 				cur_bt = str(construction.buildings[_moving_bid].get("type", ""))
@@ -764,12 +790,72 @@ func _physics_process(delta: float) -> void:
 	_step_woodcutters(delta)
 	_step_miners(delta)
 	_step_builders(delta, enemy_dicts)
+	if battle_bridge != null and use_mass_battle:
+		battle_bridge.fill_player_unit_positions(unit_pos_map)
 	_step_raiders(delta, player_dicts)
 	step_scout_messengers(delta, enemy_dicts)
 	_step_commander(delta, enemy_dicts)
 	_step_tactical_systems(delta, unit_pos_map, unit_state_map)
 	if battle_bridge != null and use_mass_battle:
-		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER, sfx)
+		battle_bridge.commander_controlled = (garrison_commander != null and garrison_commander.is_active() and command_center != null and command_center.commander_delegated)
+		battle_bridge.commander_speed_mul = garrison_commander.dispatch_speed_mul() if battle_bridge.commander_controlled else 1.0
+		if _mass_battle_army_dirty:
+			_mass_battle_army_dirty = false
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER, false)
+		var threat_pos := Vector3(99999.0, 0.0, 99999.0)
+		var alert_near_camp := false
+		if alert_system != null:
+			for aid_c in alert_system.alerts.keys():
+				var al_p: Vector3 = alert_system.alerts[aid_c].get("pos", Vector3.ZERO)
+				if al_p.distance_to(CAMP_CENTER) < 160.0:
+					alert_near_camp = true
+					threat_pos = al_p
+					break
+		if threat_pos.x >= 90000.0 and not _raiders.is_empty():
+			for re_t in _raiders:
+				if is_instance_valid(re_t) and not re_t.unit_state.is_down():
+					threat_pos = re_t.global_position
+					break
+		if threat_pos.x >= 90000.0 and battle_bridge.has_active_raid_units():
+			for mk_t in battle_bridge.get_map_squad_markers():
+				if int(mk_t["faction"]) == WorldBattleBridge.FACTION_ENEMY and (mk_t["pos"] as Vector3).distance_to(CAMP_CENTER) < 180.0:
+					threat_pos = mk_t["pos"]
+					break
+		var under_threat: bool = (not _raiders.is_empty()) or alert_near_camp or battle_bridge.has_active_raid_units()
+		if under_threat:
+			_garrison_calm_timer = 0.0
+			battle_bridge.set_garrison_mobilized(true)
+		else:
+			_garrison_calm_timer += delta
+			if _garrison_calm_timer >= 6.0:
+				battle_bridge.set_garrison_mobilized(false)
+		var gen_yaw := atan2(general.move_heading.x, -general.move_heading.z) if general.move_heading.length_squared() > 0.01 else atan2(general.facing.x, -general.facing.z)
+		var gen_moving := general.velocity.length_squared() > 0.25
+		battle_bridge.step(delta, army_controller.current_command, general.global_position, CAMP_CENTER, sfx, gen_yaw, gen_moving, threat_pos, alert_system)
+		var active_node_enemies: Array = []
+		for re_n in _raiders:
+			if is_instance_valid(re_n) and not re_n.unit_state.is_down():
+				active_node_enemies.append(re_n)
+		for camp_n in _camps:
+			if not camp_n.is_dormant:
+				for ce_n in camp_n.enemies:
+					if is_instance_valid(ce_n) and not ce_n.unit_state.is_down():
+						active_node_enemies.append(ce_n)
+		if not active_node_enemies.is_empty():
+			battle_bridge.step_node_enemies_combat(delta, active_node_enemies)
+		if raid_director.state == RaidDirector.State.ACTIVE:
+			if _raid_bldgs_dirty:
+				_rebuild_cached_raid_target_bldgs()
+			battle_bridge.step_raid_building_attacks(delta, _cached_raid_target_bldgs, _on_raider_attacked_building, CAMP_CENTER)
+			_check_raid_completion_now()
+		if hud != null:
+			hud.update_expedition_tray(battle_bridge.get_expedition_squad_infos(), _placing_formation_sid)
+			var near_citadel := general.global_position.distance_to(Vector3(CitadelTerrain.CENTER.x, 0.0, CitadelTerrain.CENTER.y)) < 230.0
+			hud.update_citadel_siege(near_citadel, battle_bridge.get_citadel_siege_status())
+		if strategic_map != null and strategic_map.visible:
+			strategic_map.sync_mass_squads(battle_bridge.get_map_squad_markers())
+		if _placing_formation_sid > 0 and _formation_ghost != null:
+			_update_formation_ghost_preview()
 	_step_watchtowers(delta)
 	_step_workshops(delta)
 	_gate_step_timer += delta
@@ -838,6 +924,8 @@ func _gather_enemy_dicts() -> Array:
 				"is_raider": true,
 				"power": Power.enemy_power(re.kind_name) * re.elite_mul,
 			})
+	if use_mass_battle and battle_bridge != null:
+		arr.append_array(battle_bridge.get_active_raid_clusters())
 	if _resizing_gate_bid > 0:
 		_update_resize_gate_preview()
 	if _swamp_region != null:
@@ -885,6 +973,16 @@ func _gather_player_dicts() -> Array:
 			"hp": s.unit_state.hp,
 			"type": s.unit_state.type,
 		})
+	if use_mass_battle and battle_bridge != null:
+		for mk_p in battle_bridge.get_map_squad_markers():
+			if int(mk_p["faction"]) == WorldBattleBridge.FACTION_PLAYER:
+				arr.append({
+					"id": -1000 - int(mk_p["brain_sid"]),
+					"position": mk_p["pos"],
+					"radius": 1.1,
+					"hp": maxi(1, int(mk_p["count"]) * 40),
+					"type": int(mk_p["unit_type"]),
+				})
 	if garrison_commander.is_active() and _commander_node != null:
 		arr.append({
 			"id": - 2,
@@ -987,6 +1085,13 @@ func _on_enemy_attacked(target_id: int, amount: int) -> void:
 			else:
 				expedition.general_down()
 		return
+	if target_id <= -1000 and use_mass_battle and battle_bridge != null:
+		var bsid := -1000 - target_id
+		if battle_bridge.brain.squads.has(bsid):
+			var sq_t: Dictionary = battle_bridge.brain.squads[bsid]
+			var cpos_t: Vector3 = sq_t.get("centroid", sq_t.get("anchor", Vector3.ZERO))
+			battle_bridge.apply_external_aoe_damage(cpos_t, 2.5, amount, WorldBattleBridge.FACTION_PLAYER)
+		return
 	if target_id == -2 and garrison_commander.is_active():
 		garrison_commander.take_damage(amount)
 		if _commander_node != null:
@@ -1038,6 +1143,7 @@ func _try_open_nearby_chest() -> void:
 
 func _revive_all_soldiers(force_reposition_all_in_camp: bool = false) -> void:
 	army.restore_all()
+	_mark_mass_battle_army_dirty()
 	var gar_i := 0
 	for s in _soldier_nodes:
 		if not is_instance_valid(s) or s.unit_state == null:
@@ -1701,14 +1807,24 @@ func _step_resource_respawns(delta: float) -> void:
 
 
 func _on_recruit_pressed(unit_type: int) -> void:
-	if Barracks.recruit(unit_type, economy, army):
-		var units := army.get_units()
-		_create_soldier(units[units.size() - 1])
+	_on_recruit_batch_pressed(unit_type, 1)
+
+
+func _on_recruit_batch_pressed(unit_type: int, requested_count: int) -> void:
+	var added_cnt := Barracks.recruit_batch(unit_type, requested_count, economy, army)
+	if added_cnt > 0:
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
+		else:
+			var units := army.get_units()
+			for idx in range(units.size() - added_cnt, units.size()):
+				_create_soldier(units[idx])
 		sfx.play("gold")
-		if hud != null: hud.set_hint("Đã tuyển thêm 1 lính (%d/%d)!" % [army.total(), Army.MAX_SOLDIERS])
+		if hud != null:
+			hud.set_hint("Đã tuyển thêm %d lính (%d/%d)!" % [added_cnt, army.total(), Army.MAX_SOLDIERS])
 		_auto_save()
 	elif hud != null:
-		hud.set_hint("Không đủ vàng hoặc đã đạt tối đa %d binh sĩ (4 Đội)!" % Army.MAX_SOLDIERS)
+		hud.set_hint("Không đủ vàng hoặc đã đạt tối đa %d binh sĩ!" % Army.MAX_SOLDIERS)
 
 
 func _on_select_building(b_type: String) -> void:
@@ -2656,13 +2772,15 @@ func _on_upgrade_unit_pressed(unit_type: int) -> void:
 		return
 	var cost := Barracks.upgrade_cost(cur)
 	if Barracks.upgrade(unit_type, economy, army):
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 		for s in _soldier_nodes:
 			if s.unit_state.type == unit_type:
 				CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
 		sfx.play("advance")
 		_sync_hud_resources()
 		if hud != null:
-			hud.on_army_changed(army)
+			hud.on_army_changed(army, command_center)
 			hud.set_hint("Đã nâng %s lên Cấp %d!" % [label, army.level_of(unit_type)])
 		_auto_save()
 	elif hud != null:
@@ -2682,6 +2800,8 @@ func _on_upgrade_weapon_pressed(unit_type: int) -> void:
 		return
 	if equipment.upgrade_weapon(unit_type, forge_lvl, stockpile, economy):
 		army.apply_equipment(unit_type, int(equipment.weapon_levels[unit_type]), int(equipment.armor_levels[unit_type]))
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 		sfx.play("advance")
 		_sync_hud_resources()
 		if hud != null:
@@ -2705,6 +2825,8 @@ func _on_upgrade_armor_pressed(unit_type: int) -> void:
 		return
 	if equipment.upgrade_armor(unit_type, armory_lvl, stockpile, economy):
 		army.apply_equipment(unit_type, int(equipment.weapon_levels[unit_type]), int(equipment.armor_levels[unit_type]))
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 		for s in _soldier_nodes:
 			if s.unit_state.type == unit_type:
 				CombatFX.update_overhead_hp(s, s.unit_state.hp, s.unit_state.max_hp)
@@ -3416,6 +3538,11 @@ func _step_watchtowers(delta: float) -> void:
 		var wpos: Vector3 = wt["pos"]
 		var tid := Tower.pick_target(wpos, float(st["range"]), enemy_dicts)
 		if tid < 0:
+			if use_mass_battle and battle_bridge != null:
+				var hit_pos := battle_bridge.try_tower_shot(wpos, float(st["range"]), int(st["damage"]))
+				if hit_pos.x < 90000.0:
+					wt["cooldown"] = float(st["cooldown"])
+					sfx.play_3d("bow", wpos, 90)
 			continue
 		var best_e := _find_enemy_by_id(tid)
 		if best_e != null and not best_e.unit_state.is_down():
@@ -3594,11 +3721,17 @@ func _spawn_rich_world_props() -> void:
 	add_child(CitadelRampProps.build(_tgen, _mat_lib, _night_fires))
 	_enemy_citadel = EnemyCitadel.build(_tgen, _mat_lib, _night_fires)
 	add_child(_enemy_citadel)
+	_enemy_citadel.structure_destroyed.connect(_on_citadel_structure_destroyed)
+	_enemy_citadel.main_hall_destroyed.connect(_on_citadel_main_hall_destroyed)
 	if use_mass_battle:
 		battle_bridge = WorldBattleBridge.new()
 		battle_bridge.setup_world_refs(_tgen, construction.grid if construction != null else null)
 		battle_bridge.spawn_citadel_garrison(_enemy_citadel)
+		battle_bridge.sync_player_army(army, command_center, general.global_position if general != null else Vector3.ZERO, CAMP_CENTER, true)
+		_mass_battle_army_dirty = false
 		add_child(battle_bridge)
+		_formation_ghost = SquadFormationGhost.new()
+		add_child(_formation_ghost)
 
 	_sky_initialized = false
 	_step_sky_and_clouds(0.0)
@@ -3906,8 +4039,11 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				army.set_type_level(utype, saved_lvl)
 				army.apply_equipment(utype, saved_wp, saved_ar)
 				var extra_cnt := maxi(0, int(uinfo.get("count", def_cnt)) - army.count(utype))
-				for i in range(extra_cnt):
-					_create_soldier(army.add_unit(utype))
+				if use_mass_battle:
+					army.recruit_batch(utype, extra_cnt)
+				else:
+					for i in range(extra_cnt):
+						_create_soldier(army.add_unit(utype))
 
 			# Restore expanded territory plots & personal building inventory BEFORE restoring buildings!
 			if st.has("territory_plots") and st["territory_plots"] is Array:
@@ -4045,12 +4181,28 @@ func _on_authenticated(username: String, save_path: String) -> void:
 				if _swamp_region.story_state.fang_weapon_owned:
 					_swamp_region.equip_all_fang_weapons()
 			_sync_commander_visuals()
+			if bool(st.get("citadel_conquered", false)) and _enemy_citadel != null:
+				_enemy_citadel.conquered = true
+				_enemy_citadel.main_hall_hp = 0
+				for cst in _enemy_citadel.structures:
+					if str(cst.get("kind", "")) == "main_hall":
+						cst["hp"] = 0
+						cst["alive"] = false
+						var cn: Node3D = cst.get("node")
+						if cn != null and is_instance_valid(cn):
+							cn.visible = false
+				if battle_bridge != null:
+					battle_bridge.clear_citadel_enemies()
+			if use_mass_battle and battle_bridge != null:
+				battle_bridge.commander_controlled = (garrison_commander != null and garrison_commander.is_active() and command_center != null and command_center.commander_delegated)
+				battle_bridge.sync_player_army(army, command_center, general.global_position if general != null else Vector3.ZERO, CAMP_CENTER, true)
+				_mass_battle_army_dirty = false
 			if hud != null:
 				hud.refresh_commander_shop_ui(garrison_commander)
 
 			if hud != null:
 				_sync_hud_resources()
-				hud.on_army_changed(army)
+				hud.on_army_changed(army, command_center)
 		else:
 			flush_auto_save_now()
 		if not stockpile.changed.is_connected(request_auto_save):
@@ -4092,6 +4244,7 @@ func flush_auto_save_now() -> bool:
 	var st := SaveData.new_game()
 	st["gold"] = economy.banked
 	st["boss_defeated"] = expedition.boss_defeated
+	st["citadel_conquered"] = (_enemy_citadel != null and _enemy_citadel.conquered)
 	st["chests_opened"] = expedition.chests_opened
 	st["units"] = {
 		"infantry": {"count": army.count(CombatRules.UnitType.INFANTRY), "level": army.level_of(CombatRules.UnitType.INFANTRY), "weapon": army.weapon_of(CombatRules.UnitType.INFANTRY), "armor": army.armor_of(CombatRules.UnitType.INFANTRY)},
@@ -4443,6 +4596,8 @@ func _clamp_slot_to_valid_ground(pos: Vector3, facing_dir: Vector3 = Vector3(0, 
 func _on_create_squad_by_counts_requested(counts: Dictionary, squad_name: String) -> void:
 	var res := command_center.create_squad_by_counts(counts, army, squad_name, Squad.Role.GARRISON)
 	if bool(res.get("ok", false)):
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 		sfx.play("advance")
 		_refresh_tactical_hud_now()
 		_auto_save()
@@ -4450,14 +4605,105 @@ func _on_create_squad_by_counts_requested(counts: Dictionary, squad_name: String
 		hud.set_hint(str(res.get("reason", "")))
 
 
+func _on_create_pure_squad_requested(unit_type: int) -> void:
+	var res := command_center.create_pure_squad(unit_type, army, Squad.Role.GARRISON)
+	if bool(res.get("ok", false)):
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
+		sfx.play("advance")
+		_refresh_tactical_hud_now()
+		_auto_save(true)
+	if hud != null:
+		hud.set_hint(str(res.get("reason", "")))
+
+
+func _on_set_all_squads_role_requested(new_role: int) -> void:
+	var gen_dist := general.global_position.distance_to(CAMP_CENTER) if general != null else 0.0
+	var moved := command_center.set_all_squads_role(new_role, gen_dist)
+	if moved > 0:
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
+		sfx.play("advance" if new_role == Squad.Role.EXPEDITION else "retreat")
+		_refresh_tactical_hud_now()
+		_auto_save(true)
+		if hud != null:
+			var label := "Viễn Chinh" if new_role == Squad.Role.EXPEDITION else "Đồn Trú"
+			hud.set_hint("Đã chuyển %d Đội sang trạng thái %s!" % [moved, label])
+
+
+func _on_squad_ghost_requested(cmd_sid: int) -> void:
+	if _placing_formation_sid == cmd_sid:
+		_cancel_place_formation_ghost()
+		return
+	_cancel_place_building()
+	_set_territory_mode(false)
+	_placing_formation_sid = cmd_sid
+	if command_center.squads.has(cmd_sid):
+		_placing_formation_cols = (command_center.squads[cmd_sid] as Squad).formation_cols
+	else:
+		_placing_formation_cols = 6
+	if hud != null:
+		hud.set_hint("Đang bày trận Đội #%d (%d cột) · Di chuột quanh Tướng · [R] Đổi hàng · Click trái đặt · Chuột phải/ESC hủy" % [cmd_sid, _placing_formation_cols])
+
+
+func _on_reset_formations_requested() -> void:
+	if battle_bridge != null:
+		battle_bridge.reset_custom_formations(command_center)
+	_cancel_place_formation_ghost()
+	_auto_save(true)
+	if hud != null:
+		hud.set_hint("🔄 Đã khôi phục đội hình mặc định quanh Tướng!")
+
+
+func _update_formation_ghost_preview() -> void:
+	if _formation_ghost == null or battle_bridge == null or general == null:
+		return
+	var hit := _hovered_world_pos()
+	var d := Vector2(hit.x - general.global_position.x, hit.z - general.global_position.z)
+	var valid := d.length() <= 42.0 and (_tgen == null or _tgen.walkable_height_at(hit.x, hit.z) > -0.5)
+	var other_anchors: Array = []
+	var cnt := 30
+	var vkind := UnitMeshBaker.VisualKind.SOLDIER_INFANTRY
+	for info in battle_bridge.get_expedition_squad_infos():
+		if int(info["cmd_sid"]) == _placing_formation_sid:
+			cnt = int(info["alive_count"])
+			var ut := int(info["unit_type"])
+			vkind = UnitStore._resolve_visual_kind(0, ut)
+		else:
+			other_anchors.append(info["anchor"])
+	_formation_ghost.show_ghost(cnt, vkind, _placing_formation_cols, hit, battle_bridge.brain.smoothed_formation_yaw, valid, _tgen, other_anchors)
+
+
+func _confirm_place_formation_ghost() -> void:
+	if battle_bridge == null or general == null or _placing_formation_sid <= 0:
+		_cancel_place_formation_ghost()
+		return
+	var hit := _hovered_world_pos()
+	battle_bridge.set_squad_formation_world(_placing_formation_sid, hit, _placing_formation_cols, general.global_position, command_center)
+	sfx.play("advance")
+	if hud != null:
+		hud.set_hint("📍 Đã cố định vị trí Đội #%d quanh Tướng! Khi Tướng di chuyển, Đội sẽ giữ nguyên hàng ngũ này." % _placing_formation_sid)
+	_cancel_place_formation_ghost()
+	_auto_save(true)
+
+
+func _cancel_place_formation_ghost() -> void:
+	_placing_formation_sid = -1
+	if _formation_ghost != null:
+		_formation_ghost.hide_ghost()
+
+
 func _on_edit_squad_counts_requested(squad_id: int, counts: Dictionary, squad_name: String) -> void:
 	var res := command_center.edit_squad_counts(squad_id, counts, army, squad_name, _clamp_slot_to_valid_ground)
 	if bool(res.get("ok", false)):
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 		_refresh_lieutenant_badges()
 		sfx.play("hold")
 		_refresh_tactical_hud_now()
 		_auto_save()
 	if hud != null:
+		hud.on_army_changed(army, command_center)
 		hud.set_hint(str(res.get("reason", "")))
 
 
@@ -4468,6 +4714,8 @@ func _on_auto_group_reserve_requested() -> void:
 			hud.set_hint("Không có Quân Dự Bị hoặc đã đạt tối đa số Đội!")
 		return
 	sfx.play("advance")
+	if use_mass_battle and battle_bridge != null:
+		battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 	if hud != null:
 		hud.set_hint("⚡ Đã tự động lập %d Đội mới từ Quân Dự Bị! Mở Bản đồ Chiến lược [M] để dàn quân." % created.size())
 	_refresh_tactical_hud_now()
@@ -4478,11 +4726,18 @@ func _on_set_squad_role_requested(squad_id: int, new_role: int) -> void:
 	var gen_dist := general.global_position.distance_to(CAMP_CENTER) if general != null else 0.0
 	var res := command_center.set_squad_role(squad_id, new_role, gen_dist)
 	if bool(res.get("ok", false)):
+		if use_mass_battle and battle_bridge != null:
+			battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 		sfx.play("advance" if new_role == Squad.Role.EXPEDITION else "retreat")
 		_refresh_tactical_hud_now()
 		_auto_save(true)
 	if hud != null and str(res.get("reason", "")) != "":
 		hud.set_hint(str(res.get("reason", "")))
+
+
+func _mark_mass_battle_army_dirty() -> void:
+	if use_mass_battle and battle_bridge != null:
+		_mass_battle_army_dirty = true
 
 
 func _on_toggle_commander_delegation() -> void:
@@ -4496,6 +4751,7 @@ func _on_toggle_commander_delegation() -> void:
 			(command_center.squads[sid_d] as Squad).player_pinned = false
 		garrison_commander.decision_cooldown_timer = 0.0
 		_tactical_tick_timer = 0.25
+	_mark_mass_battle_army_dirty()
 	sfx.play("advance" if command_center.commander_delegated else "hold")
 	if hud != null:
 		if command_center.commander_delegated:
@@ -4609,6 +4865,45 @@ func _on_recall_all_garrison_requested() -> void:
 	_auto_save()
 
 
+func _on_detach_squad_to_requested(cmd_sid: int, target_pos: Vector3) -> void:
+	if battle_bridge != null and battle_bridge.detach_squad_to(cmd_sid, target_pos):
+		sfx.play("advance")
+		if hud != null:
+			hud.set_hint("🚩 Đội #%d đang tách cánh tiến tới (%.0f, %.0f)!" % [cmd_sid, target_pos.x, target_pos.z])
+
+
+func _on_reattach_all_squads_requested() -> void:
+	if battle_bridge != null:
+		var cnt := battle_bridge.reattach_all_squads()
+		sfx.play("hold")
+		if hud != null:
+			hud.set_hint("🔄 Đã thu %d Đội tách cánh trở về trận hình quanh Tướng!" % cnt)
+
+
+func _on_citadel_structure_destroyed(_kind: String, _pos: Vector3, gold_reward: int) -> void:
+	if economy != null and gold_reward > 0:
+		economy.add_pending(gold_reward)
+	sfx.play("gold")
+	if hud != null and gold_reward > 0:
+		hud.set_hint("💥 Phá hủy công trình Hắc Thành! (+%d Vàng chiến lợi phẩm)" % gold_reward)
+
+
+func _on_citadel_main_hall_destroyed() -> void:
+	if battle_bridge != null:
+		battle_bridge.clear_citadel_enemies()
+	if economy != null:
+		economy.banked += 2500
+		economy.gold_changed.emit(economy.banked, economy.pending)
+	if stockpile != null:
+		stockpile.add_stored("wood", 150, true)
+		stockpile.add_stored("stone", 150, true)
+		stockpile.add_stored("iron_ore", 150, true)
+	sfx.play_tactical("fanfare_victory", 3.5)
+	if hud != null:
+		hud.show_citadel_victory_banner(2500)
+	_auto_save(true)
+
+
 func _on_restore_previous_deployments_requested() -> void:
 	var n := command_center.restore_previous_deployments(army, _clamp_slot_to_valid_ground)
 	if n > 0:
@@ -4634,6 +4929,8 @@ func _on_assign_squad_post_requested(squad_id: int, post_id: int) -> void:
 
 func _on_disband_squad_requested(squad_id: int) -> void:
 	command_center.disband_squad(squad_id)
+	if use_mass_battle and battle_bridge != null:
+		battle_bridge.sync_player_army(army, command_center, general.global_position, CAMP_CENTER)
 	for s_b in _soldier_nodes:
 		var st_b := int(command_center.ensure_unit_task(s_b.unit_state.id).get("state", 0))
 		if st_b != CommandCenter.AssignState.MESSENGER:
@@ -4824,6 +5121,16 @@ func _find_dry_raid_spawn(dir_idx: int) -> Vector3:
 
 func _on_raid_group_due(group: Dictionary) -> void:
 	var counts: Dictionary = group.get("counts", {})
+	if use_mass_battle and battle_bridge != null:
+		var melee_n := int(counts.get("MELEE", 0))
+		var ranged_n := int(counts.get("RANGED", 0))
+		var brute_n := int(counts.get("BRUTE", 0))
+		var sp_mass := _find_dry_raid_spawn(int(group.get("direction", group.get("dir", 0))))
+		if melee_n > 0 or ranged_n > 0:
+			battle_bridge.spawn_mass_raid_wave(sp_mass, melee_n, ranged_n, CAMP_CENTER)
+		for _b in range(mini(brute_n, 4)):
+			_spawn_raider_enemy("BRUTE", sp_mass, int(group.get("id", 0)), float(group.get("elite_mul", 1.0)))
+		return
 	var req_kinds: Array[String] = []
 	for kind in ["BRUTE", "MELEE", "RANGED"]:
 		var cnt := int(counts.get(kind, 0))
@@ -4917,7 +5224,8 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 		if muid > 0:
 			var ms: Soldier = soldier_by_uid.get(muid)
 			var m_cur_st := int(command_center.ensure_unit_task(muid).get("state", 0))
-			if ms == null or ms.unit_state.is_down():
+			var use_virtual_messenger := (ms == null and use_mass_battle and battle_bridge != null)
+			if not use_virtual_messenger and (ms == null or ms.unit_state.is_down()):
 				if ms != null:
 					_set_messenger_badge(ms, false)
 				p["messenger_uid"] = -1
@@ -4927,7 +5235,14 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 				_set_messenger_badge(ms, false)
 				p["messenger_uid"] = -1
 			else:
-				var d_hall := Vector2(ms.global_position.x - hall_pos.x, ms.global_position.z - hall_pos.z).length()
+				var d_hall := 999.0
+				if use_virtual_messenger:
+					var rem_eta := maxf(0.0, float(p.get("messenger_eta", 0.0)) - delta)
+					p["messenger_eta"] = rem_eta
+					if rem_eta <= 0.0:
+						d_hall = 0.0
+				else:
+					d_hall = Vector2(ms.global_position.x - hall_pos.x, ms.global_position.z - hall_pos.z).length()
 				if d_hall <= 22.0:
 					var intel: Dictionary = p.get("pending_intel", {})
 					var ipos: Vector3 = intel.get("pos", p["pos"])
@@ -4966,7 +5281,7 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 					p["messenger_uid"] = -1
 					p["pending_intel"] = {}
 					var mtask := command_center.ensure_unit_task(muid)
-					mtask["state"] = CommandCenter.AssignState.ENGAGE
+					mtask["state"] = CommandCenter.AssignState.GUARD if use_virtual_messenger else CommandCenter.AssignState.ENGAGE
 					continue
 
 		# 2. Check Guard Post detection radius (22m / 34m / 48m)
@@ -4982,9 +5297,9 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 				continue
 			var ep: Vector3 = ed.get("position", Vector3.ZERO)
 			if Vector2(ep.x - ppos.x, ep.z - ppos.z).length() <= det_r:
-				seen_cnt += 1
+				seen_cnt += maxi(1, int(ed.get("count", 1)))
 				seen_pow += float(ed.get("power", 6.0))
-				sum_epos += ep
+				sum_epos += ep * float(maxi(1, int(ed.get("count", 1))))
 		var saved_intel: Dictionary = p.get("pending_intel", {})
 		var has_relay_intel := not saved_intel.is_empty() and _living_raider_count() > 0
 		if seen_cnt > 0 or has_relay_intel:
@@ -4993,6 +5308,7 @@ func step_scout_messengers(delta: float, enemy_dicts: Array, hall_pos: Vector3 =
 				var ptask := command_center.ensure_unit_task(picked_uid)
 				ptask["state"] = CommandCenter.AssignState.MESSENGER
 				p["messenger_uid"] = picked_uid
+				p["messenger_eta"] = clampf(Vector2(ppos.x - hall_pos.x, ppos.z - hall_pos.z).length() / 7.5, 1.2, 8.0)
 				p["scout_cooldown"] = 18.0
 				if seen_cnt > 0:
 					p["pending_intel"] = {
@@ -5086,6 +5402,8 @@ func _living_raider_count() -> int:
 	for re in _raiders:
 		if is_instance_valid(re) and not re.unit_state.is_down():
 			cnt += 1
+	if use_mass_battle and battle_bridge != null:
+		cnt += battle_bridge.count_active_raiders()
 	return cnt
 
 
@@ -5162,7 +5480,24 @@ func _on_raider_attacked_building(bid: int, amount: int) -> void:
 			hud.set_hint("🏚️ %s đã bị phá ĐỔ NÁT! Thợ xây sẽ tự sửa sau khi an toàn." % bname)
 	else:
 		sfx.play_3d("wall_hit", wpos, 110)
-	alert_system.report_threat(wpos, 2, 18.0, _ally_power_near(wpos), bid == 1)
+	var near_cnt := 0
+	var near_pow := 0.0
+	for re_h in _raiders:
+		if is_instance_valid(re_h) and not re_h.unit_state.is_down() and re_h.global_position.distance_to(wpos) <= 38.0:
+			near_cnt += 1
+			near_pow += Power.enemy_power(re_h.kind_name) * re_h.elite_mul
+	if use_mass_battle and battle_bridge != null:
+		for cl_h in battle_bridge.get_active_raid_clusters():
+			if (cl_h["position"] as Vector3).distance_to(wpos) <= 45.0:
+				near_cnt += int(cl_h["count"])
+				near_pow += float(cl_h["power"])
+	alert_system.report_threat(wpos, maxi(2, near_cnt), maxf(18.0, near_pow), _ally_power_near(wpos), bid == 1)
+	if garrison_commander != null and garrison_commander.is_active():
+		garrison_commander._battle_warm_timer = 35.0
+		garrison_commander.decision_cooldown_timer = 0.0
+		if garrison_commander.state == GarrisonCommander.State.ASSESSING:
+			garrison_commander.reaction_timer = minf(garrison_commander.reaction_timer, 0.35)
+		_tactical_tick_timer = 0.25
 	if _edit_mode and _selected_bid == bid:
 		_refresh_selected_edit_bar()
 
@@ -5171,6 +5506,8 @@ func _ally_power_near(pos: Vector3) -> float:
 	var p := 0.0
 	if general != null and not general.unit_state.is_down() and general.global_position.distance_to(pos) <= 28.0:
 		p += Power.GENERAL_POWER
+	if use_mass_battle and battle_bridge != null:
+		p += battle_bridge.ally_power_near(pos, 28.0)
 	for s in _soldier_nodes:
 		if not s.unit_state.is_down() and s.global_position.distance_to(pos) <= 28.0:
 			p += Power.unit_power(s.unit_state.type, s.unit_state.level, s.unit_state.weapon_level, s.unit_state.armor_level, s.unit_state.is_lieutenant)
@@ -5239,6 +5576,9 @@ func _conclude_active_raid(won: bool) -> void:
 			re.queue_free()
 	_raiders.clear()
 	_pending_capped_groups.clear()
+	if use_mass_battle and battle_bridge != null:
+		battle_bridge.clear_raid_enemies()
+		battle_bridge.set_garrison_mobilized(false)
 	# Clear all raid alerts & any in-flight scout messengers immediately so UI & minimap clear on the exact frame!
 	var active_aids := alert_system.alerts.keys()
 	for aid in active_aids:
@@ -5334,6 +5674,13 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 				"hp": re.unit_state.hp,
 				"power": Power.enemy_power(re.kind_name) * re.elite_mul,
 			})
+	if use_mass_battle and battle_bridge != null:
+		for cl_r in battle_bridge.get_active_raid_clusters():
+			var crp: Vector3 = cl_r["position"]
+			if CityZone.contains(crp, 25.0):
+				threats_in_city = true
+			raider_pts.append(crp)
+			active_raider_dicts.append(cl_r)
 
 	alert_system.step(step_dt, active_raider_dicts, _ally_power_near)
 
@@ -5415,6 +5762,13 @@ func _step_tactical_systems(delta: float, unit_pos_map: Dictionary, _unit_state_
 		var sq_pts: Array = []
 		for uid in unit_pos_map.keys():
 			sq_pts.append(unit_pos_map[uid])
+		if use_mass_battle and battle_bridge != null:
+			for mk in battle_bridge.get_map_squad_markers():
+				var mpos: Vector3 = mk["pos"]
+				if int(mk["faction"]) == 0:
+					sq_pts.append(mpos)
+				elif mpos.distance_to(CAMP_CENTER) < 210.0:
+					raider_pts.append(mpos)
 		var al_pts: Array = []
 		for aid in alert_system.alerts.keys():
 			al_pts.append(alert_system.alerts[aid]["pos"])

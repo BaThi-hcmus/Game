@@ -18,6 +18,8 @@ const CITADEL_GATE_HALF_W := 5.6
 var squads: Dictionary = {} # squad_id -> Dictionary
 var _next_squad_id: int = 1
 var _neighbor_buf := PackedInt32Array()
+var smoothed_formation_yaw: float = PI
+var _yaw_initialized: bool = false
 
 
 func _init() -> void:
@@ -43,6 +45,11 @@ func create_squad(
 		"speed": spd,
 		"command": p_command,
 		"pool": p_pool,
+		"cmd_squad_id": -1,
+		"formation_offset": Vector2.ZERO,
+		"formation_cols": 6,
+		"has_custom_formation": false,
+		"detached": false,
 		"waypoints": [] as Array[Vector3],
 		"wp_idx": 0,
 		"target_pos": anchor_pos,
@@ -52,6 +59,62 @@ func create_squad(
 		"centroid": anchor_pos,
 	}
 	return sid
+
+
+func update_expedition_formations(
+	dt: float,
+	general_pos: Vector3,
+	general_yaw: float,
+	base_grid: BaseGrid = null,
+	is_moving: bool = true
+) -> void:
+	if not _yaw_initialized:
+		smoothed_formation_yaw = general_yaw
+		_yaw_initialized = true
+	elif is_moving:
+		smoothed_formation_yaw = lerp_angle(smoothed_formation_yaw, general_yaw, minf(1.0, dt * 3.2))
+
+	var fwd := Vector2(sin(smoothed_formation_yaw), -cos(smoothed_formation_yaw))
+	var right := Vector2(cos(smoothed_formation_yaw), sin(smoothed_formation_yaw))
+	var squeeze_x := bottleneck_squeeze_at(general_pos)
+
+	for sid in squads.keys():
+		var sq: Dictionary = squads[sid]
+		if int(sq.get("pool", CommandCenter.Pool.EXPEDITION)) != CommandCenter.Pool.EXPEDITION:
+			continue
+		if bool(sq.get("detached", false)):
+			continue
+		var cmd := int(sq.get("command", CombatRules.Command.HOLD))
+		var off: Vector2 = sq.get("formation_offset", Vector2.ZERO)
+		var dest := Vector3(
+			general_pos.x + right.x * off.x * squeeze_x + fwd.x * off.y,
+			0.0,
+			general_pos.z + right.y * off.x * squeeze_x + fwd.y * off.y
+		)
+		var cur_anc: Vector3 = sq["anchor"]
+		var cur_tgt: Vector3 = sq.get("target_pos", cur_anc)
+		var dist_to_dest := cur_anc.distance_to(dest)
+		if dist_to_dest > 22.0 or (absf(cur_anc.z - RIVER_Z) > 12.0 and absf(dest.z - RIVER_Z) > 12.0 and ((cur_anc.z - RIVER_Z) * (dest.z - RIVER_Z) < 0.0)):
+			if cur_tgt.distance_squared_to(dest) > 9.0:
+				set_squad_destination(int(sid), dest, base_grid)
+		else:
+			sq["target_pos"] = dest
+			var wps: Array[Vector3] = [dest]
+			sq["waypoints"] = wps
+			sq["wp_idx"] = 0
+		# Khi gan dung vi tri hoac giu vi tri, xoay huong Doi theo huong Tuong
+		if dist_to_dest < 2.2 or cmd == CombatRules.Command.HOLD:
+			sq["yaw"] = smoothed_formation_yaw
+
+
+static func bottleneck_squeeze_at(pos: Vector3) -> float:
+	if absf(pos.z - RIVER_Z) < 10.0 and pos.x < 235.0:
+		return 0.24
+	if absf(pos.x - 430.0) < 16.0 and absf(pos.z - (-168.0)) < 18.0:
+		return 0.18
+	if CitadelTerrain.ramp_closest(Vector2(pos.x, pos.z)).x <= CitadelTerrain.RAMP_HALF_W + 4.0:
+		return 0.58
+	return 1.0
 
 
 func set_squad_destination(sid: int, dest: Vector3, base_grid: BaseGrid = null) -> void:
@@ -139,7 +202,7 @@ func step_movement(
 			else:
 				var inv := 1.0 / dist
 				sq["anchor"] = Vector3(anc.x + dx * inv * step_d, 0.0, anc.z + dz * inv * step_d)
-				sq["yaw"] = atan2(dx, dz)
+				sq["yaw"] = atan2(dx, -dz)
 
 		var a_now: Vector3 = sq["anchor"]
 		var sq_yaw: float = float(sq["yaw"])
@@ -148,7 +211,7 @@ func step_movement(
 			or (CitadelTerrain.ramp_closest(Vector2(a_now.x, a_now.z)).x <= CitadelTerrain.RAMP_HALF_W + 4.0)
 			or (absf(a_now.x - 430.0) < 10.0 and absf(a_now.z - (-170.0)) < 12.0)
 		)
-		sq["cols"] = 3 if in_bottleneck else 6
+		sq["cols"] = 3 if in_bottleneck else clampi(int(sq.get("formation_cols", 6)), 3, 12)
 		sq["spacing"] = 1.75 if int(sq["unit_type"]) == CombatRules.UnitType.CAVALRY else 1.25
 		sq["cy"] = cos(sq_yaw)
 		sq["sy"] = sin(sq_yaw)
@@ -261,7 +324,7 @@ func step_movement(
 		var local_x := (float(s_idx % sq_cols) - sq_half_cols) * sq_spacing
 		var local_z := -float(s_idx / sq_cols) * sq_spacing
 		var slot_x := sq_ax + local_x * sq_cy + local_z * sq_sy
-		var slot_z := sq_az - local_x * sq_sy + local_z * sq_cy
+		var slot_z := sq_az + local_x * sq_sy - local_z * sq_cy
 
 		var dx := slot_x - px
 		var dz := slot_z - pz
@@ -275,7 +338,7 @@ func step_movement(
 			var move_f := minf(1.0, dist / maxf(0.1, spd * dt))
 			vx = (dx / dist) * spd * move_f
 			vz = (dz / dist) * spd * move_f
-			yaw_arr[i] = atan2(dx, dz)
+			yaw_arr[i] = atan2(dx, -dz)
 			anim_arr[i] = UnitStore.AnimState.RUN
 		else:
 			anim_arr[i] = UnitStore.AnimState.IDLE

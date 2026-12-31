@@ -183,7 +183,7 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 			if not need_retarget:
 				var dx_c := px_arr[cur_t] - px
 				var dz_c := pz_arr[cur_t] - pz
-				var leash := 20.0 if my_type == CombatRules.UnitType.ARCHER else 14.0
+				var leash := 28.0 if my_type == CombatRules.UnitType.ARCHER else 24.0
 				if dx_c * dx_c + dz_c * dz_c > leash * leash:
 					att_cnt[cur_t] = maxi(0, att_cnt[cur_t] - 1)
 					tgt_u[i] = -1
@@ -191,16 +191,14 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 					need_retarget = true
 
 			if need_retarget:
-				var search_r := 16.5 if my_type == CombatRules.UnitType.ARCHER else 9.0
-				var cnt := grid.query_into(px, pz, search_r, _scan_buf, 36)
+				var search_r := 18.0 if my_type == CombatRules.UnitType.ARCHER else 12.0
+				var cnt := grid.query_enemy_into(px, pz, search_r, my_fac, fac_arr, al, _scan_buf, 16)
 				var best_j := -1
 				var best_d2 := INF
 				var fallback_j := -1
 				var fallback_d2 := INF
 				for k in range(cnt):
 					var j := _scan_buf[k]
-					if al[j] == 0 or fac_arr[j] == my_fac:
-						continue
 					var ddx := px_arr[j] - px
 					var ddz := pz_arr[j] - pz
 					var d2 := ddx * ddx + ddz * ddz
@@ -244,7 +242,7 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 			var eff_r := rng_arr[i] + 0.45
 			if d2 <= eff_r * eff_r:
 				if cd_rem[i] <= 0.0:
-					yaw_arr[i] = atan2(dx, dz)
+					yaw_arr[i] = atan2(dx, -dz)
 					cd_rem[i] = cd_arr[i]
 					anim_arr[i] = UnitStore.AnimState.ATTACK
 					ph_arr[i] = 0.0
@@ -284,7 +282,7 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 						py_arr[i] = qcache[t_iz * cache_w + t_ix]
 				elif tgen != null:
 					py_arr[i] = tgen.walkable_height_at(nx, nz)
-				yaw_arr[i] = atan2(dx, dz)
+				yaw_arr[i] = atan2(dx, -dz)
 				anim_arr[i] = UnitStore.AnimState.RUN
 			continue
 
@@ -303,7 +301,7 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 			var d := sqrt(dx * dx + dz * dz)
 			var dist_edge := maxf(0.0, d - sr)
 			if dist_edge <= rng_arr[i] + 0.4:
-				yaw_arr[i] = atan2(dx, dz)
+				yaw_arr[i] = atan2(dx, -dz)
 				if cd_rem[i] <= 0.0:
 					cd_rem[i] = cd_arr[i]
 					anim_arr[i] = UnitStore.AnimState.ATTACK
@@ -327,7 +325,7 @@ func _step_combat(dt: float, enforce_citadel_bounds: bool) -> void:
 					var t_iz := int(nz + 0.5) - cache_z_min
 					if t_ix >= 0 and t_ix <= cache_w_max and t_iz >= 0 and t_iz <= cache_h_max:
 						py_arr[i] = qcache[t_iz * cache_w + t_ix]
-				yaw_arr[i] = atan2(dx, dz)
+				yaw_arr[i] = atan2(dx, -dz)
 				anim_arr[i] = UnitStore.AnimState.RUN
 
 

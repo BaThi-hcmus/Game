@@ -21,6 +21,9 @@ var facing_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
 var slot_map: Dictionary = {} # uid (int) -> Vector3
 var saved_deployment: Dictionary = {}
 var player_pinned: bool = false
+var formation_offset: Vector2 = Vector2.ZERO
+var formation_cols: int = 6
+var has_custom_formation: bool = false
 
 
 func _init(p_id: int = 1, p_name: String = "Đội 1") -> void:
@@ -77,6 +80,9 @@ func to_dict() -> Dictionary:
 		"facing_dir": [facing_dir.x, facing_dir.y, facing_dir.z],
 		"saved_deployment": saved_deployment.duplicate(true),
 		"player_pinned": player_pinned,
+		"formation_offset": [formation_offset.x, formation_offset.y],
+		"formation_cols": formation_cols,
+		"has_custom_formation": has_custom_formation,
 	}
 
 
@@ -106,6 +112,11 @@ static func from_dict(d: Dictionary) -> Squad:
 	if sd is Dictionary:
 		s.saved_deployment = (sd as Dictionary).duplicate(true)
 	s.player_pinned = bool(d.get("player_pinned", false))
+	var f_off: Variant = d.get("formation_offset", null)
+	if f_off is Array and (f_off as Array).size() >= 2:
+		s.formation_offset = Vector2(float(f_off[0]), float(f_off[1]))
+	s.formation_cols = clampi(int(d.get("formation_cols", 6)), 3, 12)
+	s.has_custom_formation = bool(d.get("has_custom_formation", false))
 	for mv in d.get("members", []):
 		s.add_member(int(mv))
 	return s

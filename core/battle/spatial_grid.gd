@@ -60,6 +60,26 @@ func query_into(wx: float, wz: float, radius: float, out_buf: PackedInt32Array, 
 	return count
 
 
+func query_enemy_into(wx: float, wz: float, radius: float, my_fac: int, fac_arr: PackedByteArray, al_arr: PackedByteArray, out_buf: PackedInt32Array, max_results: int = 16) -> int:
+	var min_cx := clampi(int(floor((wx - radius - X_MIN) * INV_CELL)), 0, GRID_W - 1)
+	var max_cx := clampi(int(floor((wx + radius - X_MIN) * INV_CELL)), 0, GRID_W - 1)
+	var min_cz := clampi(int(floor((wz - radius - Z_MIN) * INV_CELL)), 0, GRID_H - 1)
+	var max_cz := clampi(int(floor((wz + radius - Z_MIN) * INV_CELL)), 0, GRID_H - 1)
+	var count := 0
+	for cz in range(min_cz, max_cz + 1):
+		var row_off := cz * GRID_W
+		for cx in range(min_cx, max_cx + 1):
+			var u := cell_head[row_off + cx]
+			while u >= 0:
+				if al_arr[u] != 0 and fac_arr[u] != my_fac:
+					out_buf[count] = u
+					count += 1
+					if count >= max_results:
+						return count
+				u = unit_next[u]
+	return count
+
+
 func query_radius(wx: float, wz: float, radius: float, store: UnitStore) -> PackedInt32Array:
 	var res := PackedInt32Array()
 	var min_cx := clampi(int(floor((wx - radius - X_MIN) * INV_CELL)), 0, GRID_W - 1)

@@ -3,6 +3,8 @@ extends Control
 
 signal assign_post_requested(squad_id: int, post_id: int)
 signal deploy_reserve_post_requested(post_id: int)
+signal detach_squad_to_requested(squad_id: int, target_pos: Vector3)
+signal reattach_all_squads_requested
 signal recall_all_to_camp_requested
 signal restore_previous_deployments_requested
 signal closed
@@ -299,12 +301,20 @@ class MapCanvas extends Control:
 			draw_arc(sp, 11.0 * sc, 0.0, TAU, 20, Color(0.90, 0.28, 0.28, 0.75), 1.4)
 			draw_circle(sp, 4.2, Color(0.92, 0.25, 0.25))
 
-		# 5. Squads & Soldiers
+		# 5. Squads & Soldiers (or Mass Battle squad badges)
 		for sq_draw in owner_map._draw_squads:
 			var is_sel := (int(sq_draw["id"]) == owner_map.selected_squad_id)
 			var col := Color(1.0, 0.88, 0.25) if is_sel else Color(0.38, 0.82, 1.0)
 			for mp_v in sq_draw["member_positions"]:
 				draw_circle(world_to_screen(mp_v), 3.4 if is_sel else 2.6, col)
+		var font_sq := ThemeDB.fallback_font
+		for msq in owner_map._draw_mass_squads:
+			var sp_m := world_to_screen(msq["pos"])
+			var fac_m := int(msq["faction"])
+			var c_m := Color(0.28, 0.78, 1.0) if fac_m == 0 else Color(0.95, 0.24, 0.22)
+			draw_circle(sp_m, 7.5, c_m)
+			draw_arc(sp_m, 8.0, 0.0, TAU, 14, Color.WHITE if int(msq["cmd_sid"]) == owner_map.selected_squad_id else Color(0.1, 0.12, 0.16), 1.5)
+			draw_string(font_sq, sp_m + Vector2(-7.0, 4.0), str(int(msq["count"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
 		# 6. General & Raiders & Alerts
 		draw_circle(world_to_screen(owner_map._draw_general_pos), 5.5, Color(1.0, 1.0, 1.0))
@@ -359,6 +369,7 @@ var _draw_buildings: Array = []
 var _draw_posts: Array = []
 var _draw_camps: Array = []
 var _draw_squads: Array = []
+var _draw_mass_squads: Array[Dictionary] = []
 var _draw_general_pos: Vector3 = Vector3.ZERO
 var _draw_raiders: Array = []
 var _draw_alerts: Array = []
@@ -473,6 +484,14 @@ func _ready() -> void:
 		clear_pending_order()
 		recall_all_to_camp_requested.emit()
 	)
+	var b_reattach := Button.new()
+	b_reattach.text = "🔄 Về Trận Hình Tướng"
+	UITheme.style_button(b_reattach, Color(0.18, 0.36, 0.42), Color(0.42, 0.86, 0.95), 13, 38.0)
+	b_reattach.pressed.connect(func():
+		clear_pending_order()
+		reattach_all_squads_requested.emit()
+	)
+	bot_hb.add_child(b_reattach)
 
 	_restore_btn = Button.new()
 	_restore_btn.text = "↩️ Vị trí cũ"
@@ -749,19 +768,36 @@ func _try_select_post_at(click_world: Vector3) -> void:
 		if _confirm_btn != null: _confirm_btn.visible = true
 		if _cancel_btn != null: _cancel_btn.visible = true
 		_refresh_bottom_context_buttons()
+	elif selected_squad_id > 0 and _cmd_ref != null and _cmd_ref.squads.has(selected_squad_id) and (_cmd_ref.squads[selected_squad_id] as Squad).role == Squad.Role.EXPEDITION:
+		_pending_mode = "flank"
+		_pending_post_id = -1
+		_pending_start = click_world
+		_set_status("Đã chọn điểm tập kết (%.0f, %.0f) cho Đội #%d! Bấm [✔ Áp dụng] để cử Đội tách cánh." % [click_world.x, click_world.z, selected_squad_id])
+		if _confirm_btn != null: _confirm_btn.visible = true
+		if _cancel_btn != null: _cancel_btn.visible = true
+		_refresh_bottom_context_buttons()
 	else:
 		clear_pending_order()
-		_set_status("Vị trí này không có Trạm gác. Bản đồ chỉ dùng để xem hướng đi và điều quân ra các Trạm gác!")
+		_set_status("Vị trí này không có Trạm gác. Chọn Đội Viễn Chinh để cử tách cánh hoặc chọn Trạm gác!")
 
 
 func confirm_pending_order() -> void:
-	if not has_pending_order() or _pending_mode != "post" or _pending_post_id <= 0:
+	if not has_pending_order():
 		return
-	if selected_squad_id == RESERVE_CARD_ID:
-		deploy_reserve_post_requested.emit(_pending_post_id)
-	elif selected_squad_id > 0:
-		assign_post_requested.emit(selected_squad_id, _pending_post_id)
+	if _pending_mode == "post" and _pending_post_id > 0:
+		if selected_squad_id == RESERVE_CARD_ID:
+			deploy_reserve_post_requested.emit(_pending_post_id)
+		elif selected_squad_id > 0:
+			assign_post_requested.emit(selected_squad_id, _pending_post_id)
+	elif _pending_mode == "flank" and selected_squad_id > 0:
+		detach_squad_to_requested.emit(selected_squad_id, _pending_start)
 	clear_pending_order()
+
+
+func sync_mass_squads(markers: Array[Dictionary]) -> void:
+	_draw_mass_squads = markers
+	if _canvas != null and visible:
+		_canvas.queue_redraw()
 
 
 func _set_status(txt: String) -> void:

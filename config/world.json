@@ -1,6 +1,6 @@
 {
   "seed": 20261223,
-  "general_spawn": [430.0, -192.0],
+  "general_spawn": [0.0, 6.0],
   "map": {"x_min": -200, "x_max": 680, "z_min": -440, "z_max": 280, "border": 10},
   "city": {"half_size": 20},
   "camps": {
